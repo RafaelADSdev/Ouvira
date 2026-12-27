@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Ouvira — Player de música Android nativo com biblioteca local, Google Drive e Android Auto">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#101016"/>
+      <stop offset="52%" stop-color="#171425"/>
+      <stop offset="100%" stop-color="#1E1734"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="18%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#BCA8FF" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#6543AE" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#101016" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="86%" cy="22%" r="42%">
+      <stop offset="0%" stop-color="#8B6CE8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#101016" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="markGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#DFD3FF"/>
+      <stop offset="55%" stop-color="#BCA8FF"/>
+      <stop offset="100%" stop-color="#8A6AE8"/>
+    </linearGradient>
+    <linearGradient id="iconTile" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#28223D"/>
+      <stop offset="100%" stop-color="#171424"/>
+    </linearGradient>
+    <linearGradient id="waveLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#BCA8FF" stop-opacity="0"/>
+      <stop offset="35%" stop-color="#BCA8FF" stop-opacity="0.45"/>
+      <stop offset="75%" stop-color="#8A6AE8" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#BCA8FF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#06050A" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <!-- Base container -->
+  <rect width="1200" height="340" rx="28" fill="url(#bg)"/>
+  <rect width="1200" height="340" rx="28" fill="url(#glow1)"/>
+  <rect width="1200" height="340" rx="28" fill="url(#glow2)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="27" fill="none" stroke="#BCA8FF" stroke-opacity="0.16" stroke-width="1.5"/>
+
+  <!-- Subtle acoustic waves on right -->
+  <g fill="none" stroke="url(#waveLine)" stroke-width="1.6">
+    <path d="M 520 278 C 660 220, 740 310, 880 245 C 985 196, 1070 250, 1180 205"/>
+    <path d="M 560 296 C 695 245, 795 322, 935 258 C 1030 214, 1100 264, 1190 232" opacity="0.6"/>
+    <path d="M 620 58 C 750 112, 845 36, 980 86 C 1065 118, 1125 78, 1190 98" opacity="0.45"/>
+  </g>
+
+  <!-- Equalizer decorative bars (top right) -->
+  <g transform="translate(996, 112)" opacity="0.88">
+    <rect x="0" y="54" width="10" height="46" rx="5" fill="#6543AE" opacity="0.55"/>
+    <rect x="20" y="28" width="10" height="72" rx="5" fill="#8A6AE8" opacity="0.7"/>
+    <rect x="40" y="6" width="10" height="94" rx="5" fill="#BCA8FF"/>
+    <rect x="60" y="36" width="10" height="64" rx="5" fill="#A58CF7" opacity="0.85"/>
+    <rect x="80" y="18" width="10" height="82" rx="5" fill="#BCA8FF" opacity="0.9"/>
+    <rect x="100" y="46" width="10" height="54" rx="5" fill="#7D5CE0" opacity="0.7"/>
+    <rect x="120" y="62" width="10" height="38" rx="5" fill="#6543AE" opacity="0.5"/>
+  </g>
+
+  <!-- App Icon Tile with exact Ouvira mark -->
+  <g transform="translate(86, 94)" filter="url(#softShadow)">
+    <rect width="152" height="152" rx="38" fill="url(#iconTile)" stroke="#BCA8FF" stroke-opacity="0.28" stroke-width="1.5"/>
+    <g transform="translate(26, 26) scale(2.0833)">
+      <path fill-rule="evenodd" fill="url(#markGrad)" d="M4 23C5 11 13 4 24 4c9 0 16 5 19 13-5-1-9 .4-13.5 4.8L24 27c-3.3 3-6 4-10.5 3.5C9 30 6 27 4 23Zm40 2C43 37 35 44 24 44c-9 0-16-5-19-13 5 4 13 6 20.4-1.2l6-5.7C36 20 41 20 44 25ZM12.9,19.6a4.4,4.4 0,1 0,8.8 0a4.4,4.4 0,1 0,-8.8 0"/>
+    </g>
+  </g>
+
+  <!-- Brand title & tagline -->
+  <g transform="translate(278, 128)">
+    <text x="0" y="28" fill="#F7F6FF" font-family="Manrope, 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="68" font-weight="800" letter-spacing="-1.8">Ouvira</text>
+    <rect x="234" y="-12" width="84" height="30" rx="15" fill="#312D47" stroke="#BCA8FF" stroke-opacity="0.38" stroke-width="1"/>
+    <text x="276" y="8" text-anchor="middle" fill="#D5C8FF" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="0.4">v0.1.0</text>
+
+    <text x="2" y="68" fill="#C7C3D8" font-family="Manrope, 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="500">
+      Sua coleção local e do Google Drive, fluida no celular e no Android Auto.
+    </text>
+
+    <!-- Feature pills -->
+    <g transform="translate(0, 98)" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="13.5" font-weight="600">
+      <rect x="0" y="0" width="142" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
+      <text x="71" y="22" text-anchor="middle" fill="#EAE4FC">Jetpack Compose</text>
+
+      <rect x="154" y="0" width="132" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
+      <text x="220" y="22" text-anchor="middle" fill="#EAE4FC">Media3 · ExoPlayer</text>
+
+      <rect x="298" y="0" width="124" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
+      <text x="360" y="22" text-anchor="middle" fill="#EAE4FC">Google Drive</text>
+
+      <rect x="434" y="0" width="126" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
+      <text x="497" y="22" text-anchor="middle" fill="#EAE4FC">Android Auto</text>
+
+      <rect x="572" y="0" width="124" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
+      <text x="634" y="22" text-anchor="middle" fill="#EAE4FC">Modo Viagem</text>
+    </g>
+  </g>
+</svg>

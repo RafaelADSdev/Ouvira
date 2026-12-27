@@ -1,0 +1,284 @@
+<div align="center">
+
+<img src="docs/assets/banner.svg" alt="Ouvira — Player de música nativo para Android" width="100%"/>
+
+<br/>
+
+[![Versão](https://img.shields.io/badge/versão-0.1.0_piloto-BCA8FF?style=for-the-badge&labelColor=1B1925)](app/build.gradle)
+[![Android](https://img.shields.io/badge/Android-8.0%2B_(API_26–36)-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=1B1925)](app/build.gradle)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=1B1925)](app/build.gradle)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-BOM_2026.06-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white&labelColor=1B1925)](app/build.gradle)
+[![Media3](https://img.shields.io/badge/Media3-1.9.1-FF6F00?style=for-the-badge&labelColor=1B1925)](app/src/main/java/app/ouvira/MusicService.kt)
+[![Testes](https://img.shields.io/badge/Testes-19%2F19_passando-22C55E?style=for-the-badge&labelColor=1B1925)](#qualidade-e-status-dos-testes)
+
+<p align="center">
+  <strong>Player de música nativo para Android</strong> com design elegante inspirado no Samsung Music / One UI,<br/>
+  biblioteca híbrida (armazenamento local + Google Drive), modo viagem offline e integração completa com <strong>Android Auto</strong>.<br/>
+  Zero servidor intermediário: suas músicas ficam no seu celular e no seu próprio Drive.
+</p>
+
+[Recursos](#-recursos-principais) • [Arquitetura](#-arquitetura) • [Stack](#-stack-tecnológica) • [Primeiro Uso](#-primeiro-uso) • [Google Drive](#-configuração-do-google-drive-automático) • [Compilação](#-compilação-e-testes) • [Design System](#-design-system)
+
+</div>
+
+---
+
+## ✨ Por que o Ouvira?
+
+A maioria dos players de música te obriga a escolher entre **ouvir apenas arquivos locais** ou **depender de um serviço de streaming fechado**. O **Ouvira** foi projetado para unir os dois mundos em um app nativo leve, responsivo e pronto para a estrada:
+
+- **Sua biblioteca, do seu jeito:** aponte pastas do celular e/ou pastas do Google Drive. Alterne entre biblioteca unificada ou separada por origem sem perder a música nem a fila atual.
+- **Pronto para a estrada:** integração nativa via `MediaLibraryService` (Media3) com **Android Auto**, comandos de voz (`MEDIA_PLAY_FROM_SEARCH`), controles no volante e comportamento inteligente ao perder sinal.
+- **Offline de verdade:** **Modo Viagem** baixa apenas as faixas que faltam de uma playlist para uma pasta local gravável escolhida por você — separado do cache temporário de streaming.
+- **Estética refinada:** identidade própria em lilás e grafite com tipografia **Manrope**, temas **Claro**, **Escuro** e **Preto AMOLED**, cores dinâmicas extraídas da capa do álbum e miniplayer flutuante com transição compartilhada.
+
+---
+
+## 🎧 Recursos Principais
+
+### 📂 Biblioteca Híbrida & Google Drive
+- **Pastas locais via SAF (`OpenDocumentTree`):** indexação com extração de metadados, duração, capas e arquivos `.lrc` de mesmo nome.
+- **Dois caminhos independentes para o Google Drive:**
+  - **Seleção manual (imediata):** seleciona faixas direto pelo seletor de documentos do Android, sem precisar configurar OAuth.
+  - **Sincronização automática de pastas (opcional):** navegue por pastas e subpastas do Drive via API v3 com paginação e leitura direta no aparelho, sem servidor intermediário.
+- **Visualização personalizável:** biblioteca unificada ou separada (`Celular` / `Drive`), busca instantânea **sem distinção de acentos** (`folded()`) e escolha da tela inicial ao abrir o app.
+- **Organização completa:** Músicas, Artistas, Álbuns, Pastas, Favoritas, Recentes, Offline e Playlists (incluindo playlists inteligentes **Mais ouvidas** e **Adicionadas recentemente**).
+
+### ▶️ Player, Áudio & UI/UX
+- **Miniplayer expansível com gesto:** arraste para cima para expandir com `SharedTransitionLayout` contínuo da capa.
+- **Cores dinâmicas da capa:** extração assíncrona via `AndroidX Palette` animando o degradê do fundo do player.
+- **Crossfade configurável (0–12 s):** transição suave usando segundo `ExoPlayer` dedicado durante a sobreposição.
+- **Equalizador integrado:** ajuste por bandas acoplado à sessão de áudio do dispositivo.
+- **Letras sincronizadas (`.lrc`):** detecção automática na biblioteca local e importação manual por faixa.
+- **Temporizador para dormir (Sleep Timer)**, fila de reprodução editável e **retomada exata (checkpoint)** da música, segundo, shuffle e repeat mesmo após reiniciar o aparelho.
+- **Controles do sistema:** notificação de mídia, tela de bloqueio, pausa automática ao remover fones (`setHandleAudioBecomingNoisy`) e `WakeLock` de rede para streaming contínuo.
+
+### ✈️ Modo Viagem & Downloads Inteligentes
+- **Baixar restantes:** com um toque em qualquer playlist, enfileira apenas as faixas da nuvem que ainda não têm cópia local atualizada.
+- **Download automático opcional:** baixe **ao escutar** ou sincronize pastas do Drive automaticamente (com opção de aguardar rede sem franquia/Wi-Fi).
+- **Destino sob seu controle:** salva na pasta gravável escolhida pelo usuário, verificando integridade antes de marcar como pronto.
+- **Proteção contra exclusões acidentais:** política configurável para remoção (`Manter no celular` por padrão, `Perguntar antes de excluir` ou `Excluir a cópia automaticamente`). Perda de acesso ao Drive nunca é tratada como exclusão.
+- **Cache de streaming isolado:** `SimpleCache` LRU de **160 MB** separado das cópias offline permanentes.
+
+### 🚗 Android Auto, Voz & Widgets
+- **Até 4 abas personalizáveis pelo celular:** configure a ordem e os atalhos exibidos no painel do carro (`Início`, `Playlists`, `Biblioteca`, `Offline`, etc.).
+- **Comportamento ao perder sinal na estrada:** escolha entre **Pular automaticamente** para a próxima faixa offline (padrão), **Pular e recuperar depois** quando o sinal voltar, ou **Aguardar a conexão**.
+- **Comandos de voz:** suporte a `MEDIA_PLAY_FROM_SEARCH` e busca no catálogo automotivo por título, artista e álbum.
+- **Widget na tela inicial (Jetpack Glance):** tamanho adaptável com opção de visual escuro ou claro sincronizado com o player.
+
+---
+
+## 🏗 Arquitetura
+
+O Ouvira é um aplicativo **100% local-first** no Android: o catálogo completo vive no **Room**, as preferências no **DataStore** e a reprodução/catálogo automotivo no `MusicService` baseado em **Media3**.
+
+```mermaid
+flowchart LR
+    subgraph UI["Camada de Interface (Jetpack Compose + Navigation 3)"]
+        LS[LibraryScreen]
+        PS[PlayerScreen & MiniPlayer]
+        OS[OptionsScreen & DriveScreen]
+        SH[Sheets: Fila, LRC, EQ, Timer]
+        WD[OuviraWidget · Glance]
+    end
+
+    subgraph VM["Estado & Regras"]
+        LM[LibraryModel · ViewModel + StateFlow]
+        LG[Logic · Busca, OfflineRule, DeleteRule]
+    end
+
+    subgraph DATA["Persistência & Sincronização"]
+        RM[(Room · LibraryDb)]
+        DS[(DataStore · Options)]
+        LF[LibraryFiles · SAF + Metadados]
+        DR[Drive · API v3 + OAuth]
+        TR[Transfers · WorkManager]
+    end
+
+    subgraph MEDIA["Motor de Áudio & Carro (Media3)"]
+        MS[MusicService · MediaLibraryService]
+        EX[ExoPlayer Principal + Crossfade + EQ]
+        SC[(SimpleCache · 160 MB)]
+        MC[MediaCatalog · Android Auto & Voz]
+    end
+
+    UI --> LM
+    LM <--> RM
+    LM <--> DS
+    LM --> LG
+    LM <--> MS
+    LF --> RM
+    DR --> RM
+    TR --> DR
+    TR --> LF
+    TR --> RM
+    MS --> EX
+    EX --> SC
+    MS --> MC
+    MS --> WD
+    MC <--> RM
+```
+
+---
+
+## 🛠 Stack Tecnológica
+
+| Camada | Tecnologia | Versão / Detalhe |
+| --- | --- | --- |
+| **Linguagem** | Kotlin | `2.2.10` (JDK 17) |
+| **UI & Animações** | Jetpack Compose + Material 3 | BOM `2026.06.01` · `SharedTransitionLayout` |
+| **Navegação** | AndroidX Navigation 3 | `1.0.1` |
+| **Reprodução & Carro** | AndroidX Media3 (`ExoPlayer` + `Session`) | `1.9.1` · `MediaLibraryService` |
+| **Banco de Dados** | Room + KSP | `2.8.3` · Schema exportado (`1.json`) |
+| **Preferências** | DataStore Preferences | `1.1.7` |
+| **Downloads & Sync** | WorkManager | `2.10.5` |
+| **Imagens & Cores** | Coil 3 + AndroidX Palette | `3.3.0` / `1.0.0` |
+| **Widgets** | Jetpack Glance | `1.1.1` |
+| **Google Auth / Drive** | Play Services Auth + Drive REST API v3 | `21.4.0` · Sem segredo no APK |
+| **Testes** | JUnit 4 + Robolectric + Compose UI Test | `4.13.2` / `4.16.1` |
+
+---
+
+## 📁 Estrutura do Projeto
+
+```text
+Ouvira/
+├── app/
+│   ├── build.gradle                     # Configuração AGP 9.1.1, dependências e validatePilotBundle
+│   ├── proguard-rules.pro               # Regras de otimização R8 (minify + shrinkResources)
+│   ├── schemas/app.ouvira.LibraryDb/    # Schema versionado do Room (1.json)
+│   └── src/
+│       ├── main/
+│       │   ├── AndroidManifest.xml      # MediaLibraryService, Android Auto, Voz, Glance, FileProvider
+│       │   ├── java/app/ouvira/
+│       │   │   ├── MainActivity.kt      # Entrypoint, Navigation 3, SharedTransitionLayout, Voice Intent
+│       │   │   ├── Catalog.kt           # Room (Song, Source, Mix, Checkpoint, Transfer) e DataStore
+│       │   │   ├── Logic.kt             # Normalização de busca, enums e regras de negócio/offline
+│       │   │   ├── LibraryFiles.kt      # Leitura SAF, indexação de pastas, metadados, capas e .lrc
+│       │   │   ├── Drive.kt             # OAuth Android + listagem paginada da API do Google Drive
+│       │   │   ├── Transfers.kt         # Fila de downloads, verificação de integridade e WorkManager
+│       │   │   ├── MusicService.kt      # ExoPlayer, SimpleCache, crossfade, equalizer, checkpoint
+│       │   │   ├── MediaCatalog.kt      # Árvore do Android Auto, busca e resolução de MediaItems
+│       │   │   ├── LibraryScreen.kt     # Tela principal, abas, filtros, busca e estado vazio
+│       │   │   ├── PlayerScreen.kt      # Miniplayer flutuante e player expandido com cores dinâmicas
+│       │   │   ├── OptionsScreen.kt     # Configurações, Pastas e contas, Downloads, Carro e DriveScreen
+│       │   │   ├── Sheets.kt            # Bottom sheets (fila, letras LRC, equalizador, timer, temas)
+│       │   │   └── Widget.kt            # Widget Jetpack Glance para tela inicial
+│       │   └── res/
+│       │       ├── drawable/            # Vetores da marca (mark.xml, launcher.xml)
+│       │       ├── font/manrope.ttf     # Fonte variável Manrope (OFL)
+│       │       └── xml/                 # automotive_app_desc.xml, widget.xml, paths.xml
+│       └── test/java/app/ouvira/
+│           ├── CatalogTest.kt           # Persistência Room (inclui benchmark com 5.000 faixas)
+│           ├── LogicTest.kt             # Regras de busca, remoção, modo viagem e downloads
+│           ├── MediaCatalogTest.kt      # Árvore do Android Auto, 4 atalhos, busca e retomada
+│           └── UiTest.kt                # Fluxos de interface Compose com Robolectric
+├── docs/assets/banner.svg               # Banner oficial do repositório
+├── verificar-piloto.ps1                 # Pipeline de validação (testes, lint, release, assinatura, zipalign)
+└── OFL-Manrope.txt                      # Licença da fonte Manrope
+```
+
+---
+
+## 🚀 Primeiro Uso
+
+1. **Adicionar músicas do celular:** na tela inicial, toque em **Escolher pasta do celular** e conceda acesso à sua pasta de áudio. Para incluir mais pastas depois, vá em **Mais opções → Pastas e contas**.
+2. **Abrir faixas do Google Drive (rápido):** toque em **Usar Google Drive → Escolher arquivos** para importar diretamente pelo seletor de documentos do Android.
+3. **Configurar pasta de downloads:** abra **Mais opções → Downloads** e selecione uma pasta gravável no celular. Ative **Ao escutar** se quiser salvar automaticamente o que ouvir da nuvem.
+4. **Preparar uma viagem:** abra qualquer playlist e toque em **Baixar restantes** para baixar somente as faixas que ainda não estão offline.
+5. **Explorar o player:** toque em uma faixa e deslize o miniplayer para cima. No rodapé do player acesse **Letra** (arquivos `.lrc`), **Equalizador** e **Fila**.
+6. **Personalizar:** em **Configurações**, ajuste o tema (`Escuro`, `Claro`, `Preto AMOLED`, `Seguir o sistema`), cores dinâmicas, tela inicial, comportamento sem sinal, crossfade (0–12 s) e os **atalhos do Android Auto**.
+7. **Widget:** adicione o widget **Ouvira** pela tela inicial do Android e redimensione conforme preferir.
+
+---
+
+## ☁️ Configuração do Google Drive Automático
+
+A navegação integrada por pastas e subpastas do Google Drive usa a [Authorization API do Android](https://developer.android.com/identity/authorization) diretamente no dispositivo — **sem servidor de backend e sem `client_secret` embutido no APK**.
+
+Para habilitar a sincronização automática em builds próprios ou no piloto:
+
+1. Ative a **Google Drive API** no seu projeto do Google Cloud Console.
+2. Configure a tela de consentimento OAuth e adicione os e-mails de teste (no modo de teste do Google, tokens expiram em 7 dias até a verificação do app).
+3. Crie um **ID de cliente OAuth do tipo Android** com os dados da sua assinatura:
+
+| Campo | Valor no Piloto (`0.1.0`) |
+| --- | --- |
+| **Pacote (`applicationId`)** | `app.ouvira` |
+| **SHA-1 do certificado piloto** | `A2:AC:B3:26:43:04:4F:B4:F2:E9:F0:F3:D8:D4:DE:91:B1:97:E2:14` |
+| **Escopo opcional** | `https://www.googleapis.com/auth/drive.readonly` |
+
+> [!NOTE]
+> O escopo `drive.readonly` é solicitado apenas quando o usuário opta pelo navegador de pastas automático; o Ouvira restringe a indexação somente às pastas escolhidas. Ao usar **Desconectar**, a integração é encerrada preservando os downloads locais. Quem preferir privacidade máxima pode usar apenas a seleção manual pelo seletor do Android.
+
+---
+
+## 💻 Compilação e Testes
+
+### Pré-requisitos
+- **JDK 17** (`JAVA_HOME`)
+- **Android SDK 36** (`ANDROID_HOME`) com Build-Tools `36.0.0`
+- Android Studio (Ladybug ou superior) **ou** terminal via Gradle Wrapper incluído
+
+### Comandos (PowerShell / Windows)
+
+```powershell
+# 1. Rodar toda a suíte de testes unitários + Robolectric + Android Lint
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug
+
+# 2. Gerar APK de desenvolvimento (Debug)
+.\gradlew.bat :app:assembleDebug
+
+# 3. Gerar APK e AAB otimizados (Release com R8) e validar o bundle
+.\gradlew.bat :app:assembleRelease :app:validatePilotBundle --max-workers=2
+```
+
+### Validação completa do piloto
+
+```powershell
+.\verificar-piloto.ps1
+```
+
+O script executa testes, Lint, build release, validação do AAB (`bundletool`), checagem de alinhamento de página 16 KB (`zipalign -c -P 16 4`), verificação de assinatura (`apksigner` + `jarsigner`) e garante que APK e AAB compartilham o mesmo certificado SHA-256.
+
+> [!IMPORTANT]
+> **Segurança da assinatura:** nenhuma chave privada é versionada neste repositório. O `app/build.gradle` busca automaticamente a keystore local em `%USERPROFILE%\.android\ouvira-pilot` quando presente. Em outros computadores, o build de release compila normalmente sem a assinatura do piloto.
+
+---
+
+## ✅ Qualidade e Status dos Testes
+
+| Verificação | Status | Detalhes |
+| --- | :---: | --- |
+| **Testes automatizados (JUnit + Robolectric)** | ✅ **19 / 19** | Fluxo de origem, busca com acentos, downloads parciais, fila, remoção, UI Compose e catálogo automotivo |
+| **Persistência em escala** | ✅ **Aprovada** | Inserção e reabertura de **5.000 faixas** no Room preservando fila e playlists |
+| **Compilação Release (R8 minify + shrink)** | ✅ **Aprovada** | APK (`3,76 MB`) e AAB (`8,14 MB`) válidos e alinhados para páginas de 16 KB |
+| **Android Lint (`lintDebug`)** | ✅ **0 erros** | Provedores privados (`exported=false`) e serviço de mídia restrito a controladores confiáveis |
+| **Hardware real (áudio, fones, EQ, bateria)** | ⏳ **Em validação** | Pronto para teste no celular físico |
+| **Google Drive OAuth (subpastas reais)** | ⏳ **Em validação** | Aguardando vínculo do projeto OAuth no Google Cloud |
+| **Android Auto (DHU / veículo real)** | ⏳ **Em validação** | Ative *Fontes desconhecidas* nas opções de desenvolvedor do Android Auto para instalação manual do APK |
+
+---
+
+## 🎨 Design System
+
+Identidade visual **Ouvira** — minimalista, confortável para uso com uma mão e desenhada para destacar as capas dos álbuns.
+
+| Token | Escuro (Padrão) | Preto AMOLED | Claro | Uso |
+| --- | --- | --- | --- | --- |
+| **Primary** | `#BCA8FF` | `#BCA8FF` | `#6543AE` | Ações principais, barra de progresso e ícones ativos |
+| **Surface / Background** | `#101016` | `#000000` | `#FAF9FF` | Fundo principal das telas |
+| **Surface Container** | `#1B1925` | `#1B1925` | `#F4F0FF` | Cartões e superfícies elevadas |
+| **Secondary Container** | `#312D47` | `#312D47` | `#EAE4FC` | Miniplayer flutuante e chips selecionados |
+| **On Surface** | `#F7F6FF` | `#F7F6FF` | `#211E30` | Títulos e texto principal |
+| **On Surface Variant** | `#B8B5C8` | `#B8B5C8` | `#666078` | Artistas, metadados e rótulos secundários |
+
+- **Tipografia:** família variável **Manrope** (pesos `400` a `800`), incluída sob a [SIL Open Font License 1.1](OFL-Manrope.txt).
+
+---
+
+## 📄 Licença e Avisos
+
+- Este projeto **não inclui arquivos de áudio** nem músicas protegidas por direitos autorais.
+- A fonte **Manrope** é distribuída sob a [OFL 1.1](OFL-Manrope.txt).
+- O nome **Ouvira** está em uso provisório para o piloto privado (`0.1.0`).

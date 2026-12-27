@@ -1,0 +1,283 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+package app.ouvira
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.media.audiofx.Equalizer
+import android.net.Uri
+import androidx.glance.appwidget.updateAll
+import androidx.media3.common.*
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.*
+import androidx.media3.datasource.cache.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.io.File
+import java.io.IOException
+import kotlin.math.roundToInt
+
+class PlaybackState {
+    val timer=MutableStateFlow(0L)
+    val bands=MutableStateFlow<List<Int>>(emptyList())
+    val range=MutableStateFlow(-1500..1500)
+    val notice=MutableStateFlow("")
+    val current=MutableStateFlow("")
+    val playing=MutableStateFlow(false)
+}
+
+class MusicService:MediaLibraryService(),Player.Listener {
+    private val app get()=application as Ouvira
+    private val state get()=app.playback
+    private val owner=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private lateinit var main:ExoPlayer
+    private lateinit var library:MediaLibrarySession
+    private lateinit var cache:SimpleCache
+    private lateinit var factory:DataSource.Factory
+    private var eq:Equalizer?=null
+    private var ready=false
+    private var waiting=false
+    private val recover=mutableListOf<String>()
+    private var counted:String?=null
+    private var overlap:ExoPlayer?=null
+    private var overlapId=""
+    private var lastSave=0L
+    private var widgetJob:Job?=null
+    private var tracks=emptyMap<String,Song>()
+    private val current get()=main.currentMediaItem?.mediaId.orEmpty()
+    private val checkpoints=kotlinx.coroutines.channels.Channel<Checkpoint>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    override fun onCreate(){
+        super.onCreate()
+        cache=SimpleCache(File(cacheDir,"stream"),LeastRecentlyUsedCacheEvictor(160L*1024*1024),StandaloneDatabaseProvider(this))
+        val net=ResolvingDataSource.Factory(DefaultHttpDataSource.Factory()) { spec ->
+            try {
+                val email=spec.key?.substringAfter("g:")?.substringBefore(':') ?: throw IOException()
+                val token=runBlocking { app.drive.token(email) }
+                spec.withAdditionalHeaders(mapOf("Authorization" to "Bearer $token"))
+            } catch(e:Exception) { throw IOException("Drive precisa de autorização.",e) }
+        }
+        val cached=CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(net)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val defaults=DefaultDataSource.Factory(this,cached)
+        factory=ResolvingDataSource.Factory(defaults) { spec ->
+            val id=spec.uri.lastPathSegment ?: throw IOException()
+            val song=runBlocking { app.dao.find(id) } ?: throw IOException()
+            when {
+                song.offline && app.files.readable(song.local) -> spec.withUri(Uri.parse(song.local))
+                song.trashed || !song.cloud -> throw IOException("Arquivo indisponível")
+                song.remote.startsWith("content:") -> spec.withUri(Uri.parse(song.remote))
+                else -> spec.buildUpon().setUri(app.drive.url(song.remote)).setKey(song.id+"#"+song.revision).build()
+            }
+        }
+        main=newPlayer(true)
+        main.addListener(this)
+        val forwarding=object:ForwardingPlayer(main){
+            override fun pause(){ cancelWait(); super.pause() }
+            override fun stop(){ cancelWait(); super.stop() }
+            override fun setPlayWhenReady(value:Boolean){ if(!value) cancelWait();super.setPlayWhenReady(value) }
+            override fun play(){ waiting=false; super.play() }
+        }
+        val activity=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
+        library=MediaLibrarySession.Builder(this,forwarding,MediaCatalog(app,owner)).setSessionActivity(activity).build()
+        app.scope.launch { for(q in checkpoints) app.dao.save(q) }
+        owner.launch {
+            val q=app.dao.checkpoint()
+            if(q!=null && main.mediaItemCount==0){
+                val restored=restoreQueue(app,q)
+                if(main.mediaItemCount==0 && restored.mediaItems.isNotEmpty()){
+                    main.setMediaItems(restored.mediaItems,restored.startIndex,restored.startPositionMs)
+                    main.repeatMode=q.repeat
+                    main.shuffleModeEnabled=q.shuffle
+                }
+            }
+            ready=true
+            widget()
+            while(isActive) {
+                tick()
+                delay(if(main.isPlaying && app.options.value.fade>0) 80L else 600L)
+            }
+        }
+        owner.launch { app.dao.watch().collect { rows ->
+            tracks=withContext(Dispatchers.Default){ rows.associateBy {it.id} }
+            library.notifyChildrenChanged("root",app.options.value.car.size,null)
+        }}
+        owner.launch { app.options.collect { applyEq(); widget() } }
+    }
+    private fun newPlayer(primary:Boolean)=ExoPlayer.Builder(this)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build().apply {
+            setAudioAttributes(AudioAttributes.DEFAULT,primary)
+            setHandleAudioBecomingNoisy(primary)
+            if(primary) setWakeMode(C.WAKE_MODE_NETWORK)
+        }
+
+    override fun onGetSession(controllerInfo:MediaSession.ControllerInfo):MediaLibrarySession? =
+        if(controllerInfo.uid==android.os.Process.myUid() || controllerInfo.isTrusted) library else null
+
+    private fun cancelWait(){ waiting=false; state.notice.value="" }
+    private fun snapshot() {
+        if(!ready) return
+        val ids=List(main.mediaItemCount){main.getMediaItemAt(it).mediaId}
+        checkpoints.trySend(Checkpoint(ids=ids,current=main.currentMediaItemIndex.coerceAtLeast(0),
+            position=main.currentPosition.coerceAtLeast(0),shuffle=main.shuffleModeEnabled,repeat=main.repeatMode))
+        lastSave=System.currentTimeMillis()
+    }
+    private fun widget(){
+        state.current.value=current
+        state.playing.value=main.isPlaying
+        widgetJob?.cancel()
+        widgetJob=owner.launch { delay(160); OuviraWidget().updateAll(app) }
+    }
+    override fun onEvents(player:Player,events:Player.Events){
+        if(events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION,Player.EVENT_TIMELINE_CHANGED,
+                Player.EVENT_IS_PLAYING_CHANGED,Player.EVENT_POSITION_DISCONTINUITY,
+                Player.EVENT_REPEAT_MODE_CHANGED,Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) {
+            snapshot();widget()
+        }
+    }
+    override fun onAudioSessionIdChanged(audioSessionId:Int){
+        releaseEq()
+        if(audioSessionId<=0) return
+        runCatching {
+            val effect=Equalizer(0,audioSessionId)
+            eq=effect
+            state.bands.value=List(effect.numberOfBands.toInt()) { effect.getCenterFreq(it.toShort())/1000 }
+            state.range.value=effect.bandLevelRange.let { it[0].toInt()..it[1].toInt() }
+            applyEq()
+        }.onFailure { releaseEq() }
+    }
+    private fun applyEq(){
+        val effect=eq ?: return
+        runCatching {
+            val levels=app.options.value.eq
+            for(i in state.bands.value.indices) effect.setBandLevel(i.toShort(),(levels.getOrNull(i) ?: 0).coerceIn(state.range.value).toShort())
+            effect.enabled=levels.any { it!=0 }
+        }.onFailure { releaseEq() }
+    }
+    private fun releaseEq(){ runCatching {eq?.release()}; eq=null; state.bands.value=emptyList() }
+    override fun onIsPlayingChanged(isPlaying:Boolean) {
+        if(!isPlaying){ endFade(); return }
+        cancelWait()
+        if(counted!=current && current.isNotBlank()){
+            val id=current
+            counted=id
+            owner.launch {
+                app.dao.played(id,System.currentTimeMillis())
+                val song=app.dao.find(id) ?: return@launch
+                val o=app.readOptions()
+                if(o.onPlay && o.target.isNotBlank() && song.cloud && !song.fresh) app.queue(listOf(song))
+            }
+        }
+    }
+    override fun onMediaItemTransition(item:MediaItem?,reason:Int){
+        counted=null
+        if(reason==Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+            recover.clear()
+            cancelWait()
+        }
+        val preview=overlap
+        val elapsed=if(preview!=null && reason==Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && overlapId==current)
+            preview.currentPosition else 0L
+        endFade()
+        if(elapsed>0) main.seekTo(elapsed)
+        if(main.isPlaying) onIsPlayingChanged(true)
+    }
+    override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int){
+        if(reason==Player.DISCONTINUITY_REASON_SEEK) { endFade(); cancelWait() }
+    }
+    override fun onPlayerError(error:PlaybackException) {
+        val id=current
+        val wanted=main.playWhenReady
+        owner.launch {
+            yield()
+            if(current!=id || main.playerError==null) return@launch
+            val song=app.dao.find(id)
+            if(song==null || !song.cloud || app.online() || !wanted) {
+                main.pause()
+                state.notice.value=if(song?.cloud==true) "Confira a conexão e o acesso ao Drive." else "Confira o acesso ao arquivo."
+                app.notices.emit(state.notice.value)
+                return@launch
+            }
+            val rule=app.readOptions().offline
+            val order=mutableListOf<Int>()
+            val timeline=main.currentTimeline
+            var idx=main.currentMediaItemIndex
+            while(idx in 0 until timeline.windowCount && order.size<timeline.windowCount) {
+                order.add(idx)
+                idx=timeline.getNextWindowIndex(idx,if(main.repeatMode==Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF,main.shuffleModeEnabled)
+            }
+            val candidates=order.associateWith { main.getMediaItemAt(it).mediaId }
+            val available=withContext(Dispatchers.IO) {
+                val catalog=app.dao.catalog().associateBy {it.id}
+                val valid=mutableSetOf<Int>()
+                for((i,key) in candidates) {
+                    val row=catalog[key] ?: continue
+                    if(i!=order.first() && row.offline && app.files.readable(row.local)) { valid.add(i);break }
+                    if(rule==OfflineRule.WAIT) break
+                }
+                valid
+            }
+            if(current!=id || !main.playWhenReady || main.playerError==null) return@launch
+            val decision=offlineChoice(order,rule){ it in available }
+            if(rule==OfflineRule.RECOVER) recover.addAll(decision.pending.map { main.getMediaItemAt(it).mediaId })
+            if(decision.next!=null){
+                main.seekToDefaultPosition(decision.next); main.prepare(); main.play()
+            } else {
+                main.pause()
+                waiting=rule!=OfflineRule.SKIP
+                state.notice.value=if(waiting) "Aguardando conexão" else "Sem faixas disponíveis offline"
+                app.notices.emit(state.notice.value)
+            }
+        }
+    }
+    private fun tick(){
+        val now=System.currentTimeMillis()
+        if(state.timer.value in 1..now){
+            state.timer.value=0;cancelWait(); main.pause();endFade()
+        }
+        if((waiting || (recover.isNotEmpty() && main.isPlaying)) && app.online()){
+            if(waiting) {
+                cancelWait();recover.remove(current);main.prepare();main.play()
+            }
+            val pending=recover.distinct().filter { it!=current }.mapNotNull { tracks[it] }
+            recover.clear()
+            if(pending.isNotEmpty()) {
+                val index=main.currentMediaItemIndex
+                // Play missed items after this one, then continue at the next original track.
+                main.addMediaItems(index+1,pending.map { it.item(app) })
+            }
+        }
+        if(!main.isPlaying) return
+        if(now-lastSave>5000) snapshot()
+        val duration=app.options.value.fade*1000L
+        val left=main.duration-main.currentPosition
+        if(duration==0L || main.repeatMode==Player.REPEAT_MODE_ONE || main.nextMediaItemIndex<0 ||
+            main.duration<duration*2 || left !in 1..duration+2500) { endFade(); return }
+        val item=main.getMediaItemAt(main.nextMediaItemIndex)
+        if(overlapId!=item.mediaId) {
+            endFade()
+            overlapId=item.mediaId
+            overlap=newPlayer(false).apply { volume=0f;setMediaItem(item);prepare() }
+        }
+        val preview=overlap ?: return
+        if(left<=duration && preview.playbackState==Player.STATE_READY && preview.duration>duration){
+            if(!preview.playWhenReady) preview.play()
+            val ratio=(preview.currentPosition.toFloat()/duration).coerceIn(0f,1f)
+            preview.volume=ratio
+            main.volume=1f-ratio
+        } else if(preview.playWhenReady) endFade()
+    }
+    private fun endFade(){
+        overlap?.release();overlap=null;overlapId=""
+        if(main.volume!=1f) main.volume=1f
+    }
+    override fun onDestroy(){
+        snapshot();checkpoints.close();owner.cancel();endFade();releaseEq()
+        main.removeListener(this);library.release();main.release();cache.release()
+        state.playing.value=false
+        app.scope.launch { OuviraWidget().updateAll(app) }
+        super.onDestroy()
+    }
+}

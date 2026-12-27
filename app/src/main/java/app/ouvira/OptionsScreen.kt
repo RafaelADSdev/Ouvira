@@ -1,0 +1,199 @@
+package app.ouvira
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.*
+import java.io.File
+import android.net.Uri
+import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.flow.first
+
+@Composable fun Top(title:String,back:()->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
+        Action(I.ArrowBack,"Voltar",click=back)
+        Label(title,24,weight=FontWeight.ExtraBold,modifier=Modifier.weight(1f))
+    }
+}
+@Composable private fun Heading(name:String){
+    Label(name,14,lilac,FontWeight.Bold,Modifier.padding(start=20.dp,top=20.dp,bottom=6.dp))
+}
+@Composable private fun Toggle(icon:ImageVector,title:String,note:String,checked:Boolean,click:()->Unit) {
+    ItemRow(icon,title,note,tail={ Switch(checked,null) },click=click)
+}
+@Composable fun OptionsScreen(vm:LibraryModel,page:String,o:Options,rows:List<Song>){
+    Column {
+        Top(when(page){ "sources"->"Pastas e contas";"downloads"->"Downloads";"car"->"Android Auto";else->"Configurações" }){vm.back()}
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=28.dp)) {
+            when(page){
+                "sources"->Sources(vm,o)
+                "downloads"->Downloads(vm,o,rows)
+                "car"->CarOptions(vm,o)
+                else->Preferences(vm,o)
+            }
+        }
+    }
+}
+@Composable private fun Preferences(vm:LibraryModel,o:Options){
+    val app=vm.app
+    ItemRow(I.FolderOpen,"Pastas e contas","Celular e Google Drive"){vm.go("sources")}
+    ItemRow(I.DownloadForOffline,"Downloads","Pasta de destino e sincronização"){vm.go("downloads")}
+    ItemRow(I.DirectionsCar,"Android Auto","Atalhos do painel"){vm.go("car")}
+    Heading("Biblioteca")
+    ItemRow(I.Palette,"Tema",skinName(o.skin)){vm.show("theme")}
+    Toggle(I.AutoAwesome,"Cores da capa","Colorir o fundo do player",o.dynamic){app.change {it.copy(dynamic=!it.dynamic)}}
+    Toggle(I.Splitscreen,"Separar por origem","Mostrar os filtros Celular e Drive",o.separate){
+        vm.source=if(o.separate)0 else 1
+        vm.selection=null;app.change {it.copy(separate=!it.separate)}
+    }
+    ItemRow(I.Home,"Ao abrir o app",o.start.title){vm.show("start")}
+    Toggle(I.Widgets,"Widget escuro","O tamanho se ajusta na tela inicial.",o.widgetDark){
+        vm.task {app.change {it.copy(widgetDark=!it.widgetDark)}.join();OuviraWidget().updateAll(app)}
+    }
+    Heading("Reprodução")
+    ItemRow(I.CloudOff,"Quando faltar sinal",ruleName(o.offline)){vm.show("offline")}
+    ItemRow(I.Bedtime,"Temporizador"){vm.show("timer")}
+    ItemRow(I.Tune,"Equalizador"){vm.show("eq")}
+    var value by remember {mutableFloatStateOf(o.fade.toFloat())}
+    Label("Transição entre faixas • "+if(value<1)"Desligada" else "${value.toInt()} s",16,weight=FontWeight.Bold,modifier=Modifier.padding(start=20.dp,top=16.dp))
+    Slider(value,{value=it},Modifier.padding(horizontal=20.dp).semantics {contentDescription="Duração do crossfade"},
+        valueRange=0f..12f,steps=11,onValueChangeFinished={app.change {it.copy(fade=value.toInt())}})
+    Label("Ouvira  0.1.0  •  Teste privado",12,muted,modifier=Modifier.padding(20.dp))
+}
+fun skinName(s:Skin)=listOf("Escuro","Claro","Preto AMOLED","Seguir o sistema")[s.ordinal]
+fun ruleName(s:OfflineRule)=listOf("Pular automaticamente","Pular e recuperar depois","Aguardar a conexão")[s.ordinal]
+fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de excluir","Excluir a cópia automaticamente")[s.ordinal]
+
+@Composable private fun Sources(vm:LibraryModel,o:Options){
+    val actions=LocalActions.current
+    val sources by vm.sources.collectAsStateWithLifecycle()
+    val status by vm.app.files.status.collectAsStateWithLifecycle()
+    ItemRow(I.CreateNewFolder,"Adicionar pasta do celular",click=actions.tree)
+    ItemRow(I.CloudQueue,"Escolher pasta do Drive",o.driveAccount.ifEmpty {"Conectar conta Google"}){
+        if(o.driveAccount.isEmpty())vm.show("driveInfo") else vm.browse()
+    }
+    ItemRow(I.AudioFile,"Selecionar arquivos","Inclui o Drive pelo seletor do Android",click=actions.docs)
+    if(o.driveAccount.isNotEmpty())ItemRow(I.Logout,"Desconectar o Drive",o.driveAccount){vm.show("disconnect")}
+    if(sources.isNotEmpty()){
+        Heading("Na biblioteca")
+        sources.forEach { s->
+            ItemRow(if(s.driveId.isEmpty())I.Folder else I.CloudQueue,s.name,if(s.auto)"Download automático" else "",
+                tail={Action(I.RemoveCircleOutline,"Remover ${s.name}",muted){vm.panel=Panel("remove",s.id)}}){
+                vm.task {vm.app.files.sync(s);vm.message("Biblioteca atualizada.")}
+            }
+        }
+        if(status.isEmpty())ItemRow(I.Sync,"Atualizar agora",highlight=true){
+            vm.task {vm.app.files.sync();vm.message("Biblioteca atualizada.")}
+        } else {LinearProgressIndicator(Modifier.fillMaxWidth());Label(status,13,muted,modifier=Modifier.padding(20.dp))}
+    }
+}
+@Composable fun DriveScreen(vm:LibraryModel){
+    val path=vm.drivePath
+    val actions=LocalActions.current
+    fun up(){if(path.size==1)vm.back() else vm.browse(path.dropLast(1))}
+    BackHandler {up()}
+    Column {
+        Top(path.last().second){up()}
+        Label(path.joinToString("  /  "){it.second},13,muted,modifier=Modifier.padding(horizontal=20.dp,vertical=8.dp),lines=2)
+        if(vm.driveLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
+        LazyColumn(Modifier.weight(1f)) {
+            if(vm.driveError.isNotBlank())item { ItemRow(I.Refresh,"Reconectar",vm.driveError,click=actions.connect) }
+            if(!vm.driveLoading && vm.driveError.isEmpty() && vm.folders.isEmpty()) item {
+                Label("Nenhuma subpasta",15,muted,modifier=Modifier.padding(20.dp))
+            }
+            items(vm.folders,key={it.id}){ dir->
+                ItemRow(I.Folder,dir.name,tail={Icon(I.ChevronRight,null)}){vm.browse(path+(dir.id to dir.name))}
+            }
+        }
+        Button(onClick={vm.chooseFolder()},enabled=path.size>1 && vm.driveError.isEmpty() && !vm.driveLoading,
+            modifier=Modifier.padding(20.dp).fillMaxWidth().heightIn(min=52.dp)){Text("Usar esta pasta e suas subpastas")}
+    }
+}
+@Composable private fun Downloads(vm:LibraryModel,o:Options,rows:List<Song>){
+    val app=vm.app
+    val sources by vm.sources.collectAsStateWithLifecycle()
+    val transfers by vm.jobs.collectAsStateWithLifecycle()
+    val progress by app.progress.collectAsStateWithLifecycle()
+    val a=LocalActions.current
+    val location=remember(o.target){o.target.takeIf {it.isNotEmpty()}?.let {Uri.parse(it).lastPathSegment?.substringAfter(':')} ?: "Escolher no celular"}
+    ItemRow(I.FolderOpen,"Pasta de destino",location,click=a.target)
+    Toggle(I.Wifi,"Só em rede sem franquia","Aguardar Wi-Fi ou rede sem limite de dados",o.wifi){
+        vm.task {app.change {it.copy(wifi=!it.wifi)}.join();app.transfers(!o.wifi,true)}
+    }
+    Toggle(I.Headphones,"Ao escutar","Salvar músicas reproduzidas pelo Drive",o.onPlay){
+        if(o.target.isBlank())a.target() else app.change {it.copy(onPlay=!it.onPlay)}
+    }
+    ItemRow(I.DeleteOutline,"Se for excluída do Drive",deletion(o.delete)){vm.show("deletion")}
+    Heading("Download automático por pasta")
+    val folders=sources.filter {it.driveId.isNotBlank()}
+    if(folders.isEmpty()) ItemRow(I.Add,"Adicionar pasta do Drive"){vm.go("sources")}
+    folders.forEach { s->
+        Toggle(I.CloudDownload,s.name,"Incluir novas músicas",s.auto){
+            if(o.target.isBlank())a.target() else vm.task {
+                val changed=s.copy(auto=!s.auto)
+                vm.dao.save(changed)
+                if(changed.auto) { app.queue(rows.filter {it.source==s.id});app.files.sync(changed) }
+            }
+        }
+    }
+    ItemRow(I.Refresh,"Atualizar agora",highlight=true){vm.task {app.files.sync();vm.message("Biblioteca atualizada.")}}
+    if(o.delete==DeleteRule.ASK)rows.filter {it.trashed && it.managed}.forEach { s->
+        ItemRow(I.DeleteOutline,s.title,"Na lixeira do Drive. Revisar cópia local."){vm.panel=Panel("deleteCopy",s.id)}
+    }
+    Heading("Fila de downloads")
+    if(transfers.isEmpty())Label("Nenhum download pendente",14,muted,modifier=Modifier.padding(20.dp))
+    val index=remember(rows){rows.associateBy {it.id}}
+    transfers.forEach { job->
+        val percent=progress?.takeIf {it.first==job.id}?.second
+        val s=index[job.id]
+        val desc=when {job.error!=""->job.error+" Toque para tentar novamente."
+            percent!=null && percent>=0->"$percent%"
+            percent!=null->"Baixando…"
+            else->"Aguardando"}
+        ItemRow(if(job.error=="")I.Downloading else I.Refresh,s?.title ?: "Arquivo",desc,
+            tail={Action(I.Close,"Cancelar download"){vm.task {vm.dao.cancel(job.id)}}}){
+            if(s!=null && job.error!="")vm.trip(listOf(s))
+        }
+    }
+}
+
+@Composable private fun CarOptions(vm:LibraryModel,o:Options){
+    Label("Escolha até quatro atalhos e coloque os mais usados no início. O painel define quantos aparecem.",15,muted,
+        modifier=Modifier.padding(20.dp),lines=5)
+    (o.car+Shortcut.entries.filterNot {it in o.car}).forEach { sc->
+        val index=o.car.indexOf(sc)
+        ItemRow(if(index<0)I.AddCircleOutline else I.CheckCircle,sc.label,highlight=index>=0,
+            tail={ if(index>0)Action(I.ArrowUpward,"Mover ${sc.label} para cima"){
+                vm.app.change {it.copy(car=it.car.toMutableList().apply {add(index-1,removeAt(index))})}
+            }}){
+            when {
+                index<0 && o.car.size>=4->vm.message("Remova um atalho antes de adicionar outro.")
+                index<0->vm.app.change {it.copy(car=it.car+sc)}
+                o.car.size>1->vm.app.change {it.copy(car=it.car-sc)}
+                else->vm.message("Escolha pelo menos um atalho.")
+            }
+        }
+    }
+}
