@@ -70,7 +70,7 @@
   <g transform="translate(278, 128)">
     <text x="0" y="28" fill="#F7F6FF" font-family="Manrope, 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="68" font-weight="800" letter-spacing="-1.8">Ouvira</text>
     <rect x="234" y="-12" width="84" height="30" rx="15" fill="#312D47" stroke="#BCA8FF" stroke-opacity="0.38" stroke-width="1"/>
-    <text x="276" y="8" text-anchor="middle" fill="#D5C8FF" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="0.4">v0.1.0</text>
+    <text x="276" y="8" text-anchor="middle" fill="#D5C8FF" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="0.4">v0.1.6</text>
 
     <text x="2" y="68" fill="#C7C3D8" font-family="Manrope, 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="500">
       Sua coleção local e do Google Drive, fluida no celular e no Android Auto.

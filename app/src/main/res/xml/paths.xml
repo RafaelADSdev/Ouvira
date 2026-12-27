@@ -1,1 +1,4 @@
-<paths><files-path name="art" path="covers/"/></paths>
+<paths>
+    <files-path name="art" path="covers/"/>
+    <cache-path name="replay" path="replay/"/>
+</paths>

@@ -1,0 +1,195 @@
+package app.ouvira
+
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.*
+import java.time.LocalDate
+import kotlin.math.*
+
+@Composable private fun Dial(r:Report) {
+    val accent=lilac
+    val faint=muted.copy(alpha=.2f)
+    Box(Modifier.widthIn(max=310.dp).fillMaxWidth().aspectRatio(1f),contentAlignment=Alignment.Center){
+        Canvas(Modifier.fillMaxSize().padding(25.dp).semantics {
+            contentDescription=r.hours.mapIndexedNotNull { h,v->if(v>0)"$h horas, ${durationLabel(v)}" else null }.joinToString()
+        }){
+            val radius=size.minDimension/2
+            val max=r.hours.max().coerceAtLeast(1)
+            drawCircle(faint,radius,style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            r.hours.forEachIndexed { h,ms->
+                val angle=h*PI/12-PI/2
+                fun point(f:Float)=center+Offset(cos(angle).toFloat(),sin(angle).toFloat())*(radius*f)
+                val level=ms.toFloat()/max
+                val end=point(.54f+.36f*level)
+                if(h==r.peak && ms>0)drawLine(accent.copy(alpha=.18f),point(.49f),end,radius*.14f,StrokeCap.Round)
+                drawLine(if(ms==0L)faint else accent.copy(alpha=.42f+.58f*level),
+                    point(.49f),end,radius*.078f,StrokeCap.Round)
+            }
+        }
+        listOf(Alignment.TopCenter,Alignment.CenterEnd,Alignment.BottomCenter,Alignment.CenterStart)
+            .forEachIndexed { i,a->Label("${i*6}",13,muted,FontWeight.Bold,Modifier.align(a)) }
+        Column(horizontalAlignment=Alignment.CenterHorizontally){
+            Label(r.clock,24,ink,FontWeight.ExtraBold)
+            Label(r.phase,12,muted)
+        }
+    }
+}
+
+@Composable private fun WeekBars(r:Report) {
+    val max=r.days.max().coerceAtLeast(1)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        r.days.forEachIndexed { i,ms->
+            Column(Modifier.weight(1f).semantics(mergeDescendants=true){
+                contentDescription=durationLabel(ms)
+            },horizontalAlignment=Alignment.CenterHorizontally){
+                Box(Modifier.size(17.dp,82.dp).background(muted.copy(alpha=.12f),CircleShape)){
+                    if(ms>0)Box(Modifier.fillMaxWidth().fillMaxHeight((ms.toFloat()/max).coerceAtLeast(.05f))
+                        .align(Alignment.BottomCenter).background(lilac,CircleShape))
+                }
+                Label(listOf("Seg","Ter","Qua","Qui","Sex","Sáb","Dom")[i],12,muted,modifier=Modifier.padding(top=6.dp))
+            }
+        }
+    }
+}
+
+@Composable private fun StatBox(title:String,content:@Composable ColumnScope.()->Unit){
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer,RoundedCornerShape(26.dp))
+        .padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Label(title,18,ink,FontWeight.ExtraBold)
+        content()
+    }
+}
+
+@Composable fun ListeningScreen(vm:LibraryModel,songs:List<Song>,dynamic:Boolean){
+    val history by remember(vm){vm.dao.listening()}.collectAsStateWithLifecycle(null)
+    var filter by rememberSaveable { mutableStateOf(PeriodFilter.MONTH) }
+    var offset by rememberSaveable { mutableLongStateOf(0) }
+    var category by rememberSaveable { mutableIntStateOf(0) }
+    var replay by remember { mutableStateOf<Report?>(null) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit){while(true){delay(60000);today=LocalDate.now()}}
+    val end=when(filter){
+        PeriodFilter.MONTH->today.withDayOfMonth(1).plusMonths(1-offset).minusDays(1)
+        PeriodFilter.YEAR->today.withDayOfYear(1).plusYears(1-offset).minusDays(1)
+        PeriodFilter.WEEK->today.plusDays(7L-today.dayOfWeek.value).minusWeeks(offset)
+        PeriodFilter.ALL->today
+    }.coerceAtMost(today)
+    val title=when(filter){
+        PeriodFilter.MONTH->end.monthLabel()
+        PeriodFilter.YEAR->end.year.toString()
+        PeriodFilter.ALL->"Todo o período"
+        PeriodFilter.WEEK->{
+            val fmt=java.time.format.DateTimeFormatter.ofPattern("dd/MM/yy")
+            end.minusDays(end.dayOfWeek.value-1L).format(fmt)+" – "+end.format(fmt)
+        }
+    }
+    val data=history
+    var result by remember(filter,end){mutableStateOf<Report?>(null)}
+    LaunchedEffect(data,songs,filter,end){
+        if(data!=null)result=withContext(Dispatchers.Default){report(data,songs,filter,end)}
+    }
+    val r=result
+    Column(Modifier.fillMaxSize()){
+        Top("Minha escuta"){vm.back()}
+        LazyRow(contentPadding=PaddingValues(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+            items(PeriodFilter.entries.toList()){ p->
+                FilterChip(filter==p,{filter=p;offset=0},{Text(p.label)})
+            }
+        }
+        if(filter!=PeriodFilter.ALL)Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),
+            verticalAlignment=Alignment.CenterVertically){
+            Action(I.ChevronLeft,"Período anterior"){offset++}
+            Label(title,16,ink,FontWeight.Bold,Modifier.weight(1f),align=TextAlign.Center)
+            IconButton({offset--},enabled=offset>0){Icon(I.ChevronRight,"Próximo período")}
+        }
+        if(r==null){LinearProgressIndicator(Modifier.fillMaxWidth());return@Column}
+        key(filter,end){
+            LazyColumn(contentPadding=PaddingValues(16.dp,16.dp,16.dp,16.dp+LocalPlayerInset.current),verticalArrangement=Arrangement.spacedBy(14.dp)){
+                if(r.memory!=null && offset==0L)item {
+                    ItemRow(I.History,"Há um ano, neste dia","${r.memory.title} · ${r.memory.artist}",true){
+                        vm.play(listOf(r.memory),0)
+                    }
+                }
+                if(r.total==0L){
+                    item { StatBox("Ainda sem escutas"){
+                        Label("O tempo começa a contar quando a música toca. As escutas anteriores à atualização não têm duração registrada.",15,muted,lines=6)
+                    }}
+                    return@LazyColumn
+                }
+                item { StatBox("Relógio de escuta"){
+                    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Dial(r)}
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        listOf("Tempo ouvido" to durationLabel(r.total),"Sequência" to dayCount(r.streak)).forEach { (name,value)->
+                            Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.secondaryContainer,RoundedCornerShape(18.dp)).padding(12.dp)){
+                                Label(name,12,muted)
+                                Label(value,18,lilac,FontWeight.ExtraBold,lines=2)
+                            }
+                        }
+                    }
+                    Label("Recorde no período · ${dayCount(r.record)}",14,muted)
+                    r.prior?.let { prior->
+                        val change=if(prior>0) "%+.1f%%".format(ptBR,(r.total-prior)*100.0/prior) else "Sem registros"
+                        Label("$change · período anterior (${durationLabel(prior)})",13,muted,lines=2)
+                    }
+                }}
+                if(filter==PeriodFilter.MONTH || filter==PeriodFilter.YEAR)item {
+                    Column(Modifier.background(MaterialTheme.colorScheme.secondaryContainer,RoundedCornerShape(22.dp))){
+                        ItemRow(I.AutoAwesome,"Ouvira Replay","Ver retrospectiva de $title",true,
+                            tail={Icon(I.PlayCircle,null,tint=lilac)}){replay=r}
+                        if(filter==PeriodFilter.YEAR && r.tracks.isNotEmpty()){
+                            ItemRow(I.QueueMusic,"Top 100 de $title","Tocar as ${minOf(100,r.tracks.size)} mais ouvidas"){
+                                vm.play(r.tracks.take(100).map {it.song},0)
+                            }
+                        }
+                    }
+                }
+                item { StatBox("Atividade por dia"){WeekBars(r)} }
+                item {
+                    LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                        itemsIndexed(listOf("Artistas","Músicas","Álbuns")){i,name->
+                            FilterChip(category==i,{category=i},{Text(name)})
+                        }
+                    }
+                }
+                val ranks=listOf(r.artists,r.tracks,r.albums)[category]
+                itemsIndexed(ranks.take(100)){i,rank->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        val queue=r.tracks.map {it.song}.filter { s->when(category){
+                            0->s.artist==rank.song.artist
+                            2->s.album==rank.song.album && s.artist==rank.song.artist
+                            else->true
+                        }}
+                        vm.play(queue,if(category==1)i else 0)
+                    }.padding(vertical=3.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                        Label("${i+1}",13,muted)
+                        Cover(rank.song,Modifier.size(48.dp),if(category==0)24 else 10)
+                        Column(Modifier.weight(1f)){
+                            Label(rank.name,15,ink,FontWeight.Bold)
+                            if(category!=0)Label(rank.song.artist,12,muted)
+                        }
+                        Label(durationLabel(rank.ms),12,lilac)
+                    }
+                }
+                item { Label("Tempos medidos neste dispositivo. O ranking inclui as faixas disponíveis na biblioteca.",12,muted,lines=4) }
+            }
+        }
+    }
+    replay?.let { Replay(vm,it,title,filter==PeriodFilter.YEAR,dynamic){replay=null} }
+}

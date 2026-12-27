@@ -15,3 +15,7 @@ captures/
 out/
 entregas/
 signing.properties
+# Histórico local de trabalho e credenciais exportadas
+docs/CONTEXTO-CONVERSA.md
+client_secret*.json
+google-services.json

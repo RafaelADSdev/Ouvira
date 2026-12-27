@@ -9,6 +9,7 @@ import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -19,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
@@ -93,6 +95,8 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     var folders by mutableStateOf(emptyList<DriveEntry>())
     var driveLoading by mutableStateOf(false)
     var driveError by mutableStateOf("")
+    var folderAccount by mutableStateOf("")
+        private set
     private var folderJob:Job?=null
     val controllerFuture=app.controllerFuture()
     init {
@@ -126,14 +130,25 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     fun task(job:suspend ()->Unit)=viewModelScope.launch {
         try { job() } catch(e:CancellationException){ throw e }
         catch(e:ApiException){
-            message(if(e.statusCode==10) "Conexão Google ainda não configurada. Use Selecionar arquivos."
-                else "Google • erro ${e.statusCode}. Tente selecionar arquivos manualmente.")
+            message(when(e.statusCode) {
+                10 -> "Google (10) • Verifique a configuração OAuth do Ouvira no Google Cloud."
+                7 -> "Google (7) • Verifique a internet e tente de novo."
+                16,12501 -> "Google (${e.statusCode}) • Autorização interrompida. Tente conectar novamente."
+                else -> "Google • erro ${e.statusCode}. Não foi possível autorizar o Drive."
+            })
         }
         catch(_:SecurityException){ message("Acesso recusado. Selecione a pasta novamente.") }
         catch(e:IOException){ message(e.message?.takeIf { !it.contains('/') } ?: "Não foi possível ler os arquivos.") }
         catch(_:Exception){message("Não foi possível concluir. Verifique a conexão e as permissões.")}
     }
-    val content=combine(songs,lists,snapshotFlow { Filters(tab,query,source,selection) }) { rows,mixes,f->
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val annual=snapshotFlow { tab==Section.LISTS }.flatMapLatest { visible->
+        if(!visible) flowOf(emptyList()) else {
+            val first=java.time.LocalDate.now().withDayOfYear(1)
+            dao.annualTop(first.toEpochDay(),first.plusYears(1).toEpochDay()-1).distinctUntilChanged()
+        }
+    }
+    val content=combine(songs,lists,annual,snapshotFlow { Filters(tab,query,source,selection) }) { rows,mixes,top,f->
         val q=f.query.folded()
         val items=rows.filter { (f.source==0 || (f.source==2)==it.cloud) && (q.isEmpty() || it.searchText.contains(q)) }
         val grouped=when(f.tab){
@@ -143,6 +158,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
             Section.LISTS -> {
                 val indexed=items.associateBy {it.id}
                 linkedMapOf("Mais ouvidas" to items.filter {it.count>0}.sortedByDescending {it.count}.take(100),
+                    "Top 100 do ano" to top.mapNotNull(indexed::get),
                     "Adicionadas recentemente" to items.sortedByDescending {it.added}.take(100))+
                     mixes.associate { it.name to it.ids.mapNotNull(indexed::get) }
             }
@@ -159,7 +175,15 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope,SharingStarted.Eagerly,Content())
     fun show(name:String){panel=Panel(name)}
     fun go(name:String){panel=null;full=false;if(stack.last()!=name)stack.add(name)}
-    fun back(){if(stack.size>1)stack.removeAt(stack.lastIndex)}
+    fun back(){
+        if(stack.last()=="drive"){
+            folderJob?.cancel()
+            folderAccount=""
+            folders=emptyList()
+            drivePath=listOf("root" to "Meu Drive")
+        }
+        if(stack.size>1)stack.removeAt(stack.lastIndex)
+    }
     fun play(items:List<Song>,pos:Int){
         val c=controller ?: return message("Conectando ao player…")
         val s=items.getOrNull(pos) ?: return
@@ -182,28 +206,49 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     fun browse(path:List<Pair<String,String>> = listOf("root" to "Meu Drive")){
         go("drive")
         folderJob?.cancel()
-        drivePath=path;folders=emptyList();driveLoading=true;driveError=""
+        drivePath=path;folders=emptyList();driveLoading=true;driveError="";folderAccount=""
         folderJob=task {
-            try { folders=app.drive.list(app.readOptions().driveAccount,path.last().first,true) }
+            try {
+                val email=app.readOptions().driveAccount
+                val result=app.drive.list(email,path.last().first,true)
+                currentCoroutineContext().ensureActive()
+                folderAccount=email
+                folders=result
+            }
             catch(e:CancellationException){ throw e }
+            catch(e:DriveAccessError){ driveError=e.message.orEmpty() }
             catch(_:Exception){driveError="Não foi possível listar as pastas. Verifique a conexão ou reconecte sua conta."}
-            finally { driveLoading=false }
+            finally { if(currentCoroutineContext().isActive) driveLoading=false }
         }
     }
     fun chooseFolder(){
         val (folder,name)=drivePath.last()
-        if(folder=="root")return
-        val s=Source("drive:${app.options.value.driveAccount}:$folder",name,folder)
+        val email=folderAccount
+        if(folder=="root" || email.isEmpty() || driveLoading || driveError.isNotEmpty())return
         back()
-        task { if(sources.value.none { it.id==s.id })dao.save(s);app.files.sync(s) }
+        task { app.files.addDriveFolder(email,folder,name);message("Pasta sincronizada.") }
     }
 }
-class Actions(val tree:()->Unit,val docs:()->Unit,val target:()->Unit,val connect:()->Unit,val lyric:(String)->Unit)
+class Actions(val tree:()->Unit,val docs:()->Unit,val target:()->Unit,val connect:()->Unit,val lyric:(String)->Unit,val cover:(String)->Unit)
+internal fun <T> driveAuthorization(res:ActivityResult, parse:(Intent)->T):T {
+    val data=res.data ?: throw IOException("O Google voltou sem detalhes (resultado ${res.resultCode}). Tente conectar novamente.")
+    if(data.hasExtra(StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION)) {
+        throw IOException("Não foi possível abrir a autorização. Confira o Google Play Services.")
+    }
+    // Mesmo com RESULT_CANCELED, o Google pode enviar um status de erro no Intent.
+    return parse(data)
+}
+
 val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis")}
 @Composable private fun actions(vm:LibraryModel):Actions{
     val app=vm.app
     val context=LocalContext.current
     var lyricId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var coverId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val cover=rememberLauncherForActivityResult(OpenDocument()){ uri->
+        val id=coverId
+        if(uri!=null) vm.task { app.files.chooseCover(id,uri) }
+    }
     val dir=rememberLauncherForActivityResult(OpenDocumentTree()){ u-> u?.let { vm.task { app.files.addTree(it) } } }
     val docs=rememberLauncherForActivityResult(OpenMultipleDocuments()){ list-> if(list.isNotEmpty())vm.task {app.files.addDocs(list)} }
     val lrc=rememberLauncherForActivityResult(OpenDocument()){ u->u?.let {vm.task {
@@ -218,18 +263,18 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
         }
     }}
     val auth=rememberLauncherForActivityResult(StartIntentSenderForResult()){ res->
-        if(res.resultCode==android.app.Activity.RESULT_OK) vm.task {
-            val result=Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(res.data)
-            app.drive.connect(result);vm.browse()
-        } else vm.message("Conexão cancelada. Você pode selecionar arquivos manualmente.")
+        vm.task {
+            val result=driveAuthorization(res) { Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(it) }
+            app.drive.connect(result.accessToken);vm.browse()
+        }
     }
     return Actions({dir.launch(null)},{docs.launch(arrayOf("audio/*"))},{target.launch(null)},{
         vm.task {
             val result=Identity.getAuthorizationClient(context).authorize(app.drive.request(app.readOptions().driveAccount)).await()
             if(result.hasResolution()) auth.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
-            else { app.drive.connect(result);vm.browse() }
+            else { app.drive.connect(result.accessToken);vm.browse() }
         }
-    },{id->lyricId=id;lrc.launch(arrayOf("*/*"))})
+    },{id->lyricId=id;lrc.launch(arrayOf("*/*"))},{id->coverId=id;cover.launch(arrayOf("image/*"))})
 }
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
@@ -269,20 +314,28 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
         CompositionLocalProvider(LocalActions provides actions,LocalContentColor provides ink){
             Box(Modifier.fillMaxSize().background(base).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
                 SharedTransitionLayout {
-                    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().widthIn(max=820.dp)) {
-                        Box(Modifier.weight(1f)){
-                            NavDisplay(backStack=vm.stack,onBack={vm.back()},entryProvider=entryProvider {
-                                entry<String> { page->
-                                    when(page) {
-                                        "home"->LibraryScreen(vm,o,rows)
-                                        "drive"->DriveScreen(vm)
-                                        else->OptionsScreen(vm,page,o,rows)
+                    val backdrop=rememberGraphicsLayer()
+                    val density=LocalDensity.current
+                    var playerHeight by remember { mutableStateOf(72.dp) }
+                    CompositionLocalProvider(LocalPlayerInset provides if(song==null) 0.dp else playerHeight) {
+                        Box(Modifier.fillMaxSize().systemBarsPadding().imePadding().widthIn(max=820.dp)) {
+                            Box(Modifier.fillMaxSize().glassSource(backdrop,song!=null).background(base)){
+                                NavDisplay(backStack=vm.stack,onBack={vm.back()},entryProvider=entryProvider {
+                                    entry<String> { page->
+                                        when(page) {
+                                            "home"->LibraryScreen(vm,o,rows)
+                                            "listening"->ListeningScreen(vm,rows,o.dynamic)
+                                            "drive"->DriveScreen(vm)
+                                            else->OptionsScreen(vm,page,o,rows)
+                                        }
                                     }
-                                }
-                            })
-                        }
-                        AnimatedVisibility(!vm.full && song!=null,enter=fadeIn(),exit=fadeOut()){
-                            if(song!=null) MiniPlayer(vm,song,Modifier.sharedElement(rememberSharedContentState("art"),this))
+                                })
+                            }
+                            AnimatedVisibility(!vm.full && song!=null,modifier=Modifier.align(Alignment.BottomCenter)
+                                .onSizeChanged { size-> if(size.height>0) playerHeight=with(density){size.height.toDp()} },
+                                enter=fadeIn(),exit=fadeOut()){
+                                if(song!=null) MiniPlayer(vm,song,Modifier.sharedElement(rememberSharedContentState("art"),this),backdrop)
+                            }
                         }
                     }
                     AnimatedVisibility(vm.full && song!=null,enter=fadeIn(tween(220))+slideInVertically{it/7},

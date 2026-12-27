@@ -28,11 +28,30 @@ fun treeRoot(uri:Uri)=Docs.buildDocumentUriUsingTree(uri,Docs.getTreeDocumentId(
 fun ContentResolver.label(uri:Uri):String = query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)
     ?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "Músicas"
 
-class LibraryFiles(private val app:Ouvira) {
+class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
     private val cr=app.contentResolver
     private val dao=app.dao
     val status=MutableStateFlow("")
     private val lock=Mutex()
+
+    suspend fun addDriveFolder(email:String,folder:String,name:String) {
+        val source=lock.withLock {
+            if(email.isBlank() || email!=app.readOptions().driveAccount)
+                throw IOException("A conta do Drive mudou. Abra a pasta novamente.")
+            require(folder.isNotBlank() && folder!="root")
+            val id="drive:$email:$folder"
+            dao.sources().first().firstOrNull { it.id==id }
+                ?: Source(id,name,folder).also { dao.save(it) }
+        }
+        sync(source)
+    }
+
+    // Wait for any current scan before removing its sources. Local copies stay available.
+    suspend fun disconnectDrive()=lock.withLock {
+        dao.sources().first().filter { it.driveId.isNotBlank() }.forEach { dao.forget(it.id) }
+        app.setDriveAccount("")
+        drive.clear()
+    }
 
     suspend fun addTree(uri:Uri)=withContext(Dispatchers.IO) {
         cr.retain(uri)
@@ -130,8 +149,11 @@ class LibraryFiles(private val app:Ouvira) {
                 currentCoroutineContext().ensureActive()
                 val old=known[item.id]
                 val lyric=lrc[item.fileName.substringBeforeLast('.').lowercase()] ?: old?.lyrics.orEmpty()
-                if(item==old && item.lyrics==lyric) continue
-                val updated=if(old?.revision==item.revision) item else metadata(item)
+                // Earlier imports discarded all tags when the embedded picture failed to decode.
+                val retry=item.art.isEmpty() && item.duration==0L && item.artist=="Artista desconhecido"
+                if(item==old && item.lyrics==lyric && !retry) continue
+                val updated=if(old?.revision==item.revision && !retry) item else metadata(item)
+                if(updated==old && updated.lyrics==lyric) continue
                 dao.merge(updated.copy(lyrics=lyric))
                 if(seen.size%25==0) status.value="${seen.size} faixas • ${s.name}"
             }
@@ -149,7 +171,7 @@ class LibraryFiles(private val app:Ouvira) {
             currentCoroutineContext().ensureActive()
             val (id,path)=todo.removeFirst()
             if(!visited.add(id)) continue
-            for(f in app.drive.list(email,id)){
+            for(f in drive.list(email,id)){
                 if(f.folder) { todo.add(f.id to "$path/${f.name}"); continue }
                 if(!audio(f.name,f.mime)) continue
                 val key="g:$email:${f.id}"
@@ -167,7 +189,7 @@ class LibraryFiles(private val app:Ouvira) {
         val rows=dao.from(s.id)
         for(song in rows.filter { it.id !in seen && !it.trashed }) {
             // A missing listing, revoked consent or 404 is never proof of deletion.
-            if(runCatching { app.drive.trashed(email,song.remote) }.getOrNull()==true) {
+            if(runCatching { drive.trashed(email,song.remote) }.getOrNull()==true) {
                 val old=dao.find(song.id) ?: continue
                 if(shouldDelete(options.delete,true,old.managed)) removeCopy(old)
                 val now=dao.find(song.id) ?: continue
@@ -176,25 +198,58 @@ class LibraryFiles(private val app:Ouvira) {
         }
         if(s.auto && options.target.isNotEmpty()) app.queue(rows.filter { it.id in seen && !it.fresh })
     }
+    private fun writeCover(name:String,decode:(BitmapFactory.Options)->Bitmap?):String? {
+        val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+        decode(opts)
+        if(opts.outWidth<=0 || opts.outHeight<=0) return null
+        opts.inSampleSize=1
+        while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>1024) opts.inSampleSize*=2
+        opts.inJustDecodeBounds=false
+        val image=decode(opts) ?: return null
+        val dest=File(app.covers,"$name.jpg")
+        val temp=File(app.covers,"${UUID.randomUUID()}.tmp")
+        return try {
+            val ok=temp.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG,88,it) }
+            if(ok && temp.renameTo(dest)) dest.absolutePath else null
+        } finally { image.recycle();temp.delete() }
+    }
+
+    private fun embeddedCover(s:Song,data:ByteArray):String? {
+        val name=shortId(s.id+s.revision)
+        val existing=File(app.covers,"$name.jpg")
+        if(existing.length()>0) return existing.absolutePath
+        return writeCover(name) { BitmapFactory.decodeByteArray(data,0,data.size,it) }
+    }
+
+    suspend fun chooseCover(id:String,uri:Uri)=withContext(Dispatchers.IO) {
+        val old=dao.find(id) ?: return@withContext
+        val path=writeCover("custom-${UUID.randomUUID()}") { opts->
+            cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it,null,opts) }
+        } ?: throw IOException("Não foi possível ler essa imagem. Escolha outra capa.")
+        dao.setCover(id,path)
+        val previous=File(old.art)
+        if(previous.parentFile==app.covers && previous.name.startsWith("custom-")) previous.delete()
+    }
+
+    internal suspend fun playbackMetadata(id:String, tags:androidx.media3.common.MediaMetadata) {
+        val s=dao.find(id) ?: return
+        fun CharSequence?.field(fallback:String)=this?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
+        val title=if(s.title==s.fileName.substringBeforeLast('.')) tags.title.field(s.title) else s.title
+        val artist=if(s.artist=="Artista desconhecido" || s.artist=="Google Drive")
+            (tags.artist ?: tags.albumArtist).field(s.artist) else s.artist
+        val album=if(s.album=="Sem álbum") tags.albumTitle.field(s.album) else s.album
+        val art=if(s.art.isNotBlank() && File(s.art).length()>0) s.art
+            else tags.artworkData?.let { embeddedCover(s,it) } ?: s.art
+        if(title!=s.title || artist!=s.artist || album!=s.album || art!=s.art)
+            dao.updateTags(s.id,s.revision,s.art,title,artist,album,art)
+    }
+
     fun metadata(s:Song):Song {
         val r=MediaMetadataRetriever()
         return try {
             r.setDataSource(app,Uri.parse(s.local))
             fun field(key:Int)=r.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
-            val art=r.embeddedPicture?.let { data ->
-                val out=File(app.covers,shortId(s.id+s.revision)+".jpg")
-                if(!out.exists()){
-                    val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
-                    BitmapFactory.decodeByteArray(data,0,data.size,opts)
-                    while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>1024) opts.inSampleSize*=2
-                    opts.inJustDecodeBounds=false
-                    BitmapFactory.decodeByteArray(data,0,data.size,opts)?.let { b ->
-                        out.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG,88,it) }
-                        b.recycle()
-                    }
-                }
-                out.takeIf { it.isFile }?.absolutePath
-            }
+            val art=r.embeddedPicture?.let { embeddedCover(s,it) }
             s.copy(title=field(7) ?: s.title,artist=field(2) ?: s.artist,album=field(1) ?: s.album,
                 duration=field(9)?.toLongOrNull() ?: 0,art=art.orEmpty())
         } catch(_:Exception) { s } finally { runCatching { r.release() } }

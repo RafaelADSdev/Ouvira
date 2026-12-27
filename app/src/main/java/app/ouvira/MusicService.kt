@@ -19,7 +19,10 @@ import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
 
+// Each slide requests a fresh clip even when consecutive slides use the same song.
+class Excerpt(val song:Song)
 class PlaybackState {
+    val excerpt=MutableStateFlow<Excerpt?>(null)
     val timer=MutableStateFlow(0L)
     val bands=MutableStateFlow<List<Int>>(emptyList())
     val range=MutableStateFlow(-1500..1500)
@@ -44,6 +47,16 @@ class MusicService:MediaLibraryService(),Player.Listener {
     private var overlap:ExoPlayer?=null
     private var overlapId=""
     private var lastSave=0L
+    private val meter=ListeningMeter()
+    private var excerptPlayer:ExoPlayer?=null
+    private fun measure(id:String,force:Boolean=true){
+        val rows=meter.update(id,android.os.SystemClock.elapsedRealtime(),System.currentTimeMillis(),
+            java.time.ZoneId.systemDefault(),force)
+        if(rows.isNotEmpty()) app.scope.launch {
+            try { app.dao.record(rows) }
+            catch(e:android.database.sqlite.SQLiteException){ app.notices.tryEmit("Não foi possível salvar a escuta.") }
+        }
+    }
     private var widgetJob:Job?=null
     private var tracks=emptyMap<String,Song>()
     private val current get()=main.currentMediaItem?.mediaId.orEmpty()
@@ -67,8 +80,9 @@ class MusicService:MediaLibraryService(),Player.Listener {
             val song=runBlocking { app.dao.find(id) } ?: throw IOException()
             when {
                 song.offline && app.files.readable(song.local) -> spec.withUri(Uri.parse(song.local))
-                song.trashed || !song.cloud -> throw IOException("Arquivo indisponível")
+                song.hidden || song.trashed || !song.cloud -> throw IOException("Arquivo indisponível")
                 song.remote.startsWith("content:") -> spec.withUri(Uri.parse(song.remote))
+                song.email()!=runBlocking { app.readOptions().driveAccount } -> throw IOException("Drive desconectado.")
                 else -> spec.buildUpon().setUri(app.drive.url(song.remote)).setKey(song.id+"#"+song.revision).build()
             }
         }
@@ -101,10 +115,36 @@ class MusicService:MediaLibraryService(),Player.Listener {
             }
         }
         owner.launch { app.dao.watch().collect { rows ->
+            val oldArt=tracks[current]?.art
             tracks=withContext(Dispatchers.Default){ rows.associateBy {it.id} }
+            if(oldArt!=tracks[current]?.art) widget()
             library.notifyChildrenChanged("root",app.options.value.car.size,null)
         }}
         owner.launch { app.options.collect { applyEq(); widget() } }
+        owner.launch {
+            state.excerpt.collectLatest { request ->
+                val song=request?.song ?: return@collectLatest
+                main.pause()
+                val player=newPlayer(false)
+                excerptPlayer=player
+                try {
+                    player.setAudioAttributes(AudioAttributes.DEFAULT,true)
+                    player.setHandleAudioBecomingNoisy(true)
+                    player.addListener(object:Player.Listener {
+                        override fun onPlayerError(error:PlaybackException){
+                            app.notices.tryEmit("Trecho indisponível. Confira o arquivo ou a conexão.")
+                        }
+                    })
+                    player.setMediaItem(song.item(app),minOf(30000L,song.duration.coerceAtLeast(0)/3))
+                    player.prepare()
+                    player.play()
+                    delay(8000)
+                } finally {
+                    player.release()
+                    excerptPlayer=null
+                }
+            }
+        }
     }
     private fun newPlayer(primary:Boolean)=ExoPlayer.Builder(this)
         .setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build().apply {
@@ -151,14 +191,17 @@ class MusicService:MediaLibraryService(),Player.Listener {
     private fun applyEq(){
         val effect=eq ?: return
         runCatching {
-            val levels=app.options.value.eq
-            for(i in state.bands.value.indices) effect.setBandLevel(i.toShort(),(levels.getOrNull(i) ?: 0).coerceIn(state.range.value).toShort())
+            val levels=app.options.value.eqLevels(state.bands.value,state.range.value)
+            levels.forEachIndexed { i,level-> effect.setBandLevel(i.toShort(),level.toShort()) }
             effect.enabled=levels.any { it!=0 }
         }.onFailure { releaseEq() }
     }
     private fun releaseEq(){ runCatching {eq?.release()}; eq=null; state.bands.value=emptyList() }
     override fun onIsPlayingChanged(isPlaying:Boolean) {
+        measure(if(isPlaying) current else "")
         if(!isPlaying){ endFade(); return }
+        excerptPlayer?.pause()
+        state.excerpt.value=null
         cancelWait()
         if(counted!=current && current.isNotBlank()){
             val id=current
@@ -171,7 +214,27 @@ class MusicService:MediaLibraryService(),Player.Listener {
             }
         }
     }
+    override fun onTracksChanged(tracks:Tracks) {
+        val id=current
+        if(id.isBlank()) return
+        // Read the selected stream directly. The queue already contains placeholder labels.
+        for(group in tracks.groups) {
+            if(group.type!=C.TRACK_TYPE_AUDIO) continue
+            for(i in 0 until group.length) {
+                if(!group.isTrackSelected(i)) continue
+                val tags=group.getTrackFormat(i).metadata ?: continue
+                owner.launch(Dispatchers.IO) {
+                    try {
+                        app.files.playbackMetadata(id,MediaMetadata.Builder().populateFromMetadata(tags).build())
+                    } catch(e:CancellationException) { throw e }
+                    catch(_:Exception) { android.util.Log.w("Ouvira","Metadados de áudio indisponíveis") }
+                }
+                return
+            }
+        }
+    }
     override fun onMediaItemTransition(item:MediaItem?,reason:Int){
+        measure(if(main.isPlaying) current else "")
         counted=null
         if(reason==Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
             recover.clear()
@@ -250,6 +313,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
             }
         }
         if(!main.isPlaying) return
+        measure(current,false)
         if(now-lastSave>5000) snapshot()
         val duration=app.options.value.fade*1000L
         val left=main.duration-main.currentPosition
@@ -274,6 +338,8 @@ class MusicService:MediaLibraryService(),Player.Listener {
         if(main.volume!=1f) main.volume=1f
     }
     override fun onDestroy(){
+        measure("")
+        state.excerpt.value=null
         snapshot();checkpoints.close();owner.cancel();endFade();releaseEq()
         main.removeListener(this);library.release();main.release();cache.release()
         state.playing.value=false

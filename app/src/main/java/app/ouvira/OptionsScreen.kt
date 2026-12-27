@@ -46,7 +46,7 @@ import kotlinx.coroutines.flow.first
 @Composable fun OptionsScreen(vm:LibraryModel,page:String,o:Options,rows:List<Song>){
     Column {
         Top(when(page){ "sources"->"Pastas e contas";"downloads"->"Downloads";"car"->"Android Auto";else->"Configurações" }){vm.back()}
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=28.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=28.dp+LocalPlayerInset.current)) {
             when(page){
                 "sources"->Sources(vm,o)
                 "downloads"->Downloads(vm,o,rows)
@@ -116,6 +116,7 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
     BackHandler {up()}
     Column {
         Top(path.last().second){up()}
+        if(vm.folderAccount.isNotBlank()) Label(vm.folderAccount,13,muted,modifier=Modifier.padding(horizontal=20.dp))
         Label(path.joinToString("  /  "){it.second},13,muted,modifier=Modifier.padding(horizontal=20.dp,vertical=8.dp),lines=2)
         if(vm.driveLoading)LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f)) {
@@ -127,8 +128,8 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
                 ItemRow(I.Folder,dir.name,tail={Icon(I.ChevronRight,null)}){vm.browse(path+(dir.id to dir.name))}
             }
         }
-        Button(onClick={vm.chooseFolder()},enabled=path.size>1 && vm.driveError.isEmpty() && !vm.driveLoading,
-            modifier=Modifier.padding(20.dp).fillMaxWidth().heightIn(min=52.dp)){Text("Usar esta pasta e suas subpastas")}
+        Button(onClick={vm.chooseFolder()},enabled=path.size>1 && vm.folderAccount.isNotBlank() && vm.driveError.isEmpty() && !vm.driveLoading,
+            modifier=Modifier.padding(bottom=LocalPlayerInset.current).padding(20.dp).fillMaxWidth().heightIn(min=52.dp)){Text("Usar esta pasta e suas subpastas")}
     }
 }
 @Composable private fun Downloads(vm:LibraryModel,o:Options,rows:List<Song>){

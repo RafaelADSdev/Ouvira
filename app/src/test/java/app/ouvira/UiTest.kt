@@ -31,6 +31,52 @@ class UiTest {
     }
     @get:Rule(order=1) val compose=createAndroidComposeRule<MainActivity>()
 
+    @Test fun equalizerSelection() {
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        compose.runOnIdle {
+            // Robolectric's audio effect reports a zero-width gain range.
+            vm.app.playback.range.value=-1500..1500
+            vm.app.playback.bands.value=listOf(60,230,910,3600,14000)
+            vm.show("eq")
+        }
+        compose.onNodeWithText("Padrão").performClick()
+        fun awaitPreset(preset:EqPreset) {
+            compose.waitUntil(10000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+                vm.app.options.value.eqPreset==preset
+            }
+            Assert.assertEquals(preset,runBlocking { vm.app.readOptions().eqPreset })
+        }
+        compose.onNodeWithText("Rock").assertIsDisplayed().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        awaitPreset(EqPreset.ROCK)
+        compose.onNodeWithContentDescription("60 Hz").assertRangeInfoEquals(
+            androidx.compose.ui.semantics.ProgressBarRangeInfo(500f,-1500f..1500f))
+        compose.onNodeWithText("Restaurar padrão").performScrollTo().performClick()
+        awaitPreset(EqPreset.FLAT)
+        compose.onNodeWithText("Padrão").assertExists()
+    }
+
+    @Test fun listeningReplay(){
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        runBlocking(Dispatchers.IO){
+            app.dao.save(Song("a","f","Sol","Ana","Ar","f","a","audio/mpeg"))
+            app.dao.record(listOf(Listening("a",java.time.LocalDate.now().toEpochDay(),21,120000)))
+        }
+        compose.onNodeWithContentDescription("Minha escuta").performClick()
+        compose.waitUntil(10000){
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("21:00").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Ouvira Replay").performScrollTo().performClick()
+        compose.onNodeWithText("Seu mês em música").assertExists()
+        compose.onNodeWithContentDescription("Próximo").performClick()
+        compose.onNodeWithText("Tempo de escuta").assertExists()
+        repeat(7){compose.onNodeWithContentDescription("Próximo").performClick()}
+        compose.onNodeWithText("Compartilhar").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Rever").performClick()
+        compose.onNodeWithText("Seu mês em música").assertExists()
+        compose.onNodeWithContentDescription("Fechar Replay").performClick()
+    }
     @Test fun welcomeToDrive(){
         compose.onNodeWithText("Escolher pasta do celular").assertIsDisplayed()
         compose.onNodeWithText("Usar Google Drive").performClick()
@@ -42,6 +88,44 @@ class UiTest {
         compose.onNodeWithText("Configurações").performClick()
         compose.onNodeWithText("Android Auto").assertIsDisplayed().performClick()
         compose.onNodeWithText("Início").assertExists()
+    }
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun floatingPlayer(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        runBlocking(Dispatchers.IO) {
+            repeat(20) { n->
+                val title=if(n==0)"All Of Me" else "Faixa ${n.toString().padStart(2,'0')}"
+                vm.dao.save(Song("song$n","local",title,"Nao","Album $n","Pasta","$n.mp3","audio/mpeg"))
+            }
+        }
+        fun awaitUi(done:()->Boolean)=compose.waitUntil(15000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            done()
+        }
+        awaitUi { vm.content.value.songs.size==20 }
+        compose.runOnIdle { vm.current="song0";vm.queue=listOf("song0") }
+        val play=compose.onNodeWithContentDescription("Reproduzir")
+        for(skin in listOf(Skin.LIGHT,Skin.DARK,Skin.AMOLED,Skin.SYSTEM)){
+            vm.app.change { it.copy(skin=skin) }
+            awaitUi { vm.app.options.value.skin==skin }
+            play.assertIsDisplayed()
+            compose.onNodeWithContentDescription("Próxima").assertIsDisplayed()
+            val file=java.io.File("build/reports/glass/${skin.name}.png")
+            file.parentFile?.mkdirs()
+            val bitmap=compose.runOnIdle {
+                val view=compose.activity.window.decorView
+                android.graphics.Bitmap.createBitmap(view.width,view.height,android.graphics.Bitmap.Config.ARGB_8888)
+                    .also { view.draw(android.graphics.Canvas(it)) }
+            }
+            file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
+        }
+        compose.onNode(hasScrollToIndexAction() and hasScrollToKeyAction() and hasAnyDescendant(hasText("Faixa 01")))
+            .performScrollToIndex(19)
+        val last=compose.onNodeWithText("Faixa 19").assertIsDisplayed().fetchSemanticsNode()
+        Assert.assertTrue(last.boundsInRoot.bottom < play.fetchSemanticsNode().boundsInRoot.top)
+        compose.onNodeWithText("All Of Me").performTouchInput { swipeUp() }
+        compose.onNodeWithText("Tocando agora").assertIsDisplayed()
     }
     @Test fun playerAndQueueLayout(){
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]

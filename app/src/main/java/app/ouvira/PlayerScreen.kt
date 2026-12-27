@@ -33,26 +33,34 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.luminance
 import androidx.media3.common.Player
 
-@Composable fun MiniPlayer(vm:LibraryModel,s:Song,art:Modifier){
-    Column(Modifier.padding(horizontal=16.dp,vertical=8.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
-        .background(tray).clickable { vm.full=true }.pointerInput(Unit){
-            var move=0f
-            detectVerticalDragGestures(onDragStart={move=0f},onDragEnd={if(move< -30.dp.toPx())vm.full=true}){_,dy->move+=dy}
+@Composable fun MiniPlayer(vm:LibraryModel,s:Song,art:Modifier,backdrop:androidx.compose.ui.graphics.layer.GraphicsLayer){
+    val foreground=if(base.luminance()>.5f) Color(0xff101014) else Color.White
+    Box(Modifier.padding(horizontal=9.dp,vertical=playerGap).fillMaxWidth()
+        .shadow(9.dp,CircleShape,ambientColor=Color.Black.copy(.28f),spotColor=Color.Black.copy(.36f))
+        .clip(CircleShape).semantics {
+            customActions=listOf(CustomAccessibilityAction("Anterior"){vm.controller?.seekToPrevious();true})
+        }.clickable(onClickLabel="Abrir player") { vm.full=true }.pointerInput(vm){
+            var move=Offset.Zero
+            detectDragGestures(onDragStart={move=Offset.Zero},onDragEnd={
+                if(-move.y>30.dp.toPx() && -move.y>kotlin.math.abs(move.x))vm.full=true
+                else if(move.x>46.dp.toPx())vm.controller?.seekToPrevious()
+                else if(move.x< -46.dp.toPx())vm.controller?.seekToNextMediaItem()
+            }){_,delta->move+=delta}
         }){
-        Row(Modifier.fillMaxWidth().padding(start=10.dp,end=4.dp,top=8.dp,bottom=7.dp),verticalAlignment=Alignment.CenterVertically){
-            Cover(s,art.size(45.dp),11)
-            Column(Modifier.weight(1f).padding(horizontal=9.dp)) {
-                Label(s.title,15,weight=FontWeight.Bold)
-                Label(s.artist,13,muted)
+        PlayerGlass(backdrop)
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(start=18.dp,end=9.dp,top=4.dp,bottom=4.dp),
+            verticalAlignment=Alignment.CenterVertically){
+            Cover(s,art.size(36.dp),8)
+            Column(Modifier.weight(1f).padding(start=10.dp,end=4.dp)) {
+                Label(s.title,16,foreground,FontWeight.Bold)
+                Label(s.artist,14,foreground.copy(alpha=.72f),FontWeight.Medium)
             }
-            if(LocalConfiguration.current.screenWidthDp>=355) Action(I.SkipPrevious,"Anterior"){vm.controller?.seekToPrevious()}
-            Action(if(vm.playing) I.Pause else I.PlayArrow,if(vm.playing)"Pausar" else "Reproduzir",size=28){vm.toggle()}
-            Action(I.SkipNext,"Próxima"){vm.controller?.seekToNextMediaItem()}
+            Action(if(vm.playing) I.Pause else I.PlayArrow,if(vm.playing)"Pausar" else "Reproduzir",foreground,36){vm.toggle()}
+            Action(I.FastForward,"Próxima",foreground,34){vm.controller?.seekToNextMediaItem()}
         }
-        PlaybackProgress(vm,s,true)
     }
 }
-@Composable private fun PlaybackProgress(vm:LibraryModel,s:Song,mini:Boolean){
+@Composable private fun PlaybackProgress(vm:LibraryModel,s:Song){
     var position by remember(s.id){mutableLongStateOf(0L)}
     var length by remember(s.id,s.duration){mutableLongStateOf(s.duration)}
     var scrubbing by remember(s.id){mutableStateOf<Float?>(null)}
@@ -66,9 +74,7 @@ import androidx.media3.common.Player
         }
     }
     val fraction=scrubbing ?: (position.toFloat()/maxOf(1L,length)).coerceIn(0f,1f)
-    if(mini) {
-        Box(Modifier.fillMaxWidth().height(2.dp)) { Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(lilac)) }
-    } else Column {
+    Column {
         Slider(value=fraction,onValueChange={scrubbing=it},enabled=length>0,
             onValueChangeFinished={vm.controller?.seekTo((fraction*length).toLong());scrubbing=null},
             modifier=Modifier.fillMaxWidth().semantics { contentDescription="Posição da música" })
@@ -149,7 +155,7 @@ import androidx.media3.common.Player
                 }
                 if(notice.isNotEmpty())Label(notice,13,lilac,lines=2)
                 if(timer>0)TextButton({vm.show("timer")}){Text("Temporizador ativo")}
-                PlaybackProgress(vm,s,false)
+                PlaybackProgress(vm,s)
                 PlayerActions(vm)
             }
             PlayerTools(vm)

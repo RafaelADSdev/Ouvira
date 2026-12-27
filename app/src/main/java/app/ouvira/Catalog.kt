@@ -42,6 +42,17 @@ class IdConverter {
 
 @Dao
 interface LibraryDao {
+    @Query("SELECT * FROM listening") fun listening():Flow<List<Listening>>
+    @Query("""SELECT song FROM listening JOIN songs ON songs.id=song
+        WHERE hidden=0 AND day BETWEEN :first AND :last GROUP BY song
+        ORDER BY SUM(ms) DESC,song LIMIT 100""")
+    fun annualTop(first:Long,last:Long):Flow<List<String>>
+    @Insert(onConflict=OnConflictStrategy.IGNORE) suspend fun insertTime(row:Listening):Long
+    @Query("UPDATE listening SET ms=ms+:delta WHERE song=:id AND day=:day AND hour=:hour")
+    suspend fun addTime(id:String,day:Long,hour:Int,delta:Long)
+    @Transaction suspend fun record(rows:List<Listening>) {
+        for(row in rows) if(insertTime(row)==-1L) addTime(row.song,row.day,row.hour,row.ms)
+    }
     @Query("SELECT * FROM songs WHERE hidden=0 ORDER BY title COLLATE NOCASE") fun watch(): Flow<List<Song>>
     @Query("SELECT * FROM songs WHERE id=:id") suspend fun find(id:String):Song?
     @Query("SELECT * FROM songs WHERE source=:source") suspend fun from(source:String):List<Song>
@@ -62,6 +73,10 @@ interface LibraryDao {
     @Query("UPDATE transfers SET error=:message WHERE id=:id") suspend fun failed(id:String,message:String)
     @Query("UPDATE songs SET count=count+1, played=:at WHERE id=:id") suspend fun played(id:String,at:Long)
     @Query("UPDATE songs SET favorite=NOT favorite WHERE id=:id") suspend fun like(id:String)
+    @Query("UPDATE songs SET art=:path WHERE id=:id") suspend fun setCover(id:String,path:String)
+    @Query("""UPDATE songs SET title=:title,artist=:artist,album=:album,art=:art
+        WHERE id=:id AND revision=:revision AND art=:previous""")
+    suspend fun updateTags(id:String,revision:String,previous:String,title:String,artist:String,album:String,art:String)
     @Query("UPDATE songs SET local=:uri,savedRevision=:version,managed=:owned,checksum=:checksum WHERE id=:id")
     suspend fun copyAt(id:String,uri:String,version:String,owned:Boolean,checksum:Long = -1)
     @Query("DELETE FROM mix WHERE name=:name") suspend fun deleteMix(name:String)
@@ -75,7 +90,8 @@ interface LibraryDao {
         if (old == null) save(s) else save(s.copy(
             favorite=old.favorite, count=old.count, played=old.played, added=old.added,
             local=if(s.cloud) old.local else s.local, managed=old.managed,
-            checksum=old.checksum,savedRevision=old.savedRevision, art=s.art.ifEmpty { old.art },
+            checksum=old.checksum,savedRevision=old.savedRevision,
+            art=if(File(old.art).name.startsWith("custom-")) old.art else s.art.ifEmpty { old.art },
             duration=s.duration.takeIf { it>0 } ?: old.duration
         ))
     }
@@ -84,8 +100,8 @@ interface LibraryDao {
     }
 }
 
-@Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class],
-    version=1,exportSchema=true)
+@Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class],
+    version=2,autoMigrations=[AutoMigration(from=1,to=2)],exportSchema=true)
 @TypeConverters(IdConverter::class)
 abstract class LibraryDb: RoomDatabase() { abstract fun dao():LibraryDao }
 
@@ -94,12 +110,14 @@ data class Options(
     val dynamic:Boolean=true, val target:String="", val wifi:Boolean=true, val onPlay:Boolean=false,
     val offline:OfflineRule=OfflineRule.SKIP, val delete:DeleteRule=DeleteRule.KEEP, val fade:Int=0,
     val driveAccount:String="", val car:List<Shortcut> = Shortcut.entries.take(4),
-    val eq:List<Int> = emptyList(), val widgetDark:Boolean=true
+    val eq:List<Int> = emptyList(), val widgetDark:Boolean=true,
+    val eqPreset:EqPreset=if(eq.any { it!=0 }) EqPreset.CUSTOM else EqPreset.FLAT
 )
 private val Context.preferences by preferencesDataStore(name="options")
 private fun prefs(p:Preferences):Options {
     fun str(k:String) = p[stringPreferencesKey(k)].orEmpty()
     fun flag(k:String, d:Boolean=false) = p[booleanPreferencesKey(k)] ?: d
+    val levels=str("eq").split(',').mapNotNull { it.toIntOrNull() }
     return Options(
         Skin.entries.find { it.name==str("skin") } ?: Skin.DARK,
         Section.entries.find { it.name==str("start") } ?: Section.SONGS,
@@ -108,7 +126,9 @@ private fun prefs(p:Preferences):Options {
         DeleteRule.entries.find { it.name==str("delete") } ?: DeleteRule.KEEP,
         str("fade").toIntOrNull() ?: 0,str("account"),
         str("car").split(',').mapNotNull { key -> Shortcut.entries.find { it.name==key } }.distinct().ifEmpty { Shortcut.entries.take(4) },
-        str("eq").split(',').mapNotNull { it.toIntOrNull() },flag("widgetDark",true))
+        levels,flag("widgetDark",true),
+        EqPreset.entries.find { it.name==str("eqPreset") }
+            ?: if(levels.any { it!=0 }) EqPreset.CUSTOM else EqPreset.FLAT)
 }
 
 class Ouvira: Application(), androidx.work.Configuration.Provider {
@@ -118,14 +138,24 @@ class Ouvira: Application(), androidx.work.Configuration.Provider {
     val dao get() = db.dao()
     val options by lazy { preferences.data.map(::prefs).stateIn(scope,SharingStarted.Eagerly,Options()) }
     suspend fun readOptions() = prefs(preferences.data.first())
+    suspend fun setDriveAccount(email:String) {
+        preferences.edit { p->
+            val key=stringPreferencesKey("account")
+            val previous=p[key].orEmpty()
+            if(email.isNotBlank() && previous.isNotBlank() && previous!=email)
+                throw java.io.IOException("Desconecte a conta atual antes de trocar de Drive.")
+            p[key]=email
+        }
+    }
     fun change(transform:(Options)->Options) = scope.launch {
         preferences.edit { p ->
             val o = transform(prefs(p))
             fun set(k:String,v:Any) { if(v is Boolean) p[booleanPreferencesKey(k)] = v else p[stringPreferencesKey(k)] = v.toString() }
             set("skin",o.skin); set("start",o.start); set("separate",o.separate); set("dynamic",o.dynamic)
             set("target",o.target); set("wifi",o.wifi); set("onPlay",o.onPlay); set("offline",o.offline)
-            set("delete",o.delete); set("fade",o.fade); set("account",o.driveAccount)
+            set("delete",o.delete); set("fade",o.fade)
             set("car",o.car.joinToString(","){ it.name }); set("eq",o.eq.joinToString(",")); set("widgetDark",o.widgetDark)
+            set("eqPreset",o.eqPreset.name)
         }
     }
     val notices=MutableSharedFlow<String>(extraBufferCapacity=12)

@@ -69,13 +69,15 @@ import androidx.media3.common.MediaItem
                     }
                     "driveInfo"->{
                         SheetTitle("Google Drive")
+                        Label("Cada pessoa usa a própria conta Google. No piloto, a sincronização de pastas está disponível para e-mails convidados.",
+                            14,muted,modifier=Modifier.padding(horizontal=20.dp,vertical=6.dp),lines=5)
                         ItemRow(I.AudioFile,"Escolher arquivos","Abra o Drive no seletor do Android e escolha as músicas.",true){close();action.docs()}
                         ItemRow(I.CloudSync,"Sincronizar uma pasta","A autorização do Google permite ler e baixar todos os arquivos da conta. O Ouvira consulta as pastas que você escolher e preserva os originais."){close();action.connect()}
                     }
                     "disconnect"->Confirm("Desconectar o Drive?","A sincronização será interrompida. Os downloads continuarão no celular.","Desconectar",close){
                         vm.task {
-                            vm.sources.value.filter {it.driveId.isNotBlank()}.forEach {vm.dao.forget(it.id)}
-                            app.drive.clear();app.change {it.copy(driveAccount="")}.join()
+                            app.files.disconnectDrive()
+                            vm.message("Drive desconectado. As cópias locais foram mantidas.")
                         };close()
                     }
                     "remove"->Confirm("Remover da biblioteca?","Os arquivos serão preservados.","Remover",close){
@@ -100,7 +102,7 @@ import androidx.media3.common.MediaItem
                         SheetTitle("Nova playlist")
                         OutlinedTextField(name,{name=it.take(64)},Modifier.fillMaxWidth().padding(horizontal=20.dp),singleLine=true,label={Text("Nome da playlist")})
                         val clean=name.trim()
-                        val available=clean.isNotEmpty() && (lists.map { it.name }+listOf("Mais ouvidas","Adicionadas recentemente")).none { it.equals(clean,true) }
+                        val available=clean.isNotEmpty() && (lists.map { it.name }+listOf("Mais ouvidas","Top 100 do ano","Adicionadas recentemente")).none { it.equals(clean,true) }
                         Button({vm.task {vm.dao.edit(clean){ if(p.key.isEmpty()) it else it+p.key }};close()},Modifier.padding(20.dp).fillMaxWidth(),enabled=available){Text("Criar playlist")}
                     }
                 }
@@ -119,11 +121,13 @@ import androidx.media3.common.MediaItem
     }
 }
 @Composable private fun SongMenu(vm:LibraryModel,s:Song,close:()->Unit){
+    val actions=LocalActions.current
     SheetTitle(s.title)
     ItemRow(if(s.favorite)I.Favorite else I.FavoriteBorder,if(s.favorite)"Remover das favoritas" else "Favoritar"){
         vm.task { vm.dao.like(s.id) };close()
     }
     ItemRow(I.PlaylistAdd,"Adicionar à playlist"){ vm.panel=Panel("list",s.id) }
+    ItemRow(I.Image,if(s.art.isBlank()) "Escolher capa" else "Trocar capa"){close();actions.cover(s.id)}
     val name=vm.selection
     val mixes by vm.lists.collectAsStateWithLifecycle()
     if(vm.tab==Section.LISTS && name!=null && mixes.any {it.name==name}){
@@ -167,20 +171,39 @@ import androidx.media3.common.MediaItem
     val bands by vm.app.playback.bands.collectAsStateWithLifecycle()
     val range by vm.app.playback.range.collectAsStateWithLifecycle()
     SheetTitle("Equalizador")
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=6.dp)) {
+        OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)) {
+            Icon(I.Tune,null,Modifier.size(20.dp))
+            Text(o.eqPreset.label,Modifier.weight(1f).padding(horizontal=12.dp),textAlign=TextAlign.Start)
+            Icon(I.KeyboardArrowDown,null)
+        }
+        DropdownMenu(expanded,{expanded=false},modifier=Modifier.widthIn(min=220.dp).heightIn(max=340.dp)) {
+            EqPreset.entries.forEach { preset->
+                if(preset==EqPreset.ROCK) HorizontalDivider()
+                DropdownMenuItem(text={Text(preset.label)},onClick={
+                    expanded=false
+                    vm.app.change { it.copy(eqPreset=preset) }
+                },trailingIcon={if(preset==o.eqPreset) Icon(I.Check,null,tint=lilac)})
+            }
+        }
+    }
+    val levels=o.eqLevels(bands,range)
     if(bands.isEmpty())Label("Inicie uma música para acessar as bandas disponíveis neste aparelho.",15,muted,modifier=Modifier.padding(20.dp),lines=5)
     bands.forEachIndexed { i,freq->
-        val level=o.eq.getOrNull(i) ?: 0
-        var value by remember(level){mutableFloatStateOf(level.toFloat())}
+        val level=levels[i]
+        var value by remember(level,o.eqPreset,freq){mutableFloatStateOf(level.toFloat())}
         Row(Modifier.padding(horizontal=18.dp),verticalAlignment=Alignment.CenterVertically){
             Label(if(freq>=1000)"${freq/1000f} kHz" else "$freq Hz",12,muted,modifier=Modifier.width(68.dp))
             Slider(value,{value=it},Modifier.weight(1f).semantics { contentDescription="$freq Hz" },
                 valueRange=range.first.toFloat()..range.last.toFloat(),onValueChangeFinished={
-                    vm.app.change { old->old.copy(eq=List(bands.size){n-> if(n==i)value.toInt() else old.eq.getOrNull(n) ?: 0}) }
+                    val gain=value.toInt()
+                    vm.app.change { old->old.adjustBand(bands,range,i,gain) }
                 })
-            Label("${value.toInt()/100f} dB",12,lilac,modifier=Modifier.width(66.dp),align=TextAlign.End)
+            Label("%.1f dB".format(value/100f),12,lilac,modifier=Modifier.width(66.dp),align=TextAlign.End)
         }
     }
-    TextButton({vm.app.change { it.copy(eq=emptyList()) }},Modifier.padding(start=15.dp)){Text("Restaurar padrão")}
+    TextButton({vm.app.change { it.copy(eqPreset=EqPreset.FLAT) }},Modifier.padding(start=15.dp)){Text("Restaurar padrão")}
 }
 @Composable private fun Lyrics(vm:LibraryModel,s:Song){
     val actions=LocalActions.current
