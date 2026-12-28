@@ -1,6 +1,6 @@
-# Ouvira 0.9.0 — Clientes Web, Windows e Connect Local (`clients/`)
+# Ouvira 1.0.0 — Clientes Web, Windows e Connect Local (`clients/`)
 
-Consulte o [guia da versão 0.9.0](../docs/piloto-0.9.0.md) para usar a nova navegação, testar a busca e conferir seleções compartilhadas.
+Veja a instalação e os limites da [versão candidata 1.0.0](../docs/piloto-1.0.0.md). Consulte o [guia da versão 0.9.0](../docs/piloto-0.9.0.md) para usar a nova navegação, testar a busca e conferir seleções compartilhadas.
 
 Para comparar um trecho com faixas locais, abra **Reconhecimento e busca** na Web ou **Reconhecimento e serviços** no Windows. O [guia de reconhecimento](../docs/piloto-0.8.0.md) explica como selecionar referências, revisar sugestões e controlar consultas externas.
 

@@ -25,6 +25,8 @@
 
 **Guias por versão** · [Navegação e retomada 0.9.0](docs/piloto-0.9.0.md) · [Reconhecimento e serviços 0.8.0](docs/piloto-0.8.0.md) · [Conectividade 0.7.0](docs/piloto-0.7.0.md) · [Áudio e filas 0.6.0](docs/piloto-0.6.0.md) · [Biblioteca portátil 0.5.0](docs/piloto-0.5.0.md) · [DJ, rádio e playlists por regras 0.4.0](docs/piloto-0.4.0.md) · [Downloads e Modo Viagem 2.0 na versão 0.3.0](docs/piloto-0.3.0.md) · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
 
+A [**1.0.0 candidata**](docs/piloto-1.0.0.md) inclui ajuda no primeiro uso, diagnóstico de privacidade, verificação de downloads e instalador por usuário no Windows. A [homologação do Connect](docs/homologacao-1.0.0.md) descreve a atualização necessária para servidores do piloto.
+
 A **0.9.0** está disponível para Android, TV, Windows e Web. Veja o [guia de navegação e retomada](docs/piloto-0.9.0.md) para testar os atalhos, a busca em bibliotecas grandes e a troca de seleções entre aparelhos.
 
 Na **0.8.0**, escolha músicas da sua biblioteca para reconhecer um trecho pelo microfone ou por um arquivo local. O áudio fica no aparelho. Você também pode conferir sugestões de título, artista e capa e revisar os termos antes de abrir uma pesquisa em serviços musicais. Veja o [guia de reconhecimento](docs/piloto-0.8.0.md).
