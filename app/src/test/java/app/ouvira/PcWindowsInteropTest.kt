@@ -13,6 +13,30 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34],application=android.app.Application::class)
 class PcWindowsInteropTest {
+    @Test(timeout=45000) fun androidWebWindowsRoundTripKeepsOccurrencesAndText() {
+        val runner = File("../clients/windows/Ouvira.Windows.Tests/bin/Release/net10.0/Ouvira.Windows.Tests.exe")
+        assumeTrue("Build the Windows Release tests first", runner.isFile)
+        val script = File("../clients/connect/test/selection-interop.mjs")
+        assertTrue(script.isFile)
+        val child = try {
+            ProcessBuilder("node", script.absolutePath, runner.absolutePath)
+                .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        } catch (_: java.io.IOException) {
+            assumeTrue("Node is required for three-client interoperability", false)
+            return
+        }
+        try {
+            val a = CollectionTrack("Céu de verão", "Lía", "Maré", 123456)
+            val b = CollectionTrack("Amanhã", "João", "", 0)
+            val selection = FriendsSelection("Seleção da manhã", listOf(a,b,a))
+            child.outputStream.use { it.write(Base64.getEncoder().encode(selection.encode())) }
+            assertTrue(child.waitFor(30,TimeUnit.SECONDS))
+            assertEquals(0,child.exitValue())
+            val bytes = Base64.getDecoder().decode(child.inputStream.readBytes())
+            assertEquals(selection,readFriendsSelection(bytes.inputStream()))
+        } finally { if (child.isAlive) child.destroyForcibly() }
+    }
+
     @Test(timeout=60000) fun kotlinPlayerUsesRealWindowsServerAndExchangesSelection() {
         val runner = File("../clients/windows/Ouvira.Windows.Tests/bin/Release/net10.0/Ouvira.Windows.Tests.exe")
         assumeTrue("Build the Windows Release tests first", runner.isFile)

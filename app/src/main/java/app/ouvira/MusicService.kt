@@ -175,15 +175,18 @@ class MusicService:MediaLibraryService(),Player.Listener {
         }
         owner.launch {
             val q=app.dao.checkpoint()
-            if(q!=null && main.mediaItemCount==0){
+            var early=main.mediaItemCount>0
+            if(q!=null){
                 val restored=restoreQueue(app,q,app.library.first { it!==app.loadingLibrary })
-                if(main.mediaItemCount==0 && restored.mediaItems.isNotEmpty()){
+                early=main.mediaItemCount>0
+                if(!early && restored.mediaItems.isNotEmpty()){
                     main.setMediaItems(restored.mediaItems,restored.startIndex,restored.startPositionMs)
-                    main.repeatMode=q.repeat
-                    main.shuffleModeEnabled=q.shuffle
                 }
+                main.restoreModes(q,restored.mediaItems)
             }
             ready=true
+            // Events from a queue chosen before this point were not saved yet.
+            if(early) snapshot()
             widget()
             while(isActive) {
                 tick()
@@ -254,7 +257,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
         if(!ready) return
         val ids=List(main.mediaItemCount){main.getMediaItemAt(it).mediaId}
         checkpoints.trySend(Checkpoint(ids=ids,current=main.currentMediaItemIndex.coerceAtLeast(0),
-            position=main.currentPosition.coerceAtLeast(0),shuffle=main.shuffleModeEnabled,repeat=main.repeatMode,
+            position=resumePosition(main.playbackState,main.currentPosition),shuffle=main.shuffleModeEnabled,repeat=main.repeatMode,
             localOnlyIds=main.localQueueIds()))
         lastSave=System.currentTimeMillis()
     }
@@ -368,6 +371,8 @@ class MusicService:MediaLibraryService(),Player.Listener {
                 return@launch
             }
             val song=app.dao.find(id)
+            // The listener may have moved on while the row was being read.
+            if(current!=id || main.playerError==null) return@launch
             if(song==null || !song.cloud || app.online() || !wanted) {
                 main.pause()
                 state.notice.value=if(song?.cloud==true) "Confira a conexão e o acesso ao Drive." else "Confira o acesso ao arquivo."
@@ -375,29 +380,18 @@ class MusicService:MediaLibraryService(),Player.Listener {
                 return@launch
             }
             val rule=app.readOptions().offline
-            val order=mutableListOf<Int>()
-            val timeline=main.currentTimeline
-            var idx=main.currentMediaItemIndex
-            while(idx in 0 until timeline.windowCount && order.size<timeline.windowCount) {
-                order.add(idx)
-                idx=timeline.getNextWindowIndex(idx,if(main.repeatMode==Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF,main.shuffleModeEnabled)
-            }
-            val candidates=order.associateWith { main.getMediaItemAt(it).mediaId }
-            val available=withContext(Dispatchers.IO) {
-                val catalog=app.personalIndex().byId
-                val valid=mutableSetOf<Int>()
-                for((i,key) in candidates) {
-                    val row=catalog[key] ?: continue
-                    if(i!=order.first() && row.offline && app.files.readable(row.local)) { valid.add(i);break }
-                    if(rule==OfflineRule.WAIT) break
+            val plan=main.planFallback(rule,{ current==id && main.playWhenReady && main.playerError!=null }) { spots ->
+                if(rule==OfflineRule.WAIT) emptySet() else withContext(Dispatchers.IO) {
+                    val catalog=app.personalIndex().byId
+                    val first=spots.drop(1).firstOrNull { spot ->
+                        catalog[spot.id]?.let { it.offline && app.files.readable(it.local) }==true
+                    }
+                    setOfNotNull(first?.index)
                 }
-                valid
-            }
-            if(current!=id || !main.playWhenReady || main.playerError==null) return@launch
-            val decision=offlineChoice(order,rule){ it in available }
-            if(rule==OfflineRule.RECOVER) recover.addAll(decision.pending.map { main.getMediaItemAt(it).mediaId })
-            if(decision.next!=null){
-                main.seekToDefaultPosition(decision.next); main.prepare(); main.play()
+            } ?: return@launch
+            recover.addAll(plan.skipped)
+            if(plan.next!=null){
+                main.seekToDefaultPosition(plan.next); main.prepare(); main.play()
             } else {
                 main.pause()
                 waiting=rule!=OfflineRule.SKIP

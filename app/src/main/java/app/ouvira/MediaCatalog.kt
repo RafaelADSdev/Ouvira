@@ -205,7 +205,8 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope,
         val library=catalog()
         val single=mediaItems.singleOrNull()
         val selection=if(single!=null) library.select(single,expand=true)
-            else Selection(mediaItems.flatMap { library.select(it,expand=false).songs },startIndex)
+            else selectRequested(mediaItems.map { library.select(it,expand=false).songs },startIndex)
+                ?.let { (songs,index) -> Selection(songs,index) } ?: Selection(emptyList())
         val songs=selection.songs
         val index=selection.index.coerceIn(0,maxOf(0,songs.lastIndex))
         val selected=songs.getOrNull(index)

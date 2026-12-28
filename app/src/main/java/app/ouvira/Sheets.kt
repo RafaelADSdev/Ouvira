@@ -40,31 +40,12 @@ import androidx.media3.common.MediaItem
     val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
     ModalBottomSheet(onDismissRequest=close,sheetState=sheet,containerColor=MaterialTheme.colorScheme.surfaceContainer){
         when(p.type){
+            "menu"->MoreMenu(vm)
             "queue"->QueuePanel(vm,byId)
             "lyrics"->if(current!=null)Lyrics(vm,current)
             else->Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp).imePadding()){
                 fun option(change:(Options)->Options){app.change(change);close()}
                 when(p.type){
-                    "menu"->{
-                        ItemRow(I.CloudSync,"Conta Ouvira"){vm.go("account")}
-                        ItemRow(I.AccountCircle,"Perfis locais",app.profiles.list()[app.profiles.active.id].orEmpty()){vm.go("profiles")}
-                        ItemRow(I.Settings,"Configurações"){vm.go("settings")}
-                        ItemRow(I.Groups,"Grupos e permissões"){vm.go("groups")}
-                        ItemRow(I.Search,"Integrações e busca","Músicas, listas e pendências"){vm.go("discover")}
-                        if(!FamilyGate.isProtected(app,app.profiles.active.id))
-                            ItemRow(I.Mic,"Reconhecer música","Comparar com faixas deste aparelho"){vm.go("recognize")}
-                        ItemRow(I.PlaylistAdd,"Importar playlists"){vm.go("imports")}
-                        ItemRow(I.Celebration,"Festa local"){vm.go("party")}
-                        ItemRow(I.Devices,"Ouvira Connect"){vm.go("connect")}
-                        ItemRow(I.Speaker,"Áudio e filas"){vm.go("sound")}
-                        ItemRow(I.Bookmarks,"Sessões salvas"){vm.go("sessions")}
-                        ItemRow(I.FolderOpen,"Pastas e contas"){vm.go("sources")}
-                        ItemRow(I.LibraryMusic,"Gerenciar biblioteca","Backup, edições e duplicatas"){vm.go("manageLibrary")}
-                        ItemRow(I.Storage,"Armazenamento e nuvens"){vm.go("storage")}
-                        ItemRow(I.Download,"Downloads"){vm.go("downloads")}
-                        ItemRow(I.Sync,"Atualizar biblioteca"){close();vm.task {app.files.sync();vm.message("Biblioteca atualizada.")}}
-                        ItemRow(I.Bedtime,"Temporizador"){vm.show("timer")}
-                    }
                     "theme"->Skin.entries.forEach { ItemRow(I.Palette,skinName(it),highlight=it==o.skin){option { old->old.copy(skin=it) }} }
                     "start"->Section.entries.forEach {ItemRow(I.Home,it.title,highlight=it==o.start){option { old->old.copy(start=it) }}}
                     "offline"->OfflineRule.entries.forEach {ItemRow(I.CloudOff,ruleName(it),highlight=it==o.offline){option {old->old.copy(offline=it)}}}

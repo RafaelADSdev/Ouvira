@@ -1,16 +1,23 @@
 package app.ouvira
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import app.ouvira.tvui.ProfileEntry
+import app.ouvira.tvui.TvDialogButton
+import app.ouvira.tvui.TvShortcuts
+import app.ouvira.tvui.rememberTvFocus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -23,7 +30,7 @@ internal fun Player.captureQueue():Checkpoint? {
     val index=currentMediaItemIndex
     if(index !in 0 until mediaItemCount)return null
     return Checkpoint(ids=List(mediaItemCount){getMediaItemAt(it).mediaId},current=index,
-        position=currentPosition.coerceAtLeast(0),shuffle=shuffleModeEnabled,repeat=repeatMode,localOnlyIds=localQueueIds())
+        position=resumePosition(playbackState,currentPosition),shuffle=shuffleModeEnabled,repeat=repeatMode,localOnlyIds=localQueueIds())
 }
 
 private enum class RestoreMode(val title:String) {
@@ -142,6 +149,9 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
     var unlock by remember {mutableStateOf<String?>(null)}
     val restricted=FamilyGate.isProtected(vm.app,profiles.active.id)
     val isTv=isTelevision()
+    // Declared before the PIN screen so the remote returns to where it was.
+    val focus=rememberTvFocus("profile:${profiles.active.id}")
+    val tvFocus=focus.takeIf { isTv }
     unlock?.let { id->
         ParentPinDialog(vm.app,{unlock=null},{
             unlock=null
@@ -151,13 +161,21 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
     }
     var create by remember {mutableStateOf(false)}
     var selected by remember {mutableStateOf<String?>(null)}
+    val onTop=vm.stack.lastOrNull()=="profiles"
+    if(isTv)LaunchedEffect(focus.request,onTop){ if(onTop && !create)focus.restore() }
     Column {
         Top("Perfis locais",vm::back)
-        if(create)NameEditor("Nome",{create=false}) { name ->
-            if(names.values.any{it.equals(name,true)})vm.message("Esse nome já está em uso.")
-            else vm.task {
-                withContext(Dispatchers.IO){ profiles.create(name) }
-                names=profiles.list()
+        if(create) {
+            val editor=remember { FocusRequester() }
+            if(isTv)LaunchedEffect(Unit){ withFrameNanos {};runCatching { editor.requestFocus() } }
+            Box(Modifier.focusRequester(editor).focusGroup()) {
+                NameEditor("Nome",{create=false;if(isTv)focus.move("new")}) { name ->
+                    if(names.values.any{it.equals(name,true)})vm.message("Esse nome já está em uso.")
+                    else vm.task {
+                        withContext(Dispatchers.IO){ profiles.create(name) }
+                        names=profiles.list()
+                    }
+                }
             }
         }
         LazyColumn(contentPadding=PaddingValues(bottom=LocalPlayerInset.current+24.dp)){
@@ -167,29 +185,20 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
             }
             items(names.keys.toList(),key={it}) { id->
                 val current=profiles.active.id==id
-                ItemRow(if(current) I.AccountCircle else I.PersonOutline,names.getValue(id),
+                ProfileEntry(tvFocus,"profile:$id",if(current) I.AccountCircle else I.PersonOutline,names.getValue(id),
                     if(current)"Em uso" else "Trocar perfil",current) { if(!current)selected=id }
             }
-            item { ItemRow(I.Lock,"Controle parental",if(restricted)"Perfil protegido" else "PIN, horários e classificação"){vm.go("family")} }
-            if(!create && !restricted)item { ItemRow(I.PersonAdd,"Novo perfil",highlight=true){create=true} }
-            if(isTv)item { ItemRow(I.Search,"Integrações e busca"){vm.go("discover")} }
-            if(isTv)item {
-                ItemRow(I.History,"Minha escuta","Estatísticas e Replay"){vm.go("listening")}
-                ItemRow(I.GraphicEq,"Ouvira DJ","Mix, rádio e redescobertas"){vm.go("dj")}
-                ItemRow(I.Tune,"Playlists por regras"){vm.go("smartlists")}
-                ItemRow(I.LibraryMusic,"Gerenciar biblioteca","Backup, edições e duplicatas"){vm.go("manageLibrary")}
-                ItemRow(I.Download,"Downloads","Fila e Modo Viagem 2.0"){vm.go("downloads")}
-            }
-            if(isTv)item {
-                ItemRow(I.Speaker,"Áudio e filas"){vm.go("sound")}
-            }
-            item { ItemRow(I.CloudSync,"Conta Ouvira","Acesso separado do Google Drive"){vm.go("account")} }
+            item { ProfileEntry(tvFocus,"family",I.Lock,"Controle parental",
+                if(restricted)"Perfil protegido" else "PIN, horários e classificação"){vm.go("family")} }
+            if(!create && !restricted)item { ProfileEntry(tvFocus,"new",I.PersonAdd,"Novo perfil",highlight=true){create=true} }
+            if(isTv)item { TvShortcuts(focus){vm.go(it)} }
+            item { ProfileEntry(tvFocus,"account",I.CloudSync,"Conta Ouvira","Acesso separado do Google Drive"){vm.go("account")} }
         }
     }
     selected?.let { id->
         AlertDialog(onDismissRequest={selected=null},title={Text("Entrar em ${names[id]}?")},
             text={Text("O player vai pausar e a sessão atual ficará salva.")},
-            dismissButton={TextButton(onClick={selected=null}){Text("Cancelar")}},
-            confirmButton={TextButton(onClick={selected=null;if(FamilyGate.isProtected(vm.app,profiles.active.id))unlock=id else activity.changeProfile(vm,id)}){Text("Trocar")}})
+            dismissButton={TvDialogButton("Cancelar",initial=isTv){selected=null}},
+            confirmButton={TvDialogButton("Trocar"){selected=null;if(FamilyGate.isProtected(vm.app,profiles.active.id))unlock=id else activity.changeProfile(vm,id)}})
     }
 }

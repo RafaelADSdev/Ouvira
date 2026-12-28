@@ -14,7 +14,7 @@ import java.net.URL
 import java.net.URLEncoder
 import javax.net.ssl.HttpsURLConnection
 
-internal const val METADATA_AGENT="Ouvira/0.8.0 (https://github.com/RafaelADSdev/Ouvira)"
+internal const val METADATA_AGENT="Ouvira/${BuildConfig.VERSION_NAME} (https://github.com/RafaelADSdev/Ouvira)"
 internal const val METADATA_JSON_LIMIT=2*1024*1024
 internal const val METADATA_IMAGE_LIMIT=4*1024*1024
 private const val METADATA_IMAGE_SIDE=2048

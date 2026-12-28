@@ -370,13 +370,15 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                     val backdrop=rememberGraphicsLayer()
                     val density=LocalDensity.current
                     var playerHeight by remember { mutableStateOf(72.dp) }
-                    CompositionLocalProvider(LocalPlayerInset provides if(song==null) 0.dp else playerHeight) {
+                    val tv = isTelevision()
+                    val showMini = song != null && !(tv && vm.stack.lastOrNull() == "home")
+                    CompositionLocalProvider(LocalPlayerInset provides if(showMini) playerHeight else 0.dp) {
                         Box(Modifier.fillMaxSize().systemBarsPadding().imePadding().widthIn(max=820.dp)) {
-                            Box(Modifier.fillMaxSize().glassSource(backdrop,song!=null).background(base)){
+                            Box(Modifier.fillMaxSize().glassSource(backdrop,showMini).background(base)){
                                 NavDisplay(backStack=vm.stack,onBack={vm.back()},entryProvider=entryProvider {
                                     entry<String> { page->
                                         when(page.substringBefore('|')) {
-                                            "home"->if(isTelevision()) TelevisionLibrary(vm,rows) else LibraryScreen(vm,o,rows)
+                                            "home"->if(tv) TelevisionLibrary(vm,rows) else LibraryScreen(vm,o,rows)
                                             "sessions"->SessionsScreen(vm)
                                             "sound"->SoundScreen(vm)
                                             "multiQueue"->MultiQueueScreen(vm,vm::back)
@@ -421,7 +423,7 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                     }
                                 })
                             }
-                            AnimatedVisibility(!vm.full && song!=null,modifier=Modifier.align(Alignment.BottomCenter)
+                            AnimatedVisibility(!vm.full && showMini,modifier=Modifier.align(Alignment.BottomCenter)
                                 .onSizeChanged { size-> if(size.height>0) playerHeight=with(density){size.height.toDp()} },
                                 enter=fadeIn(),exit=fadeOut()){
                                 if(song!=null) MiniPlayer(vm,song,Modifier.sharedElement(rememberSharedContentState("art"),this),backdrop)

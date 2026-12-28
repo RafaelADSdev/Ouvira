@@ -15,6 +15,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -60,13 +61,24 @@ internal object RecognitionAudio {
         }
     }
 
-    suspend fun listen(context: Context, onSeconds: (Int) -> Unit): FloatArray = withContext(Dispatchers.IO) {
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            throw SecurityException("Permissão do microfone necessária")
+    suspend fun listen(context: Context, onSeconds: (Int) -> Unit): FloatArray =
+        listen(context, isVisible = { true }, onSeconds = { onSeconds(it) })
+
+    suspend fun listen(
+        context: Context,
+        isVisible: () -> Boolean,
+        onSeconds: suspend (Int) -> Unit,
+    ): FloatArray = withContext(Dispatchers.IO) {
+        fun checkCaptureAccess() {
+            if (!isVisible()) throw CancellationException("Tela de reconhecimento ocultada")
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                throw SecurityException("Permissão do microfone necessária")
+            }
         }
+        checkCaptureAccess()
         if (!microphone.tryLock()) throw IOException("O microfone já está em uso para reconhecimento")
         try {
-            captureRecognitionPcm(openRecording(), onSeconds)
+            captureRecognitionPcm(openRecording(::checkCaptureAccess), ::checkCaptureAccess, onSeconds)
         } finally {
             microphone.unlock()
         }
@@ -99,8 +111,8 @@ internal object RecognitionAudio {
             }
         }
 
-    @SuppressLint("MissingPermission") // listen checks RECORD_AUDIO before opening or starting a recorder.
-    private suspend fun openRecording(): RecognitionRecording {
+    @SuppressLint("MissingPermission") // The access check runs before opening and starting the recorder.
+    private suspend fun openRecording(checkAccess: () -> Unit): RecognitionRecording {
         val context = currentCoroutineContext()
         for (rate in listOf(44_100, 48_000, 16_000, RECOGNITION_SAMPLE_RATE)) {
             context.ensureActive()
@@ -112,6 +124,7 @@ internal object RecognitionAudio {
             val format = AudioFormat.Builder().setSampleRate(rate).setChannelMask(channels)
                 .setEncoding(encoding).build()
             val record = try {
+                checkAccess()
                 AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC).setAudioFormat(format)
                     .setBufferSizeInBytes(maxOf(minimum, rate / 5)).build()
             } catch (_: UnsupportedOperationException) {

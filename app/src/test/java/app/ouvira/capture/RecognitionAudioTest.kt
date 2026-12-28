@@ -1,5 +1,6 @@
 package app.ouvira
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -105,6 +106,63 @@ internal class RecognitionAudioTest {
         job.cancelAndJoin()
 
         assertEquals(listOf(0), progress)
+        assertEquals(1, recording.closes)
+    }
+
+    @Test
+    fun hidingTheScreenBeforeStartingClosesTheRecorderWithoutReading() {
+        var visible = true
+        val recording = FakeRecognitionRecording { error("A captura não deveria ler amostras") }
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                captureRecognitionPcm(recording, checkAccess = {
+                    if (!visible) throw CancellationException()
+                }) { visible = false }
+            }
+        }
+        assertFalse(recording.started)
+        assertEquals(1, recording.closes)
+    }
+
+    @Test
+    fun revokingPermissionAfterStartClosesTheMicrophoneBeforeTheNextRead() {
+        var granted = true
+        var reads = 0
+        val recording = FakeRecognitionRecording { buffer ->
+            reads++
+            granted = false
+            buffer.size
+        }
+        val progress = mutableListOf<Int>()
+        assertThrows(SecurityException::class.java) {
+            runBlocking {
+                captureRecognitionPcm(recording, checkAccess = {
+                    if (!granted) throw SecurityException()
+                }) { progress.add(it) }
+            }
+        }
+        assertTrue(recording.started)
+        assertEquals(1, reads)
+        assertEquals(listOf(0), progress)
+        assertEquals(1, recording.closes)
+    }
+
+    @Test
+    fun hidingTheScreenDuringCaptureEndsProgressWithoutReturningSamples() {
+        var visible = true
+        val recording = FakeRecognitionRecording { buffer -> buffer.size }
+        val progress = mutableListOf<Int>()
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                captureRecognitionPcm(recording, checkAccess = {
+                    if (!visible) throw CancellationException()
+                }) { seconds ->
+                    progress.add(seconds)
+                    if (seconds == 1) visible = false
+                }
+            }
+        }
+        assertEquals(listOf(0, 1), progress)
         assertEquals(1, recording.closes)
     }
 

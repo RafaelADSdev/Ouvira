@@ -76,7 +76,7 @@ class MetadataOnlineTest {
         assertEquals(setOf("query","fmt","limit"),parts.keys)
         assertEquals("recording:\"Na \\\"estrada\\\"\" AND artist:\"Lia\" AND release:\"Dia\"",
             URLDecoder.decode(parts.getValue("query"),"UTF-8"))
-        assertEquals("Ouvira/0.8.0 (https://github.com/RafaelADSdev/Ouvira)",call.sent["User-Agent"])
+        assertEquals("Ouvira/0.9.0 (https://github.com/RafaelADSdev/Ouvira)",call.sent["User-Agent"])
         assertEquals(setOf("User-Agent","Accept"),call.sent.keys)
         assertFalse(call.instanceFollowRedirects)
         assertTrue(call.closed)

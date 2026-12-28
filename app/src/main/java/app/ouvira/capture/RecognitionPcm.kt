@@ -83,20 +83,30 @@ internal interface RecognitionRecording : AutoCloseable {
     fun read(buffer: ShortArray): Int
 }
 
-internal suspend fun captureRecognitionPcm(recording: RecognitionRecording, onSeconds: (Int) -> Unit): FloatArray {
+internal suspend fun captureRecognitionPcm(recording: RecognitionRecording, onSeconds: (Int) -> Unit): FloatArray =
+    captureRecognitionPcm(recording, checkAccess = {}, onSeconds = { onSeconds(it) })
+
+internal suspend fun captureRecognitionPcm(
+    recording: RecognitionRecording,
+    checkAccess: () -> Unit,
+    onSeconds: suspend (Int) -> Unit,
+): FloatArray {
     val context = currentCoroutineContext()
     val result = recording.use {
         context.ensureActive()
+        checkAccess()
         val pcm = RecognitionPcm(recording.sampleRate, RECORDING_SECONDS)
         val buffer = ShortArray((recording.sampleRate / 50).coerceAtLeast(1))
         var reported = 0
         onSeconds(reported)
         context.ensureActive()
+        checkAccess()
         recording.start()
 
         val started = System.nanoTime()
         while (!pcm.full) {
             context.ensureActive()
+            checkAccess()
             if (System.nanoTime() - started >= RECORDING_TIMEOUT_NANOS) {
                 throw IOException("Tempo de captura excedido")
             }
@@ -116,8 +126,15 @@ internal suspend fun captureRecognitionPcm(recording: RecognitionRecording, onSe
         }
         pcm.result()
     }
-    context.ensureActive()
-    onSeconds(RECORDING_SECONDS)
-    context.ensureActive()
-    return result
+    try {
+        context.ensureActive()
+        checkAccess()
+        onSeconds(RECORDING_SECONDS)
+        context.ensureActive()
+        checkAccess()
+        return result
+    } catch (e: Throwable) {
+        result.fill(0f)
+        throw e
+    }
 }

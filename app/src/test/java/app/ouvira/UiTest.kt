@@ -225,6 +225,17 @@ class UiTest {
         compose.onNodeWithText("Buscar música, artista ou álbum").assertIsDisplayed()
     }
 
+    @Test fun menuFiltersOptionsAndOpensTheChosenDestination() {
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Buscar opção").performTextInput("zzzzzzz")
+        compose.onNodeWithText("Mostrar todas").performClick()
+        compose.onNodeWithText("Buscar opção").performTextInput("backup")
+        compose.onNodeWithText("Gerenciar biblioteca").assertIsDisplayed()
+        compose.onNodeWithText("Configurações").assertDoesNotExist()
+        compose.onNodeWithText("Gerenciar biblioteca").performClick()
+        compose.onNodeWithText("Backup e restauração").assertIsDisplayed()
+    }
+
     @Test fun mainMenuShowsLocalProfiles(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Perfis locais").performClick()

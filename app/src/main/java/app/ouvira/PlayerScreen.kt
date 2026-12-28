@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
+import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -85,10 +86,16 @@ import androidx.media3.common.Player
     }
 }
 @Composable private fun PlayerActions(vm:LibraryModel){
+    val tv = isTelevision()
+    val playFocus = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    if (tv && vm.full) LaunchedEffect(playFocus) { playFocus.requestFocus() }
     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
         Action(I.Shuffle,"Aleatório",if(vm.shuffle)lilac else muted,22){vm.controller?.shuffleModeEnabled=!vm.shuffle}
         Action(I.SkipPrevious,"Anterior",size=36){vm.controller?.seekToPrevious()}
         Box(Modifier.size(if(LocalConfiguration.current.screenWidthDp<350)58.dp else 72.dp)
+            .then(if (tv) Modifier.focusRequester(playFocus).onFocusChanged { focused = it.isFocused } else Modifier)
+            .then(if (tv && focused) Modifier.border(4.dp, ink, CircleShape) else Modifier)
             .background(lilac,CircleShape).clip(CircleShape).clickable {vm.toggle()},contentAlignment=Alignment.Center){
             Icon(if(vm.playing)I.Pause else I.PlayArrow,if(vm.playing)"Pausar" else "Reproduzir",
                 Modifier.size(38.dp),tint=MaterialTheme.colorScheme.onPrimary)
