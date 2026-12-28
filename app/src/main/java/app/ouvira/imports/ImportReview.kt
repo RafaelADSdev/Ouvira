@@ -75,7 +75,8 @@ internal fun ImportPlaylistDetail(
                 ImportMatchKind.FOUND -> song?.let { found ->
                     val job = jobsById[found.id]
                     val status = when {
-                        job != null && job.error.isNotEmpty() -> "Falha no download"
+                        job?.paused == true -> "Download pausado"
+                        job?.failed == true -> "Falha no download"
                         job != null && progress?.first == found.id && progress.second >= 0 -> "Baixando ${progress.second}%"
                         job != null -> "Na fila de downloads"
                         found.fresh || found.trashed && found.offline -> "Cópia local"

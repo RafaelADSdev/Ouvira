@@ -1595,8 +1595,365 @@ await RunTest("ImportMatcher (0.2.6): busca sem acentos, dúvida/ausência, asso
     return Task.CompletedTask;
 });
 
+// ===== Testes 0.3.0: Downloads e Modo Viagem 2.0 =====
+await RunTest("OfflineDownloads 0.3.0: consentimento, filtro local-only, cópia atômica SHA-256, LRC e original intacto", async () =>
+{
+    var tempRoot = Path.Combine(Path.GetTempPath(), $"ouvira_dl_t1_{Guid.NewGuid():N}");
+    var srcDir = Path.Combine(tempRoot, "src");
+    var managedDir = Path.Combine(tempRoot, "managed");
+    Directory.CreateDirectory(srcDir);
+    try
+    {
+        var wavPath = Path.Combine(srcDir, "Lina Prado - Aurora.wav");
+        var wavBytes = TextLogic.SynthesizeDemoWav([261.63, 329.63], durationSec: 1.5);
+        await File.WriteAllBytesAsync(wavPath, wavBytes);
+        var lrcPath = Path.ChangeExtension(wavPath, ".lrc");
+        await File.WriteAllTextAsync(lrcPath, "[00:00.00]Linha sintetizada\n[00:01.00]Fim", Encoding.UTF8);
+
+        var track = new LocalTrack
+        {
+            RecordingId = "rec_aurora01",
+            Title = "Aurora",
+            Artist = "Lina Prado",
+            Album = "Sol",
+            DurationMs = 1500,
+            HasLyrics = true,
+            Available = true,
+            FilePath = wavPath,
+        };
+        var remoteTrack = new LocalTrack
+        {
+            RecordingId = "rec_remote01",
+            Title = "Remota",
+            Artist = "Web",
+            Available = true,
+            FilePath = "https://example.com/audio.mp3",
+        };
+
+        var engine = new OfflineDownloadsEngine(managedDir, new FakeDiskSpaceProvider(1024L * 1024 * 1024));
+
+        // Sem consentimento deve recusar enfileirar.
+        var noConsent = engine.EnqueueTracks(ReplayScope.GuestScopeKey, [track]);
+        Assert(noConsent.EnqueuedCount == 0 && noConsent.RejectedCount == 1, "Sem consentimento não pode enfileirar.");
+
+        engine.GrantConsent(ReplayScope.GuestScopeKey);
+        var enq = engine.EnqueueTracks(ReplayScope.GuestScopeKey, [track, remoteTrack]);
+        Assert(enq.EnqueuedCount == 1 && enq.RejectedCount == 1, "Deve aceitar arquivo local e recusar URL remota.");
+
+        await engine.ProcessQueueAsync(ReplayScope.GuestScopeKey);
+
+        var copyPath = engine.TryResolvePlayableCopyPath(ReplayScope.GuestScopeKey, track.RecordingId);
+        Assert(!string.IsNullOrEmpty(copyPath) && File.Exists(copyPath), "Cópia gerenciada deveria existir.");
+        Assert(OfflinePathGuard.IsStrictlyInsideRoot(copyPath, engine.GetScopeDirectory(ReplayScope.GuestScopeKey)),
+            "Cópia gerenciada deve ficar estritamente dentro da pasta privada do escopo.");
+        Assert(File.Exists(wavPath), "Arquivo original nunca pode ser removido.");
+
+        var srcHash = OfflineDownloadsEngine.ComputeFileSha256(wavPath);
+        var copyHash = OfflineDownloadsEngine.ComputeFileSha256(copyPath!);
+        Assert(srcHash == copyHash, "SHA-256 da cópia gerenciada deve coincidir com o original.");
+
+        var verify = engine.VerifyCopies(ReplayScope.GuestScopeKey, verifyHashes: true);
+        Assert(verify.CheckedCount == 1 && verify.ValidCount == 1 && verify.CorruptCount == 0 && verify.MissingCount == 0,
+            "Verificação SHA-256 deve aprovar a cópia.");
+
+        // Nenhum .part deve sobrar após commit atômico.
+        var leftoverParts = Directory.GetFiles(engine.GetScopeDirectory(ReplayScope.GuestScopeKey), "*.part");
+        Assert(leftoverParts.Length == 0, "Arquivos temporários .part não devem sobrar após commit atômico.");
+        Assert(File.Exists(Path.ChangeExtension(copyPath!, ".lrc")), "Arquivo .lrc adjacente deve ser copiado atomicamente.");
+
+        // Cópia sem privacidade vazada em QueueOccurrence / Connect.
+        var q = new PlayerQueueEngine();
+        q.SetQueue([track], 0);
+        var occJson = JsonSerializer.Serialize(q.Queue, ConnectJson.Options);
+        Assert(!occJson.Contains(managedDir, StringComparison.OrdinalIgnoreCase) && !occJson.Contains(srcDir, StringComparison.OrdinalIgnoreCase),
+            "Caminhos locais e gerenciados nunca podem vazar na fila pública/Connect.");
+    }
+    finally
+    {
+        if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+    }
+});
+
+await RunTest("OfflineDownloads 0.3.0: espaço livre com margem de segurança bloqueia cópia sem margem", async () =>
+{
+    var tempRoot = Path.Combine(Path.GetTempPath(), $"ouvira_dl_t2_{Guid.NewGuid():N}");
+    var srcDir = Path.Combine(tempRoot, "src");
+    var managedDir = Path.Combine(tempRoot, "managed");
+    Directory.CreateDirectory(srcDir);
+    try
+    {
+        var wavPath = Path.Combine(srcDir, "Grande.wav");
+        await File.WriteAllBytesAsync(wavPath, TextLogic.SynthesizeDemoWav([220.0], durationSec: 2.0)); // ~88 KB
+        var fileLen = new FileInfo(wavPath).Length;
+
+        var fakeDisk = new FakeDiskSpaceProvider(freeBytes: OfflineLimits.MinSafetyMarginBytes + 10_000);
+        var engine = new OfflineDownloadsEngine(managedDir, fakeDisk);
+        engine.GrantConsent(ReplayScope.GuestScopeKey);
+        engine.SetSafetyMarginBytes(ReplayScope.GuestScopeKey, OfflineLimits.MinSafetyMarginBytes);
+
+        var track = new LocalTrack { RecordingId = "rec_space01", Title = "Grande", Available = true, FilePath = wavPath };
+        var enq = engine.EnqueueTrack(ReplayScope.GuestScopeKey, track);
+        Assert(enq.EnqueuedCount == 1 && !engine.GetDiskSpace(ReplayScope.GuestScopeKey).HasSufficientSpace,
+            "Resumo de disco deve acusar espaço insuficiente com margem.");
+
+        await engine.ProcessQueueAsync(ReplayScope.GuestScopeKey);
+        var q = engine.ListQueueItems(ReplayScope.GuestScopeKey);
+        Assert(q.Count == 1 && q[0].Status == OfflineStatus.Failed && q[0].AttemptCount == 1,
+            "Cópia deve falhar mantendo margem de segurança.");
+        Assert(engine.TryResolvePlayableCopyPath(ReplayScope.GuestScopeKey, track.RecordingId) is null,
+            "Não deve promover arquivo parcial quando faltar espaço.");
+
+        // Libera espaço e usa retry preservando AttemptCount.
+        fakeDisk.FreeBytes = OfflineLimits.MinSafetyMarginBytes + fileLen + 1024 * 1024;
+        Assert(engine.RetryAllFailed(ReplayScope.GuestScopeKey) == 1, "RetryAllFailed deve recolocar item na fila.");
+        await engine.ProcessQueueAsync(ReplayScope.GuestScopeKey);
+
+        q = engine.ListQueueItems(ReplayScope.GuestScopeKey);
+        Assert(q[0].Status == OfflineStatus.Completed && q[0].AttemptCount == 2,
+            "Após liberar espaço, retry deve concluir com AttemptCount = 2.");
+    }
+    finally
+    {
+        if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+    }
+});
+
+await RunTest("OfflineDownloads 0.3.0: pausa/continuar com retomada parcial, cancelamento limpa .part e nuvem placeholder", async () =>
+{
+    var tempRoot = Path.Combine(Path.GetTempPath(), $"ouvira_dl_t3_{Guid.NewGuid():N}");
+    var srcDir = Path.Combine(tempRoot, "src");
+    var managedDir = Path.Combine(tempRoot, "managed");
+    Directory.CreateDirectory(srcDir);
+    try
+    {
+        var bigPath = Path.Combine(srcDir, "Longa.wav");
+        await File.WriteAllBytesAsync(bigPath, TextLogic.SynthesizeDemoWav([261.63, 392.0], durationSec: 8.0)); // ~352 KB
+        var cancelPath = Path.Combine(srcDir, "Cancelar.wav");
+        await File.WriteAllBytesAsync(cancelPath, TextLogic.SynthesizeDemoWav([440.0], durationSec: 2.0));
+        var cloudPath = Path.Combine(srcDir, "Nuvem.wav");
+        await File.WriteAllBytesAsync(cloudPath, TextLogic.SynthesizeDemoWav([329.63], durationSec: 1.0));
+
+        var cloudAttributes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { cloudPath };
+        var openedCloud = false;
+        const FileAttributes recallOnDataAccess = (FileAttributes)0x00400000;
+        FileAttributes GetAttrs(string path) => cloudAttributes.Contains(path)
+            ? FileAttributes.Normal | recallOnDataAccess
+            : File.GetAttributes(path);
+
+        long fakeClock = 1_700_000_000_000;
+        var engine = new OfflineDownloadsEngine(
+            managedDir,
+            new FakeDiskSpaceProvider(1024L * 1024 * 1024),
+            getAttributes: GetAttrs,
+            clockMs: () => Interlocked.Add(ref fakeClock, 150),
+            copyChunkBytes: 4096);
+        engine.GrantConsent(ReplayScope.GuestScopeKey);
+
+        var pausedOnce = false;
+        long pausedAtBytes = 0;
+        engine.ProgressChanged += snap =>
+        {
+            if (!pausedOnce && snap.CurrentTitle == "Longa" && snap.CurrentBytesCopied >= 16_384 && snap.CurrentBytesCopied < snap.CurrentTotalBytes)
+            {
+                pausedOnce = true;
+                pausedAtBytes = snap.CurrentBytesCopied;
+                engine.PauseQueue(ReplayScope.GuestScopeKey);
+            }
+            if (snap.CurrentTitle == "Nuvem" && snap.CurrentBytesCopied > 0)
+            {
+                openedCloud = true;
+            }
+        };
+
+        var tLong = new LocalTrack { RecordingId = "rec_long01", Title = "Longa", Available = true, FilePath = bigPath };
+        var tCloud = new LocalTrack { RecordingId = "rec_cloud01", Title = "Nuvem", Available = true, FilePath = cloudPath };
+        var enq = engine.EnqueueTracks(ReplayScope.GuestScopeKey, [tCloud, tLong]);
+        Assert(enq.CloudUnavailableCount == 1 && enq.EnqueuedCount == 1,
+            "Placeholder somente na nuvem deve ser marcado cloud_unavailable sem enfileirar cópia.");
+        Assert(!openedCloud, "Nunca deve abrir stream de arquivo cloud-only.");
+
+        // Inicia cópia e pausa no meio via ProgressChanged.
+        await engine.ProcessQueueAsync(ReplayScope.GuestScopeKey);
+        var longItem = engine.ListQueueItems(ReplayScope.GuestScopeKey).First(q => q.RecordingId == "rec_long01");
+        var longPartPath = Path.Combine(engine.GetScopeDirectory(ReplayScope.GuestScopeKey), longItem.TempFileName);
+        Assert(pausedOnce && longItem.Status == OfflineStatus.Paused && longItem.BytesCopied == pausedAtBytes
+            && longItem.BytesCopied > 0 && longItem.BytesCopied < longItem.SourceSizeBytes,
+            $"Item deveria estar pausado com progresso parcial (status={longItem.Status}, copied={longItem.BytesCopied}/{longItem.SourceSizeBytes}).");
+        Assert(File.Exists(longPartPath) && new FileInfo(longPartPath).Length == longItem.BytesCopied,
+            "Arquivo .part parcial deveria ser preservado durante a pausa.");
+
+        // Retoma e conclui mantendo SHA-256 exato.
+        engine.ResumeQueue(ReplayScope.GuestScopeKey);
+        await engine.ProcessQueueAsync(ReplayScope.GuestScopeKey);
+        var finalCopy = engine.TryResolvePlayableCopyPath(ReplayScope.GuestScopeKey, "rec_long01");
+        Assert(finalCopy is not null && OfflineDownloadsEngine.ComputeFileSha256(finalCopy) == OfflineDownloadsEngine.ComputeFileSha256(bigPath),
+            "Cópia retomada após pausa deve ter SHA-256 idêntico ao original.");
+
+        // Quando o provedor disponibiliza o arquivo cloud-only, retry conclui normalmente.
+        cloudAttributes.Remove(cloudPath);
+        Assert(engine.RetryAllFailed(ReplayScope.GuestScopeKey) == 1, "Retry deve recolocar arquivo que saiu de cloud-only.");
+        await engine.ProcessQueueAsync(ReplayScope.GuestScopeKey);
+        Assert(engine.TryResolvePlayableCopyPath(ReplayScope.GuestScopeKey, "rec_cloud01") is not null,
+            "Arquivo que ficou disponível no provedor deve copiar após retry.");
+
+        // Cancelamento limpa arquivo .part.
+        var tCancel = new LocalTrack { RecordingId = "rec_cancel01", Title = "Cancelar", Available = true, FilePath = cancelPath };
+        engine.EnqueueTrack(ReplayScope.GuestScopeKey, tCancel);
+        var cancelItem = engine.ListQueueItems(ReplayScope.GuestScopeKey).First(q => q.RecordingId == "rec_cancel01");
+        var partPath = Path.Combine(engine.GetScopeDirectory(ReplayScope.GuestScopeKey), cancelItem.TempFileName);
+        Directory.CreateDirectory(engine.GetScopeDirectory(ReplayScope.GuestScopeKey));
+        await File.WriteAllBytesAsync(partPath, [1, 2, 3, 4]);
+        Assert(engine.CancelItem(ReplayScope.GuestScopeKey, cancelItem.ItemId), "CancelItem deveria retornar true.");
+        Assert(!File.Exists(partPath), "Cancelar item deve remover arquivo .part temporário.");
+    }
+    finally
+    {
+        if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+    }
+});
+
+await RunTest("OfflineDownloads 0.3.0: playlist Sempre offline persistente, repetições A,B,A, auto-update sem loops e remoção segura", async () =>
+{
+    var tempRoot = Path.Combine(Path.GetTempPath(), $"ouvira_dl_t4_{Guid.NewGuid():N}");
+    var srcDir = Path.Combine(tempRoot, "src");
+    var managedDir = Path.Combine(tempRoot, "managed");
+    Directory.CreateDirectory(srcDir);
+    try
+    {
+        var pathA = Path.Combine(srcDir, "Lina - A.wav");
+        var pathB = Path.Combine(srcDir, "Lina - B.wav");
+        await File.WriteAllBytesAsync(pathA, TextLogic.SynthesizeDemoWav([261.63], durationSec: 1.0));
+        await File.WriteAllBytesAsync(pathB, TextLogic.SynthesizeDemoWav([329.63], durationSec: 1.0));
+
+        var trackA = new LocalTrack { RecordingId = "rec_aaa11111", Title = "A", Artist = "Lina", Album = "X", DurationMs = 1000, Available = true, FilePath = pathA };
+        var trackB = new LocalTrack { RecordingId = "rec_bbb22222", Title = "B", Artist = "Lina", Album = "X", DurationMs = 1000, Available = true, FilePath = pathB };
+
+        // Playlist com A, B, A e uma ausente C.
+        var playlist = new ImportList("Viagem", [
+            new ImportTrack("A", "Lina", "X", 1000),
+            new ImportTrack("B", "Lina", "X", 1000),
+            new ImportTrack("A", "Lina", "X", 1000),
+            new ImportTrack("C", "Lina", "X", 1000),
+        ]).ToDraft();
+
+        var scope = ReplayScope.GuestScopeKey;
+        var engine = new OfflineDownloadsEngine(managedDir, new FakeDiskSpaceProvider(1024L * 1024 * 1024));
+        engine.GrantConsent(scope);
+        engine.SetPlaylistAlwaysOffline(scope, playlist.Id, enabled: true);
+
+        // Inicialmente só A está na biblioteca.
+        var r1 = engine.ReconcileAlwaysOffline(scope, [playlist], [trackA]);
+        Assert(r1.EnqueuedCount == 1 && r1.Changed, "Deveria enfileirar apenas A inicialmente.");
+        await engine.ProcessQueueAsync(scope);
+
+        // Reconciliar novamente sem mudanças não pode criar loop nem re-enfileirar.
+        var r1Again = engine.ReconcileAlwaysOffline(scope, [playlist], [trackA]);
+        Assert(!r1Again.Changed && r1Again.EnqueuedCount == 0, "Reconciliação repetida deve ser no-op (sem loop).");
+
+        // Biblioteca muda: B entra. Auto-update enfileira apenas B (não duplica A).
+        var r2 = engine.ReconcileAlwaysOffline(scope, [playlist], [trackA, trackB]);
+        Assert(r2.EnqueuedCount == 1 && r2.Changed, "Quando B entra na biblioteca, deve enfileirar somente B.");
+        await engine.ProcessQueueAsync(scope);
+
+        // Resumo preserva 4 ocorrências (A, B, A, C) e deduplica 2 cópias físicas prontas.
+        var statuses = engine.BuildPlaylistStatuses(scope, [trackA, trackB], [playlist]);
+        Assert(statuses[0].AlwaysOffline && statuses[0].TotalOccurrences == 4 && statuses[0].UniqueMatchedTracks == 2
+            && statuses[0].ReadyOffline == 2 && statuses[0].UnmatchedOrDoubt == 1,
+            "Resumo de playlist Sempre offline deve preservar repetições e pendências.");
+
+        // Remoção explícita apaga só cópia gerenciada, mantém original e suprime loop de auto-download.
+        var rem = engine.RemoveManagedCopy(scope, trackA.RecordingId, suppressForAutoUpdate: true);
+        Assert(rem.Removed && File.Exists(pathA), "Remoção gerenciada não pode apagar o arquivo original.");
+        Assert(engine.TryResolvePlayableCopyPath(scope, trackA.RecordingId) is null, "Cópia removida não deve mais resolver.");
+
+        var rAfterRemove = engine.ReconcileAlwaysOffline(scope, [playlist], [trackA, trackB]);
+        Assert(!rAfterRemove.Changed && rAfterRemove.EnqueuedCount == 0 && rAfterRemove.SkippedSuppressedCount >= 1,
+            "Cópia removida explicitamente não pode entrar em loop de re-download automático.");
+    }
+    finally
+    {
+        if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+    }
+});
+
+await RunTest("OfflineDownloads 0.3.0: reinício preserva pendências, isola perfis e toca cópia offline mesmo sem original", async () =>
+{
+    var tempRoot = Path.Combine(Path.GetTempPath(), $"ouvira_dl_t5_{Guid.NewGuid():N}");
+    var srcDir = Path.Combine(tempRoot, "src");
+    var managedDir = Path.Combine(tempRoot, "managed");
+    Directory.CreateDirectory(srcDir);
+    try
+    {
+        var pathA = Path.Combine(srcDir, "Retorno - Off.wav");
+        await File.WriteAllBytesAsync(pathA, TextLogic.SynthesizeDemoWav([293.66, 440.0], durationSec: 1.5));
+        await File.WriteAllTextAsync(Path.ChangeExtension(pathA, ".lrc"), "[00:00.00]Toca offline", Encoding.UTF8);
+        var pathPending = Path.Combine(srcDir, "Retorno - Pendente.wav");
+        await File.WriteAllBytesAsync(pathPending, TextLogic.SynthesizeDemoWav([220.0], durationSec: 1.0));
+
+        var guestScope = ReplayScope.GuestScopeKey;
+        var profileScope = ReplayScope.ForAccount(Guid.NewGuid(), Guid.NewGuid(), "Ana", "ana@exemplo").ScopeKey;
+        var trackA = new LocalTrack { RecordingId = "rec_off00001", Title = "Off", Artist = "Retorno", Available = true, FilePath = pathA };
+        var trackP = new LocalTrack { RecordingId = "rec_pend0001", Title = "Pendente", Artist = "Retorno", Available = true, FilePath = pathPending };
+
+        var engine1 = new OfflineDownloadsEngine(managedDir, new FakeDiskSpaceProvider(1024L * 1024 * 1024));
+        engine1.GrantConsent(guestScope);
+        engine1.EnqueueTrack(guestScope, trackA);
+        await engine1.ProcessQueueAsync(guestScope);
+
+        // Adiciona item pendente e pausa antes de "fechar" o app.
+        engine1.PauseQueue(guestScope);
+        engine1.EnqueueTrack(guestScope, trackP);
+        engine1.SetPlaylistAlwaysOffline(guestScope, "pl_viagem_1", enabled: true);
+
+        // Simula encerramento e persistência JSON.
+        var json = JsonSerializer.Serialize(engine1.ExportDocument(), ConnectJson.Options);
+
+        // Apaga o arquivo original de A para simular pasta desconectada/removida após reinício!
+        File.Delete(pathA);
+
+        var engine2 = new OfflineDownloadsEngine(managedDir, new FakeDiskSpaceProvider(1024L * 1024 * 1024));
+        engine2.LoadDocument(JsonSerializer.Deserialize<OfflineManifestDocument>(json, ConnectJson.Options));
+
+        // Isolamento estrito entre visitante e perfil pessoal.
+        Assert(engine2.TryResolvePlayableCopyPath(guestScope, trackA.RecordingId) is not null,
+            "Visitante deve resolver cópia offline mesmo após original desaparecer e reiniciar.");
+        Assert(engine2.TryResolvePlayableCopyPath(profileScope, trackA.RecordingId) is null,
+            "Outro perfil não pode enxergar cópias offline do visitante.");
+
+        // Fallback tracks restauram metadados e letra LRC para reprodução offline sem original.
+        var fallbacks = engine2.BuildOfflineFallbackTracks(guestScope, new HashSet<string>(StringComparer.Ordinal));
+        Assert(fallbacks.Count == 1 && fallbacks[0].IsOfflineOnlyEntry && fallbacks[0].Lyrics.Count == 1 && File.Exists(fallbacks[0].FilePath),
+            "BuildOfflineFallbackTracks deve reconstruir faixa e letra LRC sem original.");
+
+        var summary = engine2.BuildSummary(guestScope, fallbacks);
+        Assert(summary.OfflineReadyCount == 1 && summary.SourceMissingButPlayableCount == 1
+            && summary.PausedCount == 1 && summary.QueuePaused && summary.AlwaysOfflinePlaylistCount == 1,
+            "Resumo após reinício deve refletir cópia órfã tocável, item pausado e playlist Sempre offline.");
+
+        // Corrupção simulada na cópia gerenciada é detectada por VerifyCopies.
+        var corruptTarget = engine2.TryResolvePlayableCopyPath(guestScope, trackA.RecordingId)!;
+        var bytes = await File.ReadAllBytesAsync(corruptTarget);
+        bytes[bytes.Length / 2] ^= 0xFF;
+        await File.WriteAllBytesAsync(corruptTarget, bytes);
+        var verifyAfterCorrupt = engine2.VerifyCopies(guestScope, verifyHashes: true);
+        Assert(verifyAfterCorrupt.CorruptCount == 1 && verifyAfterCorrupt.ValidCount == 0,
+            "VerifyCopies deve detectar corrupção por SHA-256.");
+    }
+    finally
+    {
+        if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
+    }
+});
+
 Console.WriteLine($"Resultado: {passed} passou, {failed} falhou.");
 return failed == 0 ? 0 : 1;
+
+sealed class FakeDiskSpaceProvider : IDiskSpaceProvider
+{
+    public long FreeBytes { get; set; }
+    public FakeDiskSpaceProvider(long freeBytes) => FreeBytes = freeBytes;
+    public long GetFreeBytes(string directoryPath) => FreeBytes;
+}
 
 sealed class FakeHttpHandler : HttpMessageHandler
 {

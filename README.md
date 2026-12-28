@@ -21,7 +21,9 @@
 
 </div>
 
-**Piloto privado** · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
+**Piloto privado** · [Downloads e Modo Viagem 2.0 na versão 0.3.0](docs/piloto-0.3.0.md) · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
+
+Na **0.3.0**, escolha uma playlist para manter offline, confira quantas faixas já estão prontas e prepare as restantes dentro do espaço disponível. No Android, abra **Mais opções → Downloads**. A versão mais recente do piloto é distribuída separadamente dos arquivos públicos abaixo.
 
 **[Baixar o APK 0.1.9 para Android](https://github.com/RafaelADSdev/Ouvira/releases/download/v0.1.9/Ouvira-0.1.9.apk)** · [Todos os arquivos e somas SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.1.9)
 

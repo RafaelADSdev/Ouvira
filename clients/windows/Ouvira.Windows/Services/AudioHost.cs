@@ -102,8 +102,12 @@ public sealed class AudioHost : IDisposable
         IsPlaying = false;
     }
 
-    public void Dispose()
+    public void Unload()
     {
         _player.Close();
+        _loadedPath = null;
+        IsPlaying = false;
     }
+
+    public void Dispose() => Unload();
 }

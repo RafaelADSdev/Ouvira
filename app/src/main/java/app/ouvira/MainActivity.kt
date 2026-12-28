@@ -103,6 +103,8 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     internal var sharedMusicPage by mutableStateOf<MusicPage?>(null)
     var selectingTarget by mutableStateOf(false)
     var importingAudio by mutableStateOf(false)
+    internal var directJob:Job?=null
+    internal var directPercent by mutableIntStateOf(-1)
     var tab by mutableStateOf(Section.SONGS)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
@@ -375,6 +377,8 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                             "connect"->ConnectScreen(vm)
                                             "party"->LocalPartyScreen(vm)
                                             "discover"->DiscoveryScreen(vm)
+                                            "downloads"->DownloadCenter(vm,o)
+                                            "travel"->TravelScreen(vm,vm::back)
                                             "imports"->{
                                                 val parts=page.split('|')
                                                 ImportScreen(vm,vm::back,parts.getOrNull(1),parts.getOrNull(2)?.toIntOrNull())

@@ -172,6 +172,7 @@ export class AudioEngine {
   }
 
   async loadBlobOrFile(blobOrFile, startPositionMs = 0) {
+    this.cancelPendingSeek?.();
     if (this.currentUrl) {
       URL.revokeObjectURL(this.currentUrl);
       this.currentUrl = null;
@@ -181,14 +182,22 @@ export class AudioEngine {
     this.audio.load();
     if (startPositionMs > 0) {
       await new Promise((resolve) => {
+        const finish = () => {
+          this.audio.removeEventListener('loadedmetadata', apply);
+          this.audio.removeEventListener('error', finish);
+          this.cancelPendingSeek = null;
+          resolve();
+        };
         const apply = () => {
           try {
             this.audio.currentTime = startPositionMs / 1000;
           } catch {
             // Ignora se ainda não seekable
           }
-          resolve();
+          finish();
         };
+        this.cancelPendingSeek = finish;
+        this.audio.addEventListener('error', finish, { once: true });
         if (this.audio.readyState >= 1) apply();
         else this.audio.addEventListener('loadedmetadata', apply, { once: true });
       });
@@ -229,6 +238,35 @@ export class AudioEngine {
   pause() {
     this.awaitingInteraction = false;
     this.audio.pause();
+  }
+
+  /**
+   * Interrompe a reprodução atual, limpa o elemento de áudio e revoga a Object URL ativa.
+   * Essencial ao trocar de escopo (visitante/conta/perfil) ou remover a cópia offline em reprodução.
+   */
+  clear() {
+    this.cancelPendingSeek?.();
+    this.awaitingInteraction = false;
+    try {
+      this.audio.pause();
+    } catch {
+      // Ignora erro em ambiente sem reprodução ativa
+    }
+    if (this.currentUrl) {
+      try {
+        URL.revokeObjectURL(this.currentUrl);
+      } catch {
+        // Ignora revogação redundante
+      }
+      this.currentUrl = null;
+    }
+    try {
+      this.audio.removeAttribute('src');
+      this.audio.load();
+    } catch {
+      this.audio.src = '';
+    }
+    this.callbacks.onPlayState?.('idle');
   }
 
   seek(positionMs) {

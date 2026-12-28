@@ -85,10 +85,10 @@ test('Gerador QR SVG local offline funciona sem dependências externas', () => {
   assert.match(svg, /<\/svg>$/);
 });
 
-test('Web 0.2.6: versionamento, Integrações PT-BR, preservação da 0.2.5/0.2.4 e regressão de versão', async () => {
-  assert.equal(WEB_VERSION, '0.2.6');
+test('Web 0.3.0: versionamento, Downloads e Modo Viagem 2.0 PT-BR, preservação da 0.2.6/0.2.5/0.2.4 e regressão de versão', async () => {
+  assert.equal(WEB_VERSION, '0.3.0');
 
-  const [indexHtml, manifestRaw, syncCfgRaw, appSource, groupShareSource, audioEngineSource, listeningSource, integrationsSource] = await Promise.all([
+  const [indexHtml, manifestRaw, syncCfgRaw, appSource, groupShareSource, audioEngineSource, listeningSource, integrationsSource, offlineSource] = await Promise.all([
     fs.readFile(path.join(WEB_DIR, 'index.html'), 'utf8'),
     fs.readFile(path.join(WEB_DIR, 'manifest.webmanifest'), 'utf8'),
     fs.readFile(path.join(WEB_DIR, 'sync-config.json'), 'utf8'),
@@ -97,18 +97,44 @@ test('Web 0.2.6: versionamento, Integrações PT-BR, preservação da 0.2.5/0.2.
     fs.readFile(path.join(WEB_DIR, 'src', 'audio-engine.mjs'), 'utf8'),
     fs.readFile(path.join(WEB_DIR, 'src', 'listening-insights.mjs'), 'utf8'),
     fs.readFile(path.join(WEB_DIR, 'src', 'playlist-integrations.mjs'), 'utf8'),
+    fs.readFile(path.join(WEB_DIR, 'src', 'offline-downloads.mjs'), 'utf8'),
   ]);
 
-  // Regressão de versão: Web 0.2.6 em todos os pontos visíveis e zero banners antigos 0.2.5/0.2.4
-  assert.match(indexHtml, /Connect 0\.2\.6/);
-  assert.match(indexHtml, /Web 0\.2\.6 · Local/);
-  assert.equal(/Connect 0\.2\.5|Web 0\.2\.5|Connect 0\.2\.4|Web 0\.2\.4/.test(indexHtml), false);
-  assert.match(manifestRaw, /0\.2\.6/);
-  assert.equal(/0\.2\.5|0\.2\.4/.test(manifestRaw), false);
-  assert.match(appSource, /piloto 0\.2\.6/);
-  assert.equal(/piloto 0\.2\.5|piloto 0\.2\.4/.test(appSource), false);
+  // Regressão de versão: Web 0.3.0 em todos os pontos visíveis e zero banners antigos 0.2.6/0.2.5/0.2.4
+  assert.match(indexHtml, /Connect 0\.3\.0/);
+  assert.match(indexHtml, /Web 0\.3\.0 · Local/);
+  assert.equal(/Connect 0\.2\.6|Web 0\.2\.6|Connect 0\.2\.5|Web 0\.2\.5|Connect 0\.2\.4|Web 0\.2\.4/.test(indexHtml), false);
+  assert.match(manifestRaw, /0\.3\.0/);
+  assert.equal(/0\.2\.6|0\.2\.5|0\.2\.4/.test(manifestRaw), false);
+  assert.match(appSource, /piloto 0\.3\.0/);
+  assert.equal(/piloto 0\.2\.6|piloto 0\.2\.5|piloto 0\.2\.4/.test(appSource), false);
 
-  // UI 0.2.6 PT-BR: nova seção Integrações, busca responsiva, mapeamento CSV, prévia/confirmação, backup v1 e reprodução confirmada
+  // UI 0.3.0 PT-BR acessível: Downloads e Modo Viagem 2.0, consentimento, cota, lote, listas Sempre offline, relatório e remoção gerenciada
+  assert.match(indexHtml, /data-nav="downloads"/);
+  assert.match(indexHtml, /id="badge-downloads"/);
+  assert.match(appSource, /renderDownloadsView/);
+  assert.match(appSource, /Downloads e Modo Viagem 2\.0/);
+  assert.match(appSource, /id="downloads-consent-confirm"/);
+  assert.match(appSource, /id="btn-downloads-confirm-consent"/);
+  assert.match(appSource, /id="btn-downloads-check-quota"/);
+  assert.match(appSource, /id="downloads-batch-card"/);
+  assert.match(appSource, /role="progressbar"/);
+  assert.match(appSource, /id="btn-downloads-pause"/);
+  assert.match(appSource, /id="btn-downloads-resume"/);
+  assert.match(appSource, /id="btn-downloads-cancel"/);
+  assert.match(appSource, /id="btn-downloads-retry"/);
+  assert.match(appSource, /id="downloads-playlist-confirm"/);
+  assert.match(appSource, /id="btn-downloads-confirm-playlist-rule"/);
+  assert.match(appSource, /id="downloads-availability-report"/);
+  assert.match(appSource, /id="downloads-play-offline-confirm"/);
+  assert.match(appSource, /id="downloads-remove-confirm"/);
+  assert.match(appSource, /id="downloads-clear-all-confirm"/);
+  assert.match(appSource, /clearOfflinePlaybackAndUrls/);
+  assert.match(appSource, /reevaluateAlwaysOffline/);
+  assert.match(audioEngineSource, /clear\(\)/);
+  assert.match(offlineSource, /ouvira-web-offline-v1/);
+
+  // UI 0.2.6 PT-BR preservada: seção Integrações, busca responsiva, mapeamento CSV, prévia/confirmação, backup v1 e reprodução confirmada
   assert.match(indexHtml, /data-nav="integrations"/);
   assert.match(indexHtml, /id="badge-integrations"/);
   assert.match(indexHtml, /id="import-playlist-picker"/);

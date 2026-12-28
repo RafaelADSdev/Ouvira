@@ -15,11 +15,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+internal fun Player.localQueueIds() = (0 until mediaItemCount).mapNotNull { i ->
+    getMediaItemAt(i).takeIf { it.travelOwner!=null }?.mediaId
+}.distinct()
+
 internal fun Player.captureQueue():Checkpoint? {
     val index=currentMediaItemIndex
     if(index !in 0 until mediaItemCount)return null
     return Checkpoint(ids=List(mediaItemCount){getMediaItemAt(it).mediaId},current=index,
-        position=currentPosition.coerceAtLeast(0),shuffle=shuffleModeEnabled,repeat=repeatMode)
+        position=currentPosition.coerceAtLeast(0),shuffle=shuffleModeEnabled,repeat=repeatMode,localOnlyIds=localQueueIds())
 }
 
 private enum class RestoreMode(val title:String) {
@@ -30,10 +34,12 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
     val player=controller ?: return message("Aguarde a conexão com o player.")
     task {
         val index=app.personalIndex()
+        val local=saved.queue.localIds(index)
         val target=index.resume(saved.queue)
         val current=target.songs.getOrNull(target.index)
         val expected=saved.queue.ids.getOrNull(saved.queue.current)?.let(index.byId::get)
-        if(current==null || current!=expected || (mode!=RestoreMode.APPEND &&
+        if(current==null || current!=expected ||
+            (current.id in local && withContext(Dispatchers.IO){ app.profiles.active.travelLocal(current)==null }) || (mode!=RestoreMode.APPEND &&
             if(current.offline) !withContext(Dispatchers.IO){app.files.readable(current.local)}
             else (!app.online() || current.trashed))) {
             message("A faixa salva não está disponível. Sua fila foi mantida.")
@@ -41,7 +47,7 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
         }
         val previous=player.captureQueue()
         val items=withContext(Dispatchers.Default) {
-            target.songs.map { MediaItem.Builder().setMediaId(it.id).build() }
+            target.songs.map { if(it.id in local) travelRequest(it,app.profiles.active) else MediaItem.Builder().setMediaId(it.id).build() }
         }
         if(previous!=null) {
             dao.saveSession(SavedSession(UUID.randomUUID().toString(),
@@ -54,8 +60,9 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
         }
         player.pause()
         if(mode==RestoreMode.TRACK){
+            val oldLocal=previous?.localIds(index).orEmpty()
             val rest=previous?.let { queue->queue.ids.drop(queue.current+1) }.orEmpty()
-                .mapNotNull { index.byId[it]?.item(app) }
+                .mapNotNull { index.byId[it] }.map { if(it.id in oldLocal) travelRequest(it,app.profiles.active) else it.item(app) }
             player.setMediaItems(listOf(items[target.index])+rest,0,target.position)
         } else {
             player.setMediaItems(items,target.index,target.position)
@@ -165,7 +172,10 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
             item { ItemRow(I.Lock,"Controle parental",if(restricted)"Perfil protegido" else "PIN, horários e classificação"){vm.go("family")} }
             if(!create && !restricted)item { ItemRow(I.PersonAdd,"Novo perfil",highlight=true){create=true} }
             if(isTv)item { ItemRow(I.Search,"Integrações e busca"){vm.go("discover")} }
-            if(isTv)item { ItemRow(I.History,"Minha escuta","Estatísticas e Replay"){vm.go("listening")} }
+            if(isTv)item {
+                ItemRow(I.History,"Minha escuta","Estatísticas e Replay"){vm.go("listening")}
+                ItemRow(I.Download,"Downloads","Fila e Modo Viagem 2.0"){vm.go("downloads")}
+            }
             item { ItemRow(I.CloudSync,"Conta Ouvira","Acesso separado do Google Drive"){vm.go("account")} }
         }
     }

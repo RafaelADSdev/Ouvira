@@ -189,11 +189,19 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope,
         async { page(catalog().search(query),page,pageSize,params) }
 
     override fun onAddMediaItems(mediaSession:MediaSession,controller:ControllerInfo,mediaItems:List<MediaItem>)=async {
+        app.travelPlayback(mediaItems)?.let { return@async it }
         val library=catalog()
         mediaItems.flatMap { library.select(it,expand=false).songs }.map { it.item(app) }
     }
 
     override fun onSetMediaItems(mediaSession:MediaSession,controller:ControllerInfo,mediaItems:List<MediaItem>,startIndex:Int,startPositionMs:Long)=async {
+        app.travelPlayback(mediaItems)?.let { items ->
+            if(items.size!=mediaItems.size) {
+                app.notices.emit("Uma faixa offline ficou indisponível. Atualize o Modo Viagem.")
+                throw IllegalStateException("Cópia local indisponível")
+            }
+            return@async MediaItemsWithStartPosition(items,startIndex.coerceIn(0,items.lastIndex),startPositionMs.coerceAtLeast(0))
+        }
         val library=catalog()
         val single=mediaItems.singleOrNull()
         val selection=if(single!=null) library.select(single,expand=true)
@@ -220,6 +228,11 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope,
 }
 
 internal suspend fun restoreQueue(app:Ouvira,q:Checkpoint,index:LibraryIndex?=null)=withContext(Dispatchers.Default) {
-    val restored=(index ?: app.personalIndex()).resume(q)
-    MediaItemsWithStartPosition(restored.songs.map {it.item(app)},restored.index,restored.position)
+    val catalog=index ?: app.personalIndex()
+    val restored=catalog.resume(q)
+    val local=q.localIds(catalog)
+    val profile=app.profiles.active
+    MediaItemsWithStartPosition(restored.songs.map {
+        if(it.id in local) it.travelItem(app,profile) else it.item(app)
+    },restored.index,restored.position)
 }

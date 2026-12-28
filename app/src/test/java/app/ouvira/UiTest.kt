@@ -39,6 +39,16 @@ class UiTest {
         compose.onNodeWithText("Salvar fila atual").assertIsDisplayed()
     }
 
+    @Test fun downloadCenterOpensTravelAndImport(){
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Downloads").performScrollTo().performClick()
+        compose.onNodeWithText("Importar por link").performClick()
+        compose.onNodeWithText("Importar áudio por link").assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performClick()
+        compose.onNodeWithText("Modo Viagem 2.0").performClick()
+        compose.onNodeWithText("Modo Viagem").assertIsDisplayed()
+    }
+
     @Test fun localPartyPickerAndRemoteAreReachable(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Festa local").performScrollTo().performClick()

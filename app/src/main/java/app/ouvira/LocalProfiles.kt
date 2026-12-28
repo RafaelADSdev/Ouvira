@@ -26,6 +26,7 @@ class ProfileLibrary(private val app:Ouvira,val id:String) {
     val playback=PlaybackState()
     internal val privacy by lazy { ListeningPrivacy(this,app) }
     var finalWrites:Job?=null
+    internal fun startTravel() = app.watchTravel(this,owner)
     fun close() {
         owner.cancel()
         app.scope.launch {
@@ -60,6 +61,7 @@ class LocalProfiles(private val app:Ouvira) {
         check(prefs.edit().putString("active",id).commit())
         app.drive.clear()
         active=ProfileLibrary(app,id)
+        active.startTravel()
         return old
     }
 }

@@ -1521,3 +1521,114 @@ svg {
     justify-content: flex-start;
   }
 }
+
+/* ===== Downloads e Modo Viagem 2.0 (Ouvira 0.3.0) ===== */
+.downloads-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.downloads-hero {
+  background: radial-gradient(ellipse 95% 70% at 15% 10%, var(--shade), transparent 72%), var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.downloads-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.downloads-kpi {
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.downloads-kpi-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.downloads-kpi-value {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.downloads-kpi-sub {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.downloads-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.downloads-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+
+.downloads-progress-fill.ok {
+  background: var(--ok);
+}
+
+.downloads-progress-fill.warn {
+  background: var(--warn);
+}
+
+.downloads-progress-fill.danger {
+  background: var(--danger);
+}
+
+.offline-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 750;
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  white-space: nowrap;
+}
+
+.downloads-batch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+@media (max-width: 780px) {
+  .downloads-hero {
+    padding: 14px;
+  }
+}

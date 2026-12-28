@@ -65,6 +65,16 @@ public partial class MainWindow : Window
     private List<LocalTrack> _importSearchResults = [];
     private bool _updatingImportsUi;
 
+    // Downloads e Modo Viagem 2.0 (0.3.0)
+    private readonly OfflineDownloadsEngine _offline;
+    private CancellationTokenSource? _offlineWorkerCts;
+    private bool _updatingDownloadsUi;
+    private List<OfflineQueueItem> _displayedDlQueue = [];
+    private List<OfflinePlaylistStatus> _displayedDlPlaylists = [];
+    private List<OfflineCopyView> _displayedDlCopies = [];
+    private string _lastOfflineProgressMsg = "Nenhuma cópia em andamento.";
+    private double _lastOfflineProgressPct;
+
     private readonly List<LocalTrack> _library = [];
     private readonly Dictionary<string, LocalTrack> _byRecId = new(StringComparer.Ordinal);
     private readonly HashSet<string> _favorites = new(StringComparer.Ordinal);
@@ -96,6 +106,12 @@ public partial class MainWindow : Window
         _replay.LoadDocument(ReplayPersistence.Load());
         _replayTracker = new ListeningTracker(_replay, _activeReplayScope.ScopeKey);
         _imports.LoadDocument(ImportPersistence.Load());
+
+        _offline = new OfflineDownloadsEngine(
+            OfflinePersistence.OfflineBaseDirectory,
+            onSave: doc => OfflinePersistence.Save(doc));
+        _offline.LoadDocument(OfflinePersistence.Load());
+        _offline.ProgressChanged += snap => Dispatcher.BeginInvoke(() => OnOfflineProgress(snap));
 
         _audio.MediaEnded += () => Dispatcher.Invoke(() => NextTrack(automatic: true));
         _audio.MediaOpened += durMs => Dispatcher.Invoke(() => OnMediaOpened(durMs));
@@ -164,10 +180,16 @@ public partial class MainWindow : Window
         }
 
         _queue.RestoreCheckpoint(cp);
-        if (_queue.Current is not null && _byRecId.TryGetValue(_queue.Current.RecordingId, out var curTrack) && curTrack.FilePath is not null)
+        RefreshOfflineLibraryOverlay();
+        if (_queue.Current is not null && _byRecId.TryGetValue(_queue.Current.RecordingId, out var curTrack))
         {
-            _audio.Load(curTrack.FilePath, _queue.PositionMs, autoPlay: false);
-            SetStatus($"Retomada pronta: \"{curTrack.Title}\" em {TextLogic.MillisText(_queue.PositionMs)}.");
+            var playablePath = ResolvePlayablePath(curTrack);
+            if (playablePath is not null)
+            {
+                _audio.Load(playablePath, _queue.PositionMs, autoPlay: false);
+                var suffix = curTrack.IsOfflineOnlyEntry ? " (cópia offline local)" : "";
+                SetStatus($"Retomada pronta: \"{curTrack.Title}\"{suffix} em {TextLogic.MillisText(_queue.PositionMs)}.");
+            }
         }
     }
 
@@ -361,24 +383,32 @@ public partial class MainWindow : Window
         var cur = _queue.Current;
         if (cur is null)
         {
-            _audio.Stop();
+            _audio.Unload();
             PersistReplay(force: false);
             RefreshNowPlayingUi();
             return;
         }
-        if (!_byRecId.TryGetValue(cur.RecordingId, out var track) || string.IsNullOrEmpty(track.FilePath))
+        if (!_byRecId.TryGetValue(cur.RecordingId, out var track))
         {
-            SetStatus($"Arquivo de \"{cur.Title}\" não encontrado no disco.");
+            _audio.Unload();
+            SetStatus($"Arquivo de \"{cur.Title}\" não encontrado no disco nem em cópias offline.");
             return;
         }
-        if (!IsTrackAuthorizedLocal(track))
+        var playablePath = ResolvePlayablePath(track);
+        if (playablePath is null)
         {
+            _audio.Unload();
             SetStatus(string.Equals(track.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase)
-                ? $"\"{cur.Title}\" está somente na nuvem. Marque para manter neste dispositivo antes de tocar."
-                : $"Reprodução local indisponível ou não autorizada para \"{cur.Title}\".");
+                ? $"\"{cur.Title}\" está somente na nuvem. Disponibilize-o no provedor antes de tocar ou copiar."
+                : $"Reprodução local indisponível para \"{cur.Title}\".");
             return;
         }
-        _audio.Load(track.FilePath, startPositionMs, autoPlay);
+        if (!_audio.Load(playablePath, startPositionMs, autoPlay))
+        {
+            _audio.Unload();
+            SetStatus("O arquivo deixou de estar disponível.");
+            return;
+        }
         _queue.PositionMs = startPositionMs;
         _replayTracker.BeginTrack(cur, startPositionMs, autoPlay, nowWall, cur.DurationMs);
         RefreshAllUi();
@@ -521,22 +551,47 @@ public partial class MainWindow : Window
     }
 
     // ===== UI Refresh =====
-    private static bool IsTrackAuthorizedLocal(LocalTrack track)
+    private string? ResolvePlayablePath(LocalTrack track)
     {
-        if (!track.Available) return false;
-        if (string.Equals(track.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase)) return false;
-        if (string.IsNullOrWhiteSpace(track.FilePath)) return false;
-        if (!Path.IsPathRooted(track.FilePath)) return false;
-        try
+        if (track is null) return null;
+        var managedPath = _offline.TryResolvePlayableCopyPath(_activeReplayScope.ScopeKey, track.RecordingId);
+        if (!string.IsNullOrWhiteSpace(managedPath))
         {
-            if (!File.Exists(track.FilePath)) return false;
-            return !TrackSourceClassifier.IsCloudOnly(File.GetAttributes(track.FilePath));
+            track.HasOfflineCopy = true;
+            track.OfflineCopyPath = managedPath;
         }
-        catch
+        else
         {
-            return false;
+            track.HasOfflineCopy = false;
+            track.OfflineCopyPath = null;
         }
+
+        // Prefere cópia gerenciada quando o original sumiu, está cloud-only ou é entrada offline-only.
+        if (track.IsOfflineOnlyEntry || !track.Available ||
+            string.Equals(track.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase))
+        {
+            return managedPath;
+        }
+
+        if (!string.IsNullOrWhiteSpace(track.FilePath) && Path.IsPathRooted(track.FilePath))
+        {
+            try
+            {
+                if (File.Exists(track.FilePath) && !TrackSourceClassifier.IsCloudOnly(File.GetAttributes(track.FilePath)))
+                {
+                    return track.FilePath;
+                }
+            }
+            catch
+            {
+                // Cai para cópia offline se o original ficou inacessível.
+            }
+        }
+
+        return managedPath;
     }
+
+    private bool IsTrackAuthorizedLocal(LocalTrack track) => ResolvePlayablePath(track) is not null;
 
     private void ClearShareUiState(string? message = null)
     {
@@ -573,8 +628,10 @@ public partial class MainWindow : Window
     private void RefreshAllUi()
     {
         SyncReplayScope();
+        RefreshOfflineLibraryOverlay();
         RefreshLibraryUi();
         RefreshSourcesUi();
+        RefreshDownloadsUi();
         RefreshQueueUi();
         RefreshSessionsUi();
         RefreshReplayUi();
@@ -601,14 +658,17 @@ public partial class MainWindow : Window
             var sourceBadge = string.Equals(t.SourceKind, StorageSourceKind.Local, StringComparison.OrdinalIgnoreCase)
                 ? ""
                 : $" · {StorageSourceKind.ShortLabel(t.SourceKind)}";
-            var cloudBadge = string.Equals(t.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase)
+            var cloudBadge = string.Equals(t.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase) && !t.HasOfflineCopy
                 ? " · (somente na nuvem)"
                 : "";
+            var offlineBadge = t.IsOfflineOnlyEntry
+                ? " · (cópia offline · sem original)"
+                : (t.HasOfflineCopy ? " · Offline" : "");
             return new TrackListRow
             {
                 RecordingId = t.RecordingId,
                 DisplayTitle = (_favorites.Contains(t.RecordingId) ? "★ " : "") + t.Title,
-                Subtitle = $"{t.Artist} · {t.Album}{(t.HasLyrics ? " · LRC" : "")}{sourceBadge}{cloudBadge}",
+                Subtitle = $"{t.Artist} · {t.Album}{(t.HasLyrics ? " · LRC" : "")}{sourceBadge}{offlineBadge}{cloudBadge}",
                 DurationLabel = TextLogic.MillisText(t.DurationMs),
             };
         }).ToList();
@@ -710,7 +770,7 @@ public partial class MainWindow : Window
         if (sender is not Button btn || btn.Tag is not string section) return;
         _activeSection = section;
 
-        var navButtons = new[] { NavSongs, NavFavorites, NavSources, NavQueue, NavSessions, NavReplay, NavIntegrations, NavConnect, NavSync };
+        var navButtons = new[] { NavSongs, NavFavorites, NavSources, NavDownloads, NavQueue, NavSessions, NavReplay, NavIntegrations, NavConnect, NavSync };
         foreach (var b in navButtons)
         {
             b.Style = (Style)FindResource(b == btn ? "PrimaryButton" : "OuviraButton");
@@ -719,6 +779,7 @@ public partial class MainWindow : Window
         LibraryPanel.Visibility = section is "songs" or "favorites" ? Visibility.Visible : Visibility.Collapsed;
         SearchBarRow.Visibility = section is "songs" or "favorites" ? Visibility.Visible : Visibility.Collapsed;
         SourcesPanel.Visibility = section == "sources" ? Visibility.Visible : Visibility.Collapsed;
+        DownloadsPanel.Visibility = section == "downloads" ? Visibility.Visible : Visibility.Collapsed;
         QueuePanel.Visibility = section == "queue" ? Visibility.Visible : Visibility.Collapsed;
         SessionsPanel.Visibility = section == "sessions" ? Visibility.Visible : Visibility.Collapsed;
         ReplayPanel.Visibility = section == "replay" ? Visibility.Visible : Visibility.Collapsed;
@@ -730,6 +791,7 @@ public partial class MainWindow : Window
         {
             "favorites" => "Favoritas",
             "sources" => "Fontes e nuvem",
+            "downloads" => "Downloads e Modo Viagem",
             "queue" => "Fila atual",
             "sessions" => "Sessões e retomada",
             "replay" => "Estatísticas / Replay",
@@ -783,6 +845,7 @@ public partial class MainWindow : Window
         }
         PersistState(force: true);
         RefreshAllUi();
+        NotifyLibraryChangedForOffline();
         SyncConnectState();
         var cloudOnlyCount = found.Count(t => string.Equals(t.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase));
         var cloudNote = cloudOnlyCount > 0 ? $" ({cloudOnlyCount} somente na nuvem; não baixadas automaticamente)." : "";
@@ -837,6 +900,7 @@ public partial class MainWindow : Window
         }
         PersistState(force: true);
         RefreshAllUi();
+        NotifyLibraryChangedForOffline();
         SyncConnectState();
         SetStatus($"Pasta removida da biblioteca ({toRemove.Count} faixa(s)). Os arquivos originais não foram excluídos.");
     }
@@ -860,6 +924,7 @@ public partial class MainWindow : Window
         }
         PersistState(force: true);
         RefreshAllUi();
+        NotifyLibraryChangedForOffline();
         SyncConnectState();
         SetStatus($"{found.Count} arquivo(s) importado(s).");
     }
@@ -879,6 +944,7 @@ public partial class MainWindow : Window
         }
         PersistState(force: true);
         RefreshAllUi();
+        NotifyLibraryChangedForOffline();
         SyncConnectState();
         SetStatus($"{demos.Count} faixas locais de teste (WAV sintetizado + .lrc) prontas.");
     }
@@ -898,6 +964,7 @@ public partial class MainWindow : Window
         AddScannedTracks(found);
         PersistState(force: true);
         RefreshAllUi();
+        NotifyLibraryChangedForOffline();
         SyncConnectState();
         SetStatus($"Arrastado: {found.Count} faixa(s) adicionada(s).");
     }
@@ -2146,11 +2213,14 @@ public partial class MainWindow : Window
 
         // Flush pendente no escopo anterior antes de isolar para o novo escopo.
         PersistReplay(force: true);
+        CancelOfflineWorker();
+        ReleaseManagedAudio();
         _activeReplayScope = next;
         _replayTracker.SetScope(next.ScopeKey);
         ClearPendingImportUi();
         _selectedImportPlaylistId = null;
         _selectedImportEntryPosition = -1;
+        RefreshOfflineLibraryOverlay();
         if (_audio.IsPlaying && _queue.Current is not null)
         {
             var dur = _audio.DurationMs > 0 ? _audio.DurationMs : _queue.Current.DurationMs;
@@ -2388,6 +2458,9 @@ public partial class MainWindow : Window
 
             var selectedPlaylist = selectedIdx >= 0 ? scopeLists[selectedIdx] : null;
             BtnImportRemovePlaylist.IsEnabled = selectedPlaylist is not null;
+            ImportAlwaysOfflineCheck.IsEnabled = selectedPlaylist is not null;
+            ImportAlwaysOfflineCheck.IsChecked = selectedPlaylist is not null &&
+                _offline.IsPlaylistAlwaysOffline(_activeReplayScope.ScopeKey, selectedPlaylist.Id);
 
             if (selectedPlaylist is null)
             {
@@ -2701,6 +2774,7 @@ public partial class MainWindow : Window
                 _selectedImportEntryPosition = -1;
                 ClearPendingImportUi();
                 RefreshImportsUi();
+                NotifyLibraryChangedForOffline();
                 var added = after.Count - before;
                 SetImportStatus($"Backup restaurado neste escopo: {added} nova(s) playlist(s) adicionada(s) ({after.Count} no total).");
             }
@@ -2720,6 +2794,7 @@ public partial class MainWindow : Window
                 _selectedImportEntryPosition = -1;
                 ClearPendingImportUi();
                 RefreshImportsUi();
+                NotifyLibraryChangedForOffline();
                 SetImportStatus(added > 0
                     ? $"Confirmado: {added} playlist(s) salva(s) neste escopo de Replay."
                     : "Estas playlists já estavam salvas neste escopo.");
@@ -2759,6 +2834,7 @@ public partial class MainWindow : Window
     private void BtnImportsRematch_Click(object sender, RoutedEventArgs e)
     {
         RefreshImportsUi();
+        NotifyLibraryChangedForOffline();
         SetImportStatus($"Busca refeita contra {_library.Count} faixa(s) da biblioteca local.");
     }
 
@@ -2777,6 +2853,7 @@ public partial class MainWindow : Window
         if (confirm != MessageBoxResult.Yes) return;
 
         _imports.Remove(_activeReplayScope.ScopeKey, target.Id);
+        _offline.SetPlaylistAlwaysOffline(_activeReplayScope.ScopeKey, target.Id, enabled: false);
         PersistImports();
         _selectedImportPlaylistId = null;
         _selectedImportEntryPosition = -1;
@@ -2850,6 +2927,7 @@ public partial class MainWindow : Window
         _imports.Choose(_activeReplayScope.ScopeKey, _selectedImportPlaylistId, _selectedImportEntryPosition, choice);
         PersistImports();
         RefreshImportsUi();
+        NotifyLibraryChangedForOffline();
         SetImportStatus($"Ocorrência #{_selectedImportEntryPosition + 1} associada a \"{chosenTrack.Title}\".");
     }
 
@@ -2859,6 +2937,7 @@ public partial class MainWindow : Window
         _imports.Choose(_activeReplayScope.ScopeKey, _selectedImportPlaylistId, _selectedImportEntryPosition, null);
         PersistImports();
         RefreshImportsUi();
+        NotifyLibraryChangedForOffline();
         SetImportStatus($"Ocorrência #{_selectedImportEntryPosition + 1} voltou à busca automática.");
     }
 
@@ -2883,6 +2962,570 @@ public partial class MainWindow : Window
         SetImportStatus($"Tocando faixa local: \"{track.Title}\".");
     }
 
+    // ===== Downloads e Modo Viagem 2.0 (0.3.0) =====
+    private void ReleaseManagedAudio()
+    {
+        if (!OfflinePathGuard.IsStrictlyInsideRoot(_audio.LoadedPath, _offline.GetScopeDirectory(_activeReplayScope.ScopeKey)))
+            return;
+        _queue.PositionMs = _audio.PositionMs;
+        _audio.Unload();
+        _replayTracker.ClearTrack();
+    }
+
+    private void RefreshOfflineLibraryOverlay()
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+
+        // Remove entradas puramente offline pertencentes a outro escopo ao alternar perfil/conta.
+        for (var i = _library.Count - 1; i >= 0; i--)
+        {
+            if (_library[i].IsOfflineOnlyEntry)
+            {
+                _byRecId.Remove(_library[i].RecordingId);
+                _library.RemoveAt(i);
+            }
+        }
+
+        // Atualiza sinalização de cópia offline para faixas já presentes na biblioteca.
+        foreach (var track in _library)
+        {
+            var copyPath = _offline.TryResolvePlayableCopyPath(scopeKey, track.RecordingId);
+            track.HasOfflineCopy = !string.IsNullOrWhiteSpace(copyPath);
+            track.OfflineCopyPath = copyPath;
+        }
+
+        // Materializa cópias offline válidas cujos arquivos originais desapareceram (ex.: após reinício).
+        var existingIds = new HashSet<string>(_library.Select(t => t.RecordingId), StringComparer.Ordinal);
+        var fallbacks = _offline.BuildOfflineFallbackTracks(scopeKey, existingIds);
+        foreach (var fb in fallbacks)
+        {
+            _library.Add(fb);
+            _byRecId[fb.RecordingId] = fb;
+        }
+    }
+
+    private void NotifyLibraryChangedForOffline()
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+        var scopeLists = _imports.Load(scopeKey);
+        var res = _offline.ReconcileAlwaysOffline(scopeKey, scopeLists, _library);
+        if (res.Changed)
+        {
+            SetStatus(res.Message);
+            StartOfflineWorkerIfNeeded();
+        }
+        RefreshDownloadsUi();
+    }
+
+    private bool EnsureOfflineConsentWithPrompt(string contextDescription, IReadOnlyList<LocalTrack>? tracksToCopy = null)
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+        if (_offline.HasConsent(scopeKey)) return true;
+
+        var disk = _offline.GetDiskSpace(scopeKey);
+        var destDir = _offline.GetScopeDirectory(scopeKey);
+        long estBytes = 0;
+        var countText = "arquivos locais selecionados";
+        if (tracksToCopy is not null && tracksToCopy.Count > 0)
+        {
+            var unique = tracksToCopy.GroupBy(t => t.RecordingId, StringComparer.Ordinal).Select(g => g.First()).ToList();
+            foreach (var t in unique)
+            {
+                if (!string.IsNullOrWhiteSpace(t.FilePath) && File.Exists(t.FilePath) && !_offline.IsCloudOnlyPath(t.FilePath))
+                {
+                    try { estBytes += new FileInfo(t.FilePath).Length; } catch { }
+                }
+            }
+            countText = $"{unique.Count} faixa(s) (~{OfflinePathGuard.FormatBytesPtBr(estBytes)})";
+        }
+
+        var msg =
+            $"Autorizar cópia local para o Modo Viagem neste escopo?\n\n" +
+            $"• Escopo: {_activeReplayScope.DisplayLabel}\n" +
+            $"• Ação: {contextDescription} ({countText})\n" +
+            $"• Destino privado: {destDir}\n" +
+            $"• Espaço livre utilizável: {OfflinePathGuard.FormatBytesPtBr(disk.UsableBytes)} (margem de segurança: {OfflinePathGuard.FormatBytesPtBr(disk.SafetyMarginBytes)})\n\n" +
+            $"Somente arquivos próprios já selecionados localmente serão copiados com verificação SHA-256. Nenhum áudio é baixado da internet e os originais nunca são apagados.";
+
+        var confirm = MessageBox.Show(msg, "Consentimento · Downloads e Modo Viagem 2.0", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return false;
+
+        _offline.GrantConsent(scopeKey);
+        RefreshDownloadsUi();
+        return true;
+    }
+
+    private void StartOfflineWorkerIfNeeded()
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+        if (_offline.IsRunning || !_offline.HasConsent(scopeKey) || _offline.IsQueuePaused(scopeKey)) return;
+        var queue = _offline.ListQueueItems(scopeKey);
+        if (!queue.Any(q => q.Status == OfflineStatus.Pending)) return;
+
+        _offlineWorkerCts?.Dispose();
+        _offlineWorkerCts = new CancellationTokenSource();
+        var ct = _offlineWorkerCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _offline.ProcessQueueAsync(scopeKey, ct);
+            }
+            finally
+            {
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    RefreshOfflineLibraryOverlay();
+                    RefreshLibraryUi();
+                    RefreshDownloadsUi();
+                    RefreshImportsUi();
+                });
+            }
+        });
+    }
+
+    private void CancelOfflineWorker()
+    {
+        try { _offlineWorkerCts?.Cancel(); } catch { }
+        _offlineWorkerCts?.Dispose();
+        _offlineWorkerCts = null;
+    }
+
+    private void OnOfflineProgress(OfflineProgressSnapshot snap)
+    {
+        if (!string.Equals(snap.ScopeKey, _activeReplayScope.ScopeKey, StringComparison.Ordinal)) return;
+        _lastOfflineProgressMsg = snap.StatusMessage;
+        _lastOfflineProgressPct = snap.CurrentTotalBytes > 0
+            ? Math.Clamp(snap.CurrentBytesCopied * 100.0 / snap.CurrentTotalBytes, 0, 100)
+            : (snap.IsRunning ? 0 : 100);
+        if (_activeSection == "downloads")
+        {
+            RefreshDownloadsUi();
+        }
+        else
+        {
+            UpdateDownloadsNavBadge();
+        }
+    }
+
+    private void UpdateDownloadsNavBadge()
+    {
+        var summary = _offline.BuildSummary(_activeReplayScope.ScopeKey, _library);
+        var active = summary.PendingCount + summary.CopyingCount;
+        if (active > 0)
+        {
+            NavDownloads.Content = $"Downloads ({active} na fila)";
+        }
+        else if (summary.OfflineReadyCount > 0)
+        {
+            NavDownloads.Content = $"Downloads ({summary.OfflineReadyCount})";
+        }
+        else
+        {
+            NavDownloads.Content = "Downloads e viagem";
+        }
+    }
+
+    private void RefreshDownloadsUi()
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+        var summary = _offline.BuildSummary(scopeKey, _library);
+        var scopeLists = _imports.Load(scopeKey);
+        var playlistStatuses = _offline.BuildPlaylistStatuses(scopeKey, _library, scopeLists);
+        var queueItems = _offline.ListQueueItems(scopeKey);
+        var copies = _offline.ListCopies(scopeKey, _byRecId);
+
+        _updatingDownloadsUi = true;
+        try
+        {
+            DownloadsScopeText.Text = $"Escopo ativo: {_activeReplayScope.DisplayLabel}";
+            DownloadsConsentBadge.Text = summary.ConsentGranted
+                ? "● Autorizado neste escopo"
+                : "● Consentimento pendente";
+            DownloadsConsentBadge.Foreground = (System.Windows.Media.Brush)FindResource(
+                summary.ConsentGranted ? "OkBrush" : "TextDim");
+            BtnDlGrantConsent.Visibility = summary.ConsentGranted ? Visibility.Collapsed : Visibility.Visible;
+            BtnDlRevokeConsent.Visibility = summary.ConsentGranted ? Visibility.Visible : Visibility.Collapsed;
+
+            DlStatReadyText.Text = summary.OfflineReadyCount.ToString();
+            DlStatUsedText.Text = OfflinePathGuard.FormatBytesPtBr(summary.ManagedBytes);
+            DlStatOrphanOkText.Text = summary.SourceMissingButPlayableCount.ToString();
+            DlStatQueueFailText.Text = $"{summary.PendingCount + summary.CopyingCount + summary.PausedCount} / {summary.FailedCount + summary.CloudUnavailableCount}";
+
+            var diskStatus = summary.Disk.HasSufficientSpace ? "OK" : "INSUFICIENTE COM MARGEM";
+            DownloadsDiskText.Text =
+                $"Espaço livre: {OfflinePathGuard.FormatBytesPtBr(summary.Disk.TotalFreeBytes)} · " +
+                $"Margem de segurança: {OfflinePathGuard.FormatBytesPtBr(summary.Disk.SafetyMarginBytes)} · " +
+                $"Utilizável: {OfflinePathGuard.FormatBytesPtBr(summary.Disk.UsableBytes)} · " +
+                $"Na fila: {OfflinePathGuard.FormatBytesPtBr(summary.Disk.PendingRequiredBytes)} ({diskStatus})";
+            if (summary.CorruptOrMissingCopiesCount > 0)
+            {
+                DownloadsDiskText.Text += $" · Atenção: {summary.CorruptOrMissingCopiesCount} cópia(s) ausente(s)/corrompida(s).";
+            }
+
+            DownloadsDirText.Text = $"Pasta privada gerenciada: {_offline.GetScopeDirectory(scopeKey)}";
+
+            var marginBytes = summary.Disk.SafetyMarginBytes;
+            foreach (ComboBoxItem item in DlMarginBox.Items)
+            {
+                if (item.Tag is string tag && long.TryParse(tag, out var val) && val == marginBytes)
+                {
+                    DlMarginBox.SelectedItem = item;
+                    break;
+                }
+            }
+
+            DownloadsQueueStatePill.Text = summary.IsCopying
+                ? "● Copiando..."
+                : (summary.QueuePaused ? "● Pausada" : (summary.PendingCount > 0 ? "● Pronta para copiar" : "● Parada"));
+            DownloadsQueueStatePill.Foreground = (System.Windows.Media.Brush)FindResource(
+                summary.IsCopying ? "OkBrush" : (summary.QueuePaused ? "DangerBrush" : "TextDim"));
+            BtnDlPauseResume.Content = summary.QueuePaused ? "Continuar fila" : "Pausar fila";
+
+            DownloadsProgressBar.Value = _lastOfflineProgressPct;
+            DownloadsProgressText.Text = _lastOfflineProgressMsg;
+
+            _displayedDlQueue = queueItems;
+            DownloadsQueueList.ItemsSource = queueItems.Select(q =>
+            {
+                var pct = q.SourceSizeBytes > 0 ? Math.Clamp(q.BytesCopied * 100.0 / q.SourceSizeBytes, 0, 100) : 0;
+                var sizePart = q.SourceSizeBytes > 0
+                    ? $"{OfflinePathGuard.FormatBytesPtBr(q.BytesCopied)} / {OfflinePathGuard.FormatBytesPtBr(q.SourceSizeBytes)} ({pct:0}%)"
+                    : "Aguardando arquivo local";
+                var attemptPart = q.AttemptCount > 1 ? $" · tentativa {q.AttemptCount}" : "";
+                var errPart = string.IsNullOrWhiteSpace(q.ErrorMessage) ? "" : $" — {q.ErrorMessage}";
+                return $"[{OfflineStatus.LabelPtBr(q.Status)}] {q.Title} · {sizePart}{attemptPart}{errPart}";
+            }).ToList();
+
+            _displayedDlPlaylists = playlistStatuses;
+            DownloadsPlaylistsList.ItemsSource = playlistStatuses.Select(p =>
+            {
+                var flag = p.AlwaysOffline ? "[SEMPRE OFFLINE]" : "[Manual]";
+                return $"{flag} {p.PlaylistName} — {p.TotalOccurrences} ocorrência(s) · {p.UniqueMatchedTracks} local(is) · {p.ReadyOffline} pronta(s) · {p.PendingOrActive} na fila · {p.FailedOrCancelled} falha(s) · {p.CloudUnavailable} nuvem · {p.UnmatchedOrDoubt} pendente(s)";
+            }).ToList();
+
+            _displayedDlCopies = copies;
+            DownloadsCopiesList.ItemsSource = copies.Select(c =>
+            {
+                var badge = !c.Playable
+                    ? "[AUSENTE/CORROMPIDA]"
+                    : (c.OriginalAccessible ? "[OK · Original ativo]" : "[OK · Somente cópia offline]");
+                var hashShort = c.Record.Sha256.Length >= 8 ? c.Record.Sha256[..8] : c.Record.Sha256;
+                var errPart = string.IsNullOrWhiteSpace(c.Record.LastError) ? "" : $" — {c.Record.LastError}";
+                return $"{badge} {c.Record.Title} · {c.Record.Artist} · {OfflinePathGuard.FormatBytesPtBr(c.Record.SizeBytes)} · SHA {hashShort}{errPart}";
+            }).ToList();
+
+            UpdateDownloadsNavBadge();
+        }
+        finally
+        {
+            _updatingDownloadsUi = false;
+        }
+    }
+
+    private void BtnDownloadSelected_Click(object sender, RoutedEventArgs e)
+    {
+        if (LibraryList.SelectedItem is not TrackListRow row || !_byRecId.TryGetValue(row.RecordingId, out var track))
+        {
+            SetStatus("Selecione uma faixa na biblioteca para copiar offline.");
+            return;
+        }
+        if (!EnsureOfflineConsentWithPrompt($"Copiar \"{track.Title}\"", [track])) return;
+
+        var res = _offline.EnqueueTrack(_activeReplayScope.ScopeKey, track, ignoreSuppressed: true);
+        _offline.ResumeQueue(_activeReplayScope.ScopeKey);
+        StartOfflineWorkerIfNeeded();
+        RefreshDownloadsUi();
+        SetStatus($"Downloads: {res.Message}");
+    }
+
+    private void ImportAlwaysOfflineCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedImportPlaylistId is null) return;
+        var enabled = ImportAlwaysOfflineCheck.IsChecked == true;
+        TogglePlaylistAlwaysOffline(_selectedImportPlaylistId, enabled);
+    }
+
+    private void TogglePlaylistAlwaysOffline(string playlistId, bool enabled)
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+        var pl = _imports.Load(scopeKey).FirstOrDefault(p => p.Id == playlistId);
+        if (pl is null) return;
+
+        if (enabled && !_offline.HasConsent(scopeKey))
+        {
+            var matched = new ImportMatcher(_library).MatchAll(pl).Where(m => m.Track is not null).Select(m => m.Track!).ToList();
+            if (!EnsureOfflineConsentWithPrompt($"Ativar Sempre offline para \"{pl.Name}\"", matched))
+            {
+                RefreshImportsUi();
+                RefreshDownloadsUi();
+                return;
+            }
+        }
+
+        var recIds = new ImportMatcher(_library).MatchAll(pl).Where(m => m.Track is not null).Select(m => m.Track!.RecordingId).ToList();
+        _offline.SetPlaylistAlwaysOffline(scopeKey, playlistId, enabled, clearSuppressedOnEnable: enabled, recordingIdsInPlaylist: recIds);
+        if (enabled)
+        {
+            var recon = _offline.ReconcileAlwaysOffline(scopeKey, _imports.Load(scopeKey), _library);
+            StartOfflineWorkerIfNeeded();
+            SetStatus($"\"{pl.Name}\" marcada como Sempre offline. {recon.Message}");
+            SetImportStatus($"\"{pl.Name}\" marcada como Sempre offline. {recon.Message}");
+        }
+        else
+        {
+            SetStatus($"\"{pl.Name}\" desmarcada de Sempre offline. Cópias já prontas permanecem disponíveis até remoção explícita.");
+            SetImportStatus($"\"{pl.Name}\" desmarcada de Sempre offline.");
+        }
+        RefreshImportsUi();
+        RefreshDownloadsUi();
+    }
+
+    private void BtnDlGrantConsent_Click(object sender, RoutedEventArgs e)
+    {
+        EnsureOfflineConsentWithPrompt("Autorizar cópias locais gerenciadas", null);
+        NotifyLibraryChangedForOffline();
+    }
+
+    private void BtnDlRevokeConsent_Click(object sender, RoutedEventArgs e)
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+        _offline.RevokeConsentKeepCopies(scopeKey);
+        CancelOfflineWorker();
+        RefreshDownloadsUi();
+        SetStatus("Autorização de novas cópias pausada. Cópias já prontas continuam disponíveis neste escopo.");
+    }
+
+    private void DlMarginBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingDownloadsUi || _offline is null) return;
+        if (DlMarginBox.SelectedItem is ComboBoxItem item && item.Tag is string tag && long.TryParse(tag, out var bytes))
+        {
+            _offline.SetSafetyMarginBytes(_activeReplayScope.ScopeKey, bytes);
+            RefreshDownloadsUi();
+            SetStatus($"Margem de segurança de disco ajustada para {OfflinePathGuard.FormatBytesPtBr(bytes)}.");
+        }
+    }
+
+    private void BtnDlVerifyIntegrity_Click(object sender, RoutedEventArgs e)
+    {
+        var res = _offline.VerifyCopies(_activeReplayScope.ScopeKey, verifyHashes: true);
+        RefreshOfflineLibraryOverlay();
+        RefreshLibraryUi();
+        RefreshDownloadsUi();
+        SetStatus($"Verificação SHA-256: {res.ValidCount}/{res.CheckedCount} válida(s) · {res.MissingCount} ausente(s) · {res.CorruptCount} corrompida(s) · {res.CloudBlockedCount} na nuvem.");
+    }
+
+    private void BtnDlRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshOfflineLibraryOverlay();
+        RefreshLibraryUi();
+        RefreshDownloadsUi();
+        SetStatus("Resumo de disponibilidade atualizado.");
+    }
+
+    private void BtnDlEnqueueLibrary_Click(object sender, RoutedEventArgs e)
+    {
+        var candidates = _library.Where(t => !t.IsOfflineOnlyEntry).ToList();
+        if (candidates.Count == 0)
+        {
+            SetStatus("Adicione músicas locais antes de copiar para o Modo Viagem.");
+            return;
+        }
+        if (!EnsureOfflineConsentWithPrompt("Copiar toda a biblioteca local selecionada", candidates)) return;
+
+        var res = _offline.EnqueueTracks(_activeReplayScope.ScopeKey, candidates, ignoreSuppressed: true);
+        StartOfflineWorkerIfNeeded();
+        RefreshDownloadsUi();
+        SetStatus($"Downloads: {res.Message}");
+    }
+
+    private void BtnDlPauseResume_Click(object sender, RoutedEventArgs e)
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+        if (_offline.IsQueuePaused(scopeKey))
+        {
+            if (!_offline.HasConsent(scopeKey) && !EnsureOfflineConsentWithPrompt("Retomar fila de downloads")) return;
+            _offline.ResumeQueue(scopeKey);
+            StartOfflineWorkerIfNeeded();
+            SetStatus("Fila de downloads retomada.");
+        }
+        else
+        {
+            _offline.PauseQueue(scopeKey);
+            CancelOfflineWorker();
+            SetStatus("Fila de downloads pausada (progresso parcial preservado).");
+        }
+        RefreshDownloadsUi();
+    }
+
+    private void BtnDlRetryAll_Click(object sender, RoutedEventArgs e)
+    {
+        var scopeKey = _activeReplayScope.ScopeKey;
+        var count = _offline.RetryAllFailed(scopeKey);
+        if (count > 0)
+        {
+            if (_offline.HasConsent(scopeKey) && !_offline.IsQueuePaused(scopeKey))
+            {
+                StartOfflineWorkerIfNeeded();
+            }
+            SetStatus($"{count} falha(s)/pendência(s) recolocada(s) na fila.");
+        }
+        else
+        {
+            SetStatus("Nenhuma falha ou item cancelado para repetir.");
+        }
+        RefreshDownloadsUi();
+    }
+
+    private void BtnDlCancelAll_Click(object sender, RoutedEventArgs e)
+    {
+        var count = _offline.CancelAllPending(_activeReplayScope.ScopeKey);
+        CancelOfflineWorker();
+        RefreshDownloadsUi();
+        SetStatus(count > 0 ? $"{count} item(ns) cancelado(s) e temporários removidos." : "Nenhum item pendente para cancelar.");
+    }
+
+    private void BtnDlClearFinished_Click(object sender, RoutedEventArgs e)
+    {
+        var removed = _offline.ClearFinishedQueueItems(_activeReplayScope.ScopeKey);
+        RefreshDownloadsUi();
+        SetStatus(removed > 0 ? $"{removed} item(ns) concluído(s)/cancelado(s) limpo(s) da lista." : "Nada para limpar na fila.");
+    }
+
+    private void BtnDlRetrySelected_Click(object sender, RoutedEventArgs e)
+    {
+        var idx = DownloadsQueueList.SelectedIndex;
+        if (idx < 0 || idx >= _displayedDlQueue.Count)
+        {
+            SetStatus("Selecione um item na fila de downloads.");
+            return;
+        }
+        var item = _displayedDlQueue[idx];
+        if (_offline.RetryItem(_activeReplayScope.ScopeKey, item.ItemId))
+        {
+            StartOfflineWorkerIfNeeded();
+            RefreshDownloadsUi();
+            SetStatus($"\"{item.Title}\" recolocado na fila.");
+        }
+        else
+        {
+            SetStatus("Este item não está em estado de falha/cancelado/nuvem.");
+        }
+    }
+
+    private void BtnDlCancelSelected_Click(object sender, RoutedEventArgs e)
+    {
+        var idx = DownloadsQueueList.SelectedIndex;
+        if (idx < 0 || idx >= _displayedDlQueue.Count)
+        {
+            SetStatus("Selecione um item na fila de downloads.");
+            return;
+        }
+        var item = _displayedDlQueue[idx];
+        if (_offline.CancelItem(_activeReplayScope.ScopeKey, item.ItemId))
+        {
+            RefreshDownloadsUi();
+            SetStatus($"Cópia de \"{item.Title}\" cancelada.");
+        }
+        else
+        {
+            SetStatus("Não foi possível cancelar este item (pode já estar concluído).");
+        }
+    }
+
+    private void BtnDlReconcilePlaylists_Click(object sender, RoutedEventArgs e)
+    {
+        _offline.InvalidateReconcileCache(_activeReplayScope.ScopeKey);
+        NotifyLibraryChangedForOffline();
+    }
+
+    private void BtnDlToggleAlwaysOffline_Click(object sender, RoutedEventArgs e)
+    {
+        var idx = DownloadsPlaylistsList.SelectedIndex;
+        if (idx < 0 || idx >= _displayedDlPlaylists.Count)
+        {
+            SetStatus("Selecione uma playlist importada na lista.");
+            return;
+        }
+        var plStatus = _displayedDlPlaylists[idx];
+        TogglePlaylistAlwaysOffline(plStatus.PlaylistId, !plStatus.AlwaysOffline);
+    }
+
+    private void BtnDlPlayCopy_Click(object sender, RoutedEventArgs e)
+    {
+        var idx = DownloadsCopiesList.SelectedIndex;
+        if (idx < 0 || idx >= _displayedDlCopies.Count)
+        {
+            SetStatus("Selecione uma cópia gerenciada para tocar.");
+            return;
+        }
+        var copy = _displayedDlCopies[idx];
+        if (!copy.Playable)
+        {
+            SetStatus("Esta cópia está ausente ou corrompida. Verifique a integridade ou copie novamente.");
+            return;
+        }
+        if (!_byRecId.TryGetValue(copy.Record.RecordingId, out var track))
+        {
+            RefreshOfflineLibraryOverlay();
+            if (!_byRecId.TryGetValue(copy.Record.RecordingId, out track)) return;
+        }
+        _queue.SetQueue([track], 0, saveCurrentLabel: "Antes de tocar cópia offline");
+        LoadCurrent(autoPlay: true);
+        RefreshAllUi();
+        SyncConnectState();
+        SetStatus($"Tocando cópia offline local: \"{track.Title}\".");
+    }
+
+    private void BtnDlRemoveCopy_Click(object sender, RoutedEventArgs e)
+    {
+        var idx = DownloadsCopiesList.SelectedIndex;
+        if (idx < 0 || idx >= _displayedDlCopies.Count)
+        {
+            SetStatus("Selecione uma cópia gerenciada para remover.");
+            return;
+        }
+        var copy = _displayedDlCopies[idx];
+        var confirm = MessageBox.Show(
+            $"Remover apenas a cópia offline gerenciada de \"{copy.Record.Title}\" ({OfflinePathGuard.FormatBytesPtBr(copy.Record.SizeBytes)}) neste escopo?\n\nO arquivo original nunca será apagado. Se pertencer a uma playlist 'Sempre offline', ela não será re-copiada automaticamente até você reativá-la ou clicar em 'Baixar offline'.",
+            "Remover cópia gerenciada",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        if (_queue.Current?.RecordingId == copy.Record.RecordingId) ReleaseManagedAudio();
+        var res = _offline.RemoveManagedCopy(_activeReplayScope.ScopeKey, copy.Record.RecordingId, suppressForAutoUpdate: true);
+        RefreshOfflineLibraryOverlay();
+        RefreshAllUi();
+        SyncConnectState();
+        SetStatus(res.Message);
+    }
+
+    private void BtnDlRemoveAllCopies_Click(object sender, RoutedEventArgs e)
+    {
+        var summary = _offline.BuildSummary(_activeReplayScope.ScopeKey, _library);
+        if (summary.OfflineReadyCount == 0 && summary.CorruptOrMissingCopiesCount == 0)
+        {
+            SetStatus("Nenhuma cópia gerenciada para remover neste escopo.");
+            return;
+        }
+        var confirm = MessageBox.Show(
+            $"Remover TODAS as cópias offline gerenciadas ({OfflinePathGuard.FormatBytesPtBr(summary.ManagedBytes)}) do escopo \"{_activeReplayScope.DisplayLabel}\"?\n\nNenhum arquivo original será apagado.",
+            "Remover todas as cópias gerenciadas",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        ReleaseManagedAudio();
+        var res = _offline.RemoveAllManagedCopies(_activeReplayScope.ScopeKey, suppressForAutoUpdate: true);
+        RefreshOfflineLibraryOverlay();
+        RefreshAllUi();
+        SyncConnectState();
+        SetStatus(res.Message);
+    }
+
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
         _connectServer.CancelLogin();
@@ -2896,6 +3539,8 @@ public partial class MainWindow : Window
         }
         PersistState(force: true);
         PersistReplay(force: true);
+        CancelOfflineWorker();
+        OfflinePersistence.Save(_offline.ExportDocument());
         if (_sync.IsSignedIn)
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));

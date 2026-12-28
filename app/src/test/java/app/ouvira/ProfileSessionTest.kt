@@ -18,10 +18,13 @@ class ProfileSessionTest {
     private val app get()=ApplicationProvider.getApplicationContext<Ouvira>()
     private val queue=Checkpoint(ids=listOf("a","b","a"),current=2,position=135000L,shuffle=true,repeat=1)
 
-    @Test fun upgradeFromPilotRetainsQueuePlaylistsAndHistory()=runBlocking(Dispatchers.IO) {
+    @Test fun upgradeFromPilotRetainsQueuePlaylistsAndHistory() = verifyUpgrade(2)
+    @Test fun upgradeFrom026KeepsSessionsAndSupportsOfflineQueues() = verifyUpgrade(3)
+
+    private fun verifyUpgrade(version:Int)=runBlocking(Dispatchers.IO) {
         val name="profile-migration.db"
         app.deleteDatabase(name)
-        val schema=JSONObject(File("schemas/app.ouvira.LibraryDb/2.json").readText())
+        val schema=JSONObject(File("schemas/app.ouvira.LibraryDb/$version.json").readText())
             .getJSONObject("database").getJSONArray("entities")
         app.openOrCreateDatabase(name,0,null).use { old->
             repeat(schema.length()){i->
@@ -35,7 +38,8 @@ class ProfileSessionTest {
             old.execSQL("INSERT INTO mix VALUES ('Viagem',?)",arrayOf("a\nb\na"))
             old.execSQL("INSERT INTO checkpoint VALUES (1,?,2,135000,1,1)",arrayOf("a\nb\na"))
             old.execSQL("INSERT INTO listening VALUES ('a',1,20,12345)")
-            old.version=2
+            if(version==3)old.execSQL("INSERT INTO saved_sessions VALUES ('saved','Anterior',1,1,?,2,135000,1,1)",arrayOf("a\nb\na"))
+            old.version=version
         }
         val db=Room.databaseBuilder(app,LibraryDb::class.java,name).build()
         try {
@@ -43,6 +47,14 @@ class ProfileSessionTest {
             assertEquals(queue,dao.checkpoint())
             assertEquals(queue.ids,dao.mix("Viagem")!!.ids)
             assertEquals(12345L,dao.listening().first().single().ms)
+            if(version==3) {
+                assertEquals(queue,dao.sessions().first().single().queue)
+                dao.forgetSession("saved")
+                val travel=queue.copy(localOnlyIds=listOf("a"))
+                dao.save(travel)
+                assertEquals(travel,dao.checkpoint())
+                dao.save(queue)
+            }
             assertTrue(dao.sessions().first().isEmpty())
             val session=SavedSession("road","Viagem",22L,queue)
             dao.saveSession(session)
@@ -51,6 +63,28 @@ class ProfileSessionTest {
             assertTrue(dao.sessions().first().isEmpty())
             assertEquals(queue,dao.checkpoint())
         } finally {db.close();app.deleteDatabase(name)}
+    }
+
+    @Test fun travelPlaybackNeverReplacesMissingFileWithDrive()=runBlocking(Dispatchers.IO) {
+        val profile=app.profiles.active
+        val copy=File.createTempFile("travel",".test",app.cacheDir)
+        try {
+            copy.writeText("local")
+            val song=Song("test","manual","Teste","Banda","Álbum","Pasta","a.mp3","audio/mpeg",
+                local=android.net.Uri.fromFile(copy).toString(),remote="cloud")
+            app.dao.save(song)
+            val tagged=travelRequest(song,profile)
+            val item=app.travelPlayback(listOf(tagged))!!.single()
+            assertEquals(profile.id,item.travelOwner)
+            val restored=restoreQueue(app,queue.copy(ids=listOf(song.id),current=0,localOnlyIds=listOf(song.id)))
+            val uri=restored.mediaItems.single().localConfiguration!!.uri
+            assertEquals(song.local,app.travelPlaybackUri(uri,song).toString())
+            assertNull(app.travelPlaybackUri(song.item(app).localConfiguration!!.uri,song))
+            assertTrue(copy.delete())
+            assertTrue(app.travelPlayback(listOf(tagged))!!.isEmpty())
+            assertThrows(java.io.IOException::class.java){ app.travelPlaybackUri(uri,song) }
+            Unit
+        } finally {copy.delete()}
     }
 
     @Test fun profileSwitchPreservesIndependentLibrariesAndSettings()=runBlocking(Dispatchers.IO) {

@@ -64,7 +64,7 @@ private fun List<UriPermission>.allows(uri: Uri, write: Boolean = false): Boolea
     }
 
 @Suppress("DEPRECATION")
-private fun Ouvira.storageVolumeRoot(tree: Uri): File? {
+internal fun Ouvira.storageVolumeRoot(tree: Uri): File? {
     if (tree.authority != DEVICE_DOCUMENTS || !Docs.isTreeUri(tree)) return null
     val id = Docs.getTreeDocumentId(tree).substringBefore(':')
     if (id == "primary") return Environment.getExternalStorageDirectory()

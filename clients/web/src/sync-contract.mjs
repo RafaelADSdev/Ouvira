@@ -1,11 +1,11 @@
 /**
- * Contrato puro da sincronização Ouvira 0.2.6 (docs/sync-v1.md e docs/contrato-0.2.4.md).
+ * Contrato puro da sincronização Ouvira 0.3.0 (docs/sync-v1.md e docs/contrato-0.2.4.md).
  * Compatível com Browser ESM e testes Node sem dependências externas.
  */
 
 import { folded } from './logic.mjs';
 
-export const WEB_VERSION = '0.2.6';
+export const WEB_VERSION = '0.3.0';
 export const SYNC_MAX_ITEMS = 500;
 export const SYNC_MAX_NAME_LEN = 80;
 export const SYNC_MAX_META_LEN = 200;

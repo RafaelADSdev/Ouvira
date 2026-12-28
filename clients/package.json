@@ -1,9 +1,9 @@
 {
   "name": "ouvira-clients",
-  "version": "0.2.6-dev",
+  "version": "0.3.0-dev",
   "private": true,
   "type": "module",
-  "description": "Clientes Web, Windows e Ouvira Connect local para Ouvira 0.2.6 (sem dependências externas em produção)",
+  "description": "Clientes Web, Windows e Ouvira Connect local para Ouvira 0.3.0 (sem dependências externas em produção)",
   "devDependencies": { "@electric-sql/pglite": "0.6.4" },
   "scripts": {
     "start": "node connect/cli.mjs",

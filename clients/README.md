@@ -1,4 +1,6 @@
-# Ouvira 0.2.6 — Clientes Web, Windows e Connect Local (`clients/`)
+# Ouvira 0.3.0 — Clientes Web, Windows e Connect Local (`clients/`)
+
+Veja como usar [Downloads e Modo Viagem 2.0](../docs/piloto-0.3.0.md) para manter cópias locais por perfil no navegador e no Windows.
 
 Conheça [Integrações e busca](../docs/piloto-0.2.6.md) para trazer suas playlists por arquivo e recuperar músicas ausentes.
 

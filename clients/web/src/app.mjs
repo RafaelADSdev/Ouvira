@@ -80,6 +80,18 @@ import {
   songAsImportChoice,
   trackDisplayLabel,
 } from './playlist-integrations.mjs';
+import {
+  AvailabilityStatus,
+  BatchStatus,
+  DownloadItemStatus,
+  OfflineDownloadError,
+  OfflineDownloadsManager,
+  applyConfirmedOfflinePlayback,
+  filterManagedCopies,
+  formatBytesPt,
+  isLocalAuthorizedAudioSource,
+  planOfflineOnlyPlayback,
+} from './offline-downloads.mjs';
 
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm']);
 const COVER_GRADIENTS = [
@@ -147,7 +159,7 @@ class OuviraWebApp {
     this.remoteClient = null;
     this.remoteSession = null;
 
-    // Conta Supabase e sincronização de filas pessoais (0.2.6 · desativada por padrão)
+    // Conta Supabase e sincronização de filas pessoais (0.3.0 · desativada por padrão)
     this.syncClient = new OuviraSyncClient({
       config: null,
       onChange: () => this.handleSyncStateChange(),
@@ -176,7 +188,7 @@ class OuviraWebApp {
       onChange: () => this.handleListeningChange(),
     });
 
-    // Integrações e importação/exportação de playlists por arquivo (0.2.6 · 100% local e isolado por escopo)
+    // Integrações e importação/exportação de playlists por arquivo (0.2.6 preservada · 100% local e isolado por escopo)
     this.integrations = new PlaylistIntegrationsStore({
       initialScope: this.syncClient.getPublicSnapshot(),
       onChange: () => this.handleIntegrationsChange(),
@@ -195,6 +207,21 @@ class OuviraWebApp {
     this.integrationDeleteConfirmId = null;
     this.integrationNote = '';
     this.integrationScopeWhenPicked = null;
+
+    // Downloads gerenciados no IndexedDB e Modo Viagem 2.0 (0.3.0 · 100% local, consentimento e isolamento por escopo)
+    this.offlineDownloads = new OfflineDownloadsManager({
+      initialScope: this.syncClient.getPublicSnapshot(),
+      onChange: () => this.handleOfflineDownloadsChange(),
+    });
+    this.currentPlaybackFromOffline = false;
+    this.currentPlaybackScopeId = null;
+    this.downloadsConsentConfirmOpen = false;
+    this.downloadsRevokeConfirmOpen = false;
+    this.downloadsPlaylistConfirm = null; // { playlistId, name, enable }
+    this.downloadsRemoveConfirmId = null;
+    this.downloadsClearAllConfirmOpen = false;
+    this.downloadsPlayOfflineConfirmOpen = false;
+    this.downloadsNote = '';
 
     // Ouvira Connect Remoto pela Conta (0.2.2 · frente Neon · opt-in voluntário em 1º plano)
     this.cloudRemote = new OuviraCloudRemoteClient({
@@ -227,6 +254,7 @@ class OuviraWebApp {
     this.el.volumeLabel.textContent = `${Math.round(this.prefs.volume * 100)}%`;
 
     this.loadSavedFolders();
+    this.initOfflineDownloads();
     this.checkResumeBanner();
     this.renderAll();
     this.initConnectHost();
@@ -292,6 +320,7 @@ class OuviraWebApp {
         sync: q('badge-sync'),
         groups: q('badge-groups'),
         integrations: q('badge-integrations'),
+        downloads: q('badge-downloads'),
       },
     };
 
@@ -310,9 +339,11 @@ class OuviraWebApp {
 
     window.addEventListener('pagehide', () => {
       this.listening?.flush();
+      this.offlineDownloads?.revokeAllObjectUrls();
     });
     window.addEventListener('beforeunload', () => {
       this.listening?.flush();
+      this.offlineDownloads?.revokeAllObjectUrls();
     });
 
     document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
@@ -661,6 +692,7 @@ class OuviraWebApp {
     }
 
     this.reevaluateIntegrations({ render: false });
+    this.reevaluateAlwaysOffline({ render: false });
     this.renderAll();
     this.pushConnectState(true);
   }
@@ -763,6 +795,7 @@ class OuviraWebApp {
     }
 
     this.reevaluateIntegrations({ render: false });
+    this.reevaluateAlwaysOffline({ render: false });
     this.toast(added ? `${added} faixas locais de teste geradas em memória.` : 'As faixas locais de teste já estão carregadas.');
     this.renderAll();
     this.pushConnectState(true);
@@ -796,10 +829,13 @@ class OuviraWebApp {
     const cp = this.savedCheckpoint;
     if (!cp?.queue?.length) return;
     const targetItem = cp.queue[cp.currentIndex] || cp.queue[0];
-    const hasFile = targetItem && this.byRecordingId.has(targetItem.recordingId);
+    const hasFile = targetItem && (
+      this.byRecordingId.has(targetItem.recordingId)
+      || this.offlineDownloads?.hasCopy(targetItem.recordingId)
+    );
     if (!hasFile) {
       if (!silentIfMissing) {
-        this.toast('Carregue a pasta/arquivos originais (ou as faixas locais de teste) para retomar o áudio.');
+        this.toast('Carregue a pasta/arquivos originais (ou use uma cópia salva em Downloads) para retomar o áudio.');
       }
       return;
     }
@@ -819,20 +855,51 @@ class OuviraWebApp {
       return { ok: false, status: 'idle', message: 'Fila vazia.' };
     }
     const track = this.byRecordingId.get(cur.recordingId);
-    if (!track || !track.file) {
+    let playableBlob = track?.file || null;
+    let fromOffline = false;
+    const expectedScopeId = this.offlineDownloads.getScope().scopeId;
+
+    if (!playableBlob && this.offlineDownloads.hasCopy(cur.recordingId)) {
+      try {
+        const loaded = await this.offlineDownloads.getPlayableBlob(cur.recordingId, { expectedScopeId });
+        if (this.offlineDownloads.getScope().scopeId !== expectedScopeId || this.queue.current?.occurrenceId !== cur.occurrenceId) {
+          return { ok: false, status: 'aborted', message: 'A faixa ou o escopo mudou durante o carregamento offline.' };
+        }
+        if (loaded?.blob) {
+          playableBlob = loaded.blob;
+          fromOffline = true;
+        }
+      } catch {
+        playableBlob = null;
+      }
+    }
+
+    if (!playableBlob) {
+      this.audio.clear();
+      this.currentPlaybackFromOffline = false;
+      this.currentPlaybackScopeId = null;
       this.playbackStatus = 'unavailable';
       this.renderNowPlaying();
       return {
         ok: false,
         status: 'unavailable',
-        message: `Arquivo local de "${cur.title}" precisa ser reaberto nesta aba.`,
+        message: `Arquivo local de "${cur.title}" precisa ser reaberto ou salvo em Downloads offline.`,
       };
     }
 
-    await this.audio.loadBlobOrFile(track.file, startPositionMs);
+    this.currentPlaybackFromOffline = fromOffline;
+    this.currentPlaybackScopeId = fromOffline ? expectedScopeId : null;
+    const loading = this.audio.loadBlobOrFile(playableBlob, startPositionMs);
+    const source = this.audio.currentUrl;
+    await loading;
+    if (source !== this.audio.currentUrl || cur.occurrenceId !== this.queue.current?.occurrenceId ||
+        (fromOffline && this.offlineDownloads.getScope().scopeId !== expectedScopeId)) {
+      return { ok: false, status: 'aborted', message: 'A reprodução foi substituída.' };
+    }
     this.queue.positionMs = startPositionMs;
-    this.listening.onTrackChange(track, { startPositionMs, isPlaying: false });
-    this.updateMediaSession(track);
+    const metaTrack = track || cur;
+    this.listening.onTrackChange(metaTrack, { startPositionMs, isPlaying: false });
+    this.updateMediaSession(metaTrack);
     this.renderAll();
 
     if (autoplay) {
@@ -956,6 +1023,113 @@ class OuviraWebApp {
     const intRes = this.integrations.setScope(snap);
     if (intRes.changed) {
       this.resetIntegrationTransientState();
+    }
+    this.syncOfflineScope(snap);
+  }
+
+  async initOfflineDownloads() {
+    try {
+      const snap = this.syncClient.getPublicSnapshot();
+      const res = await this.offlineDownloads.loadScope(snap);
+      if (res.stale) return;
+      this.reconcileLibraryWithOfflineCopies();
+      if (this.savedCheckpoint?.queue?.length && this.library.length > 0 && !this.audio.currentUrl) {
+        await this.tryResumeSavedCheckpoint({ silentIfMissing: true });
+      }
+      this.updateBadges();
+      this.renderView();
+      this.renderNowPlaying();
+    } catch {
+      // Permanece funcional mesmo sem IndexedDB
+    }
+  }
+
+  async syncOfflineScope(syncSnapshot) {
+    const prevScopeId = this.offlineDownloads.getScope().scopeId;
+    const nextScopeId = this.integrations.getScope().scopeId;
+    const willChange = prevScopeId !== nextScopeId;
+
+    if (willChange) {
+      this.clearOfflinePlaybackAndUrls();
+      this.resetDownloadsTransientState();
+    }
+
+    const res = await this.offlineDownloads.setScope(syncSnapshot);
+    if (res.stale) return;
+    if (res.changed) {
+      this.clearOfflinePlaybackAndUrls();
+      this.resetDownloadsTransientState();
+      this.reconcileLibraryWithOfflineCopies();
+      this.reevaluateIntegrations({ render: false });
+      this.updateBadges();
+      this.renderNowPlaying();
+      if (['songs', 'albums', 'artists', 'folders', 'favorites', 'queue', 'integrations', 'downloads'].includes(this.activeView)) {
+        this.renderView();
+      }
+    }
+  }
+
+  clearOfflinePlaybackAndUrls() {
+    this.offlineDownloads.revokeAllObjectUrls();
+    const cur = this.queue.current;
+    const curTrack = cur ? this.byRecordingId.get(cur.recordingId) : null;
+    const isPlayingOfflineOnly = this.currentPlaybackFromOffline || (curTrack && !isLocalAuthorizedAudioSource(curTrack));
+    if (isPlayingOfflineOnly) {
+      this.audio.clear();
+      this.currentPlaybackFromOffline = false;
+      this.currentPlaybackScopeId = null;
+      this.playbackStatus = 'idle';
+      this.el.autoplayBanner.hidden = true;
+    }
+  }
+
+  reconcileLibraryWithOfflineCopies() {
+    const reconciled = this.offlineDownloads.reconcileLibraryTracks(this.library, {
+      tintFor: (id) => tintFor(id),
+    });
+    this.library = reconciled.library;
+    this.byRecordingId = reconciled.byRecordingId;
+    this.integrationMatcher = new ImportMatcher(this.library);
+  }
+
+  resetDownloadsTransientState() {
+    this.downloadsConsentConfirmOpen = false;
+    this.downloadsRevokeConfirmOpen = false;
+    this.downloadsPlaylistConfirm = null;
+    this.downloadsRemoveConfirmId = null;
+    this.downloadsClearAllConfirmOpen = false;
+    this.downloadsPlayOfflineConfirmOpen = false;
+    this.downloadsNote = '';
+  }
+
+  async reevaluateAlwaysOffline({ render = true, allowRetryFailed = false } = {}) {
+    try {
+      const scopeId = this.offlineDownloads.getScope().scopeId;
+      const res = await this.offlineDownloads.reevaluateAlwaysOfflinePlaylists({
+        playlists: this.integrations.list(),
+        library: this.library,
+        matcher: this.integrationMatcher,
+        expectedScopeId: scopeId,
+        allowRetryFailed,
+      });
+      if (res.queuedCount > 0) {
+        this.reconcileLibraryWithOfflineCopies();
+        this.updateBadges();
+        if (render && (this.activeView === 'downloads' || this.activeView === 'integrations')) {
+          this.renderView();
+        }
+      }
+      return res;
+    } catch {
+      return { ran: false, reason: 'error', queuedCount: 0 };
+    }
+  }
+
+  handleOfflineDownloadsChange() {
+    this.reconcileLibraryWithOfflineCopies();
+    this.updateBadges();
+    if (this.activeView === 'downloads' || this.activeView === 'songs' || this.activeView === 'integrations') {
+      this.renderView();
     }
   }
 
@@ -1504,6 +1678,16 @@ class OuviraWebApp {
       const iSnap = this.integrations.getSnapshot();
       this.el.badges.integrations.textContent = String(iSnap.count);
     }
+    if (this.el.badges.downloads) {
+      const dSnap = this.offlineDownloads.getSnapshot();
+      if (dSnap.batch && dSnap.batch.status === BatchStatus.RUNNING) {
+        this.el.badges.downloads.textContent = `${dSnap.batch.progressPct}%`;
+      } else if (dSnap.batch && dSnap.batch.status === BatchStatus.PAUSED) {
+        this.el.badges.downloads.textContent = 'Pausado';
+      } else {
+        this.el.badges.downloads.textContent = String(dSnap.managedCount);
+      }
+    }
   }
 
   renderNowPlaying() {
@@ -1613,12 +1797,14 @@ class OuviraWebApp {
   }
 
   renderView() {
-    const showSearch = ['songs', 'albums', 'artists', 'folders', 'favorites'].includes(this.activeView)
+    const showSearch = ['songs', 'albums', 'artists', 'folders', 'favorites', 'downloads'].includes(this.activeView)
       || (this.activeView === 'integrations' && this.integrationReviewPosition === null && !this.integrationCsv);
     this.el.searchWrap.hidden = !showSearch;
     this.el.searchInput.placeholder = this.activeView === 'integrations'
       ? 'Buscar em playlists importadas, faixas ou pendências (ignora acentos)'
-      : 'Buscar por música, artista, álbum ou pasta (ignora acentos)';
+      : (this.activeView === 'downloads'
+        ? 'Buscar em cópias offline gerenciadas no IndexedDB (ignora acentos)'
+        : 'Buscar por música, artista, álbum ou pasta (ignora acentos)');
 
     if (this.activeView === 'favorites' || this.activeView === 'songs') {
       const favOnly = this.activeView === 'favorites';
@@ -1669,6 +1855,11 @@ class OuviraWebApp {
 
     if (this.activeView === 'integrations') {
       this.renderIntegrationsView();
+      return;
+    }
+
+    if (this.activeView === 'downloads') {
+      this.renderDownloadsView();
     }
   }
 
@@ -1698,12 +1889,13 @@ class OuviraWebApp {
           ${tracks.map((t, idx) => {
             const isCur = t.recordingId === currentRecId;
             const fav = this.favorites.has(t.recordingId);
+            const isOffline = this.offlineDownloads.hasCopy(t.recordingId);
             return `
               <li class="track-row ${isCur ? 'current' : ''}">
                 <div class="cover-tile" style="background:${t.coverTint}">${escapeHtml((t.title[0] || 'O').toUpperCase())}</div>
                 <div class="track-info" data-play-idx="${idx}">
-                  <div class="track-title">${escapeHtml(t.title)}</div>
-                  <div class="track-sub">${escapeHtml(t.artist)} · ${escapeHtml(t.album)}${t.lyrics?.length ? ' · LRC' : ''}</div>
+                  <div class="track-title">${escapeHtml(t.title)} ${isOffline ? '<span class="offline-pill">Offline</span>' : ''}</div>
+                  <div class="track-sub">${escapeHtml(t.artist)} · ${escapeHtml(t.album)}${t.lyrics?.length ? ' · LRC' : ''}${isOffline && !t.file ? ' · Cópia no IndexedDB' : ''}</div>
                 </div>
                 <span class="track-time">${millisText(t.durationMs)}</span>
                 <div class="track-actions">
@@ -2605,7 +2797,7 @@ class OuviraWebApp {
     }
     this.syncListeningScope();
     this.updateBadges();
-    if (this.activeView === 'sync' || this.activeView === 'listening' || this.activeView === 'integrations') {
+    if (this.activeView === 'sync' || this.activeView === 'listening' || this.activeView === 'integrations' || this.activeView === 'downloads') {
       this.renderView();
     }
   }
@@ -2625,6 +2817,7 @@ class OuviraWebApp {
       || this.activeView === 'groups'
       || this.activeView === 'listening'
       || this.activeView === 'integrations'
+      || this.activeView === 'downloads'
     ) {
       this.renderView();
     }
@@ -2728,7 +2921,7 @@ class OuviraWebApp {
     const snap = this.syncClient.getPublicSnapshot();
     this.el.viewTitle.textContent = 'Conta e sincronização';
     this.el.viewMeta.textContent = snap.linked
-      ? `Perfil "${snap.activeProfile.name}" · Cursor ${snap.cursor} · Filas pessoais (piloto 0.2.6)`
+      ? `Perfil "${snap.activeProfile.name}" · Cursor ${snap.cursor} · Filas pessoais (piloto 0.3.0)`
       : 'Modo visitante 100% offline ou conta Supabase privada opcional (independente do Google Drive)';
 
     if (!snap.configured) {
@@ -3450,7 +3643,7 @@ class OuviraWebApp {
 
     this.el.viewTitle.textContent = 'Grupos e compartilhamento';
     this.el.viewMeta.textContent = snap.linked
-      ? `Perfil "${snap.activeProfile.name}" · Metadados revisados somente em memória (piloto 0.2.6)`
+      ? `Perfil "${snap.activeProfile.name}" · Metadados revisados somente em memória (piloto 0.3.0)`
       : 'Cada integrante usa sua própria fonte de áudio autorizada · Sem consultas em segundo plano';
 
     const hybridNoticeHtml = `
@@ -4042,7 +4235,7 @@ class OuviraWebApp {
     const status = this.listening.getStatusSnapshot();
 
     this.el.viewTitle.textContent = 'Minha escuta e Replay';
-    this.el.viewMeta.textContent = `${report.scope.label} · ${report.enabled ? 'Medição local ativa' : 'Opt-in desativado por padrão'} · 100% neste navegador (piloto 0.2.6)`;
+    this.el.viewMeta.textContent = `${report.scope.label} · ${report.enabled ? 'Medição local ativa' : 'Opt-in desativado por padrão'} · 100% neste navegador (piloto 0.3.0)`;
 
     const periodButtonsHtml = [
       { id: '7d', label: 'Últimos 7 dias' },
@@ -4534,6 +4727,9 @@ class OuviraWebApp {
       this.integrationNote = songOrNull
         ? `Ocorrência #${position + 1} associada manualmente a "${songOrNull.title}".`
         : `Ocorrência #${position + 1} voltou para correspondência automática.`;
+      if (saved && this.offlineDownloads.isPlaylistAlwaysOffline(playlist.id)) {
+        this.reevaluateAlwaysOffline({ render: false });
+      }
       this.renderView();
     } catch (err) {
       const msg = err instanceof ImportFileError ? err.message : 'Não foi possível atualizar a associação.';
@@ -4550,7 +4746,7 @@ class OuviraWebApp {
     const { playlist: selected, saved: isSelectedSaved } = this._getSelectedIntegrationPlaylist();
 
     this.el.viewTitle.textContent = 'Integrações';
-    this.el.viewMeta.textContent = `${scope.label} · ${savedLists.length} playlist(s) salva(s) · 100% local neste navegador (piloto 0.2.6)`;
+    this.el.viewMeta.textContent = `${scope.label} · ${savedLists.length} playlist(s) salva(s) · 100% local neste navegador (piloto 0.3.0)`;
 
     const noteHtml = this.integrationNote
       ? `<div class="banner"><div><strong>Aviso das Integrações</strong><span>${escapeHtml(this.integrationNote)}</span></div></div>`
@@ -4953,6 +5149,7 @@ class OuviraWebApp {
             confirmed: true,
             expectedScopeId: this.integrations.getScope().scopeId,
           });
+          this.offlineDownloads.pruneRemovedPlaylistRule(selected.id);
           this.integrationSelectedId = null;
           this.integrationDeleteConfirmId = null;
           this.integrationNote = `Playlist "${selected.name}" removida de ${scope.label}.`;
@@ -5129,6 +5326,692 @@ class OuviraWebApp {
         this.integrationDeleteConfirmId = null;
         this.renderView();
       });
+    });
+  }
+
+  // ===== Downloads gerenciados no IndexedDB e Modo Viagem 2.0 (Ouvira 0.3.0) =====
+
+  renderDownloadsView() {
+    const scope = this.offlineDownloads.getScope();
+    const consentGranted = this.offlineDownloads.isConsentGranted();
+    const savedPlaylists = this.integrations.list();
+    const report = this.offlineDownloads.buildAvailabilityReport({
+      queue: this.queue,
+      playlists: savedPlaylists,
+      library: this.library,
+      matcher: this.integrationMatcher,
+    });
+    const quota = report.quota;
+    const batch = report.batch;
+    const managedCopies = filterManagedCopies(this.offlineDownloads.listManagedCopies(), this.searchQuery);
+
+    this.el.viewTitle.textContent = 'Downloads e Modo Viagem 2.0';
+    this.el.viewMeta.textContent = `${scope.label} · ${report.managedCopiesCount} cópia(s) offline (${formatBytesPt(report.managedBytes)}) · 100% local no IndexedDB (piloto 0.3.0)`;
+
+    const noteHtml = this.downloadsNote
+      ? `<div class="banner" role="status"><div><strong>Aviso dos Downloads</strong><span>${escapeHtml(this.downloadsNote)}</span></div></div>`
+      : '';
+
+    const quotaPct = quota?.percentUsed ?? 0;
+    const quotaTone = quota?.status === 'full' ? 'danger' : (quota?.status === 'low' ? 'warn' : 'ok');
+    const quotaSummary = quota?.quotaBytes !== null && quota?.quotaBytes !== undefined
+      ? `${formatBytesPt(quota.usageBytes)} usados de ${formatBytesPt(quota.quotaBytes)} · ${formatBytesPt(quota.usableForDownloadsBytes)} livres para downloads (reserva de ${formatBytesPt(quota.safetyReserveBytes)})`
+      : `Uso estimado pelo Ouvira: ${formatBytesPt(report.managedBytes)} · Cota total não informada por este navegador`;
+
+    const consentConfirmHtml = this.downloadsConsentConfirmOpen ? `
+      <div id="downloads-consent-confirm" class="integration-confirm-box" role="alertdialog" aria-label="Confirmar consentimento para cópias offline no IndexedDB">
+        <strong>Autorizar cópias offline gerenciadas em ${escapeHtml(scope.label)}?</strong>
+        <p class="sync-note">
+          O Ouvira gravará no IndexedDB deste navegador <strong>somente cópias de arquivos locais já escolhidos por você</strong>.
+          Nenhum serviço externo é usado, nenhum áudio é baixado da internet e nenhum token, e-mail ou caminho de disco é armazenado.
+          As cópias ficam isoladas em <strong>${escapeHtml(scope.label)}</strong> e permitem tocar após reiniciar sem reabrir arquivos.
+        </p>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-downloads-confirm-consent">Confirmar consentimento offline</button>
+          <button type="button" class="btn btn-sm" id="btn-downloads-cancel-consent">Cancelar</button>
+        </div>
+      </div>
+    ` : '';
+
+    const revokeConfirmHtml = this.downloadsRevokeConfirmOpen ? `
+      <div id="downloads-revoke-confirm" class="confirm-box" role="alertdialog" aria-label="Confirmar revogação de consentimento offline">
+        <strong>Revogar consentimento para novos downloads em ${escapeHtml(scope.label)}?</strong>
+        <p class="sync-note">Novos downloads e a sincronização automática de listas Sempre offline serão pausados. Cópias já salvas continuam intactas até você confirmar removê-las.</p>
+        <div class="action-row">
+          <button type="button" class="btn btn-danger btn-sm" id="btn-downloads-confirm-revoke">Confirmar revogação</button>
+          <button type="button" class="btn btn-sm" id="btn-downloads-cancel-revoke">Cancelar</button>
+        </div>
+      </div>
+    ` : '';
+
+    const playlistConfirmHtml = this.downloadsPlaylistConfirm ? `
+      <div id="downloads-playlist-confirm" class="integration-confirm-box" role="alertdialog" aria-label="Confirmar lista importada sempre offline">
+        <strong>${this.downloadsPlaylistConfirm.enable ? 'Manter playlist sempre offline' : 'Desativar Sempre offline'} em ${escapeHtml(scope.label)}?</strong>
+        <p class="sync-note">
+          Playlist: <strong>${escapeHtml(this.downloadsPlaylistConfirm.name)}</strong>.
+          ${this.downloadsPlaylistConfirm.enable
+            ? 'Esta confirmação fica salva neste escopo: ao abrir novas músicas locais correspondentes, o Ouvira reavalia automaticamente sem loops e copia apenas faixas locais autorizadas para o IndexedDB, preservando repetições (A, B, A) e pendências.'
+            : 'Novas faixas desta playlist deixarão de ser copiadas automaticamente. Cópias já salvas no IndexedDB não serão removidas sem sua confirmação.'}
+        </p>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-downloads-confirm-playlist-rule">Confirmar regra neste escopo</button>
+          <button type="button" class="btn btn-sm" id="btn-downloads-cancel-playlist-rule">Cancelar</button>
+        </div>
+      </div>
+    ` : '';
+
+    const playOfflinePlan = planOfflineOnlyPlayback(report.queue.occurrences, {
+      byRecordingId: this.byRecordingId,
+      hasOfflineCopy: (id) => this.offlineDownloads.hasCopy(id),
+      label: 'Modo Viagem offline',
+    });
+
+    const playOfflineConfirmHtml = this.downloadsPlayOfflineConfirmOpen ? `
+      <div id="downloads-play-offline-confirm" class="integration-confirm-box" role="alertdialog" aria-label="Confirmar reprodução somente de cópias offline">
+        <strong>Tocar ${playOfflinePlan.playableCount} ocorrência(s) disponível(is) offline?</strong>
+        <p class="sync-note">
+          A ordem e as repetições (A, B, A) da fila serão preservadas.
+          ${playOfflinePlan.skippedCount > 0 ? `${playOfflinePlan.skippedCount} ocorrência(s) sem cópia offline serão ignoradas nesta fila de viagem.` : 'Toda a fila atual já está pronta offline.'}
+          ${this.queue.queue.length > 0 ? ' Sua fila anterior será preservada em Sessões e retomada.' : ''}
+        </p>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-downloads-confirm-play-offline">Confirmar e tocar offline</button>
+          <button type="button" class="btn btn-sm" id="btn-downloads-cancel-play-offline">Cancelar</button>
+        </div>
+      </div>
+    ` : '';
+
+    const clearAllConfirmHtml = this.downloadsClearAllConfirmOpen ? `
+      <div id="downloads-clear-all-confirm" class="confirm-box" role="alertdialog" aria-label="Confirmar remoção de todas as cópias gerenciadas deste escopo">
+        <strong>Remover todas as ${report.managedCopiesCount} cópia(s) gerenciada(s) de ${escapeHtml(scope.label)}?</strong>
+        <p class="sync-note">Somente as cópias gerenciadas no IndexedDB deste escopo serão apagadas. Seus arquivos originais no computador ou celular nunca são alterados, nem outros escopos/perfis.</p>
+        <div class="action-row">
+          <button type="button" class="btn btn-danger btn-sm" id="btn-downloads-confirm-clear-all">Confirmar remoção gerenciada</button>
+          <button type="button" class="btn btn-sm" id="btn-downloads-cancel-clear-all">Cancelar</button>
+        </div>
+      </div>
+    ` : '';
+
+    const batchStatusLabel = (st) => {
+      if (st === BatchStatus.RUNNING) return 'Copiando lote';
+      if (st === BatchStatus.PAUSED) return 'Pausado';
+      if (st === BatchStatus.COMPLETED) return 'Concluído';
+      if (st === BatchStatus.COMPLETED_WITH_ERRORS) return 'Concluído com falhas';
+      if (st === BatchStatus.CANCELED) return 'Cancelado';
+      return 'Pronto';
+    };
+
+    const itemStatusMeta = (st) => {
+      if (st === DownloadItemStatus.DONE) return { cls: 'found', label: 'Offline' };
+      if (st === DownloadItemStatus.SKIPPED) return { cls: 'found', label: 'Já offline' };
+      if (st === DownloadItemStatus.COPYING) return { cls: 'review', label: 'Copiando…' };
+      if (st === DownloadItemStatus.PAUSED) return { cls: 'review', label: 'Pausado' };
+      if (st === DownloadItemStatus.QUEUED) return { cls: 'review', label: 'Na fila' };
+      if (st === DownloadItemStatus.CANCELED) return { cls: 'unavailable', label: 'Cancelado' };
+      return { cls: 'missing', label: 'Falhou' };
+    };
+
+    const availMeta = (st) => {
+      if (st === AvailabilityStatus.OFFLINE_READY) return { cls: 'found', label: 'Pronta offline' };
+      if (st === AvailabilityStatus.SESSION_ONLY) return { cls: 'review', label: 'Somente sessão' };
+      return { cls: 'unavailable', label: 'Indisponível' };
+    };
+
+    const batchHtml = batch ? `
+      <div class="connect-card" id="downloads-batch-card" aria-live="polite">
+        <div class="integration-toolbar">
+          <div>
+            <h3>Lote: ${escapeHtml(batch.label)}</h3>
+            <p class="sync-note">
+              ${batch.completedCount} concluída(s) · ${batch.pendingCount} pendente(s) · ${batch.failedCount} falha(s) · ${batch.skippedCount} já offline · ${formatBytesPt(batch.copiedBytes)} de ${formatBytesPt(batch.totalBytes)}
+            </p>
+          </div>
+          <span class="status-pill ${batch.status === BatchStatus.COMPLETED ? 'ok' : (batch.failedCount > 0 ? 'danger' : 'warn')}">
+            <span class="dot"></span><span>${escapeHtml(batchStatusLabel(batch.status))} (${batch.progressPct}%)</span>
+          </span>
+        </div>
+        <div class="downloads-progress-track" role="progressbar" aria-label="Progresso do lote de downloads" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${batch.progressPct}">
+          <div class="downloads-progress-fill ${batch.failedCount > 0 ? 'warn' : (batch.status === BatchStatus.COMPLETED ? 'ok' : '')}" style="width:${batch.progressPct}%"></div>
+        </div>
+        <div class="action-row">
+          ${batch.status === BatchStatus.RUNNING ? '<button type="button" class="btn btn-sm" id="btn-downloads-pause">Pausar</button>' : ''}
+          ${batch.status === BatchStatus.PAUSED ? '<button type="button" class="btn btn-primary btn-sm" id="btn-downloads-resume">Continuar</button>' : ''}
+          ${(batch.status === BatchStatus.RUNNING || batch.status === BatchStatus.PAUSED) ? '<button type="button" class="btn btn-danger btn-sm" id="btn-downloads-cancel">Cancelar lote</button>' : ''}
+          ${batch.failedCount > 0 && batch.status !== BatchStatus.RUNNING ? `<button type="button" class="btn btn-primary btn-sm" id="btn-downloads-retry">Repetir falhas (${batch.failedCount})</button>` : ''}
+          ${(batch.status !== BatchStatus.RUNNING && batch.status !== BatchStatus.PAUSED) ? '<button type="button" class="btn btn-sm" id="btn-downloads-clear-batch">Limpar resumo</button>' : ''}
+        </div>
+        <ul class="downloads-batch-list">
+          ${batch.items.map((item) => {
+            const st = itemStatusMeta(item.status);
+            return `
+              <li class="integration-entry-row">
+                <div class="integration-entry-main">
+                  <div class="integration-entry-title">${escapeHtml(item.title)}</div>
+                  <div class="integration-entry-sub">${escapeHtml(item.artist)} · ${formatBytesPt(item.sizeBytes)}${item.error ? ` · ${escapeHtml(item.error)}` : ''}</div>
+                </div>
+                <span class="match-badge ${st.cls}">${escapeHtml(st.label)}</span>
+              </li>
+            `;
+          }).join('')}
+        </ul>
+      </div>
+    ` : '';
+
+    this.el.viewContent.innerHTML = `
+      <div class="downloads-stack">
+        ${noteHtml}
+
+        <!-- Hero: Consentimento, Cota e Modo Viagem 2.0 -->
+        <div class="downloads-hero">
+          <div class="integration-toolbar">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <h2 style="margin:0">Modo Viagem 2.0 e cópias offline</h2>
+                <span class="sync-tag">Escopo: ${escapeHtml(scope.label)}</span>
+                <span class="status-pill ${consentGranted ? 'ok' : 'warn'}">
+                  <span class="dot"></span><span>${consentGranted ? 'Consentimento ativo' : 'Aguardando consentimento'}</span>
+                </span>
+              </div>
+              <p class="sync-note" style="margin-top:6px">
+                Salve cópias autorizadas dos <strong>arquivos locais já escolhidos por você</strong> no IndexedDB deste navegador para ouvir mesmo após reiniciar sem reabrir pastas.
+                Zero serviços externos, zero fetch de áudio da internet, sem gravar tokens nem caminhos de disco.
+              </p>
+            </div>
+          </div>
+
+          <div class="downloads-kpi-grid" aria-label="Resumo de armazenamento e disponibilidade">
+            <div class="downloads-kpi">
+              <span class="downloads-kpi-label">Cópias neste escopo</span>
+              <span class="downloads-kpi-value">${report.managedCopiesCount}</span>
+              <span class="downloads-kpi-sub">${formatBytesPt(report.managedBytes)} gerenciados</span>
+            </div>
+            <div class="downloads-kpi">
+              <span class="downloads-kpi-label">Fila pronta para viagem</span>
+              <span class="downloads-kpi-value">${report.queue.readyForTripPct}%</span>
+              <span class="downloads-kpi-sub">${report.queue.offlineReadyOccurrences} de ${report.queue.totalOccurrences} ocorrência(s)</span>
+            </div>
+            <div class="downloads-kpi">
+              <span class="downloads-kpi-label">Listas Sempre offline</span>
+              <span class="downloads-kpi-value">${report.alwaysOfflineCount}</span>
+              <span class="downloads-kpi-sub">Confirmadas em ${escapeHtml(scope.label)}</span>
+            </div>
+            <div class="downloads-kpi">
+              <span class="downloads-kpi-label">Espaço livre (cota)</span>
+              <span class="downloads-kpi-value">${quota?.usableForDownloadsBytes !== null && quota?.usableForDownloadsBytes !== undefined ? formatBytesPt(quota.usableForDownloadsBytes) : 'Verificar'}</span>
+              <span class="downloads-kpi-sub">${quota?.percentUsed !== null && quota?.percentUsed !== undefined ? `${quota.percentUsed}% em uso no navegador` : 'Estimativa sob demanda'}</span>
+            </div>
+          </div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin-bottom:6px">
+              <span>${escapeHtml(quotaSummary)}</span>
+              ${quota?.persisted === true ? '<strong>Armazenamento persistente ativo</strong>' : ''}
+            </div>
+            <div class="downloads-progress-track" role="progressbar" aria-label="Uso estimado da cota do navegador" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${quotaPct}">
+              <div class="downloads-progress-fill ${quotaTone}" style="width:${quotaPct}%"></div>
+            </div>
+          </div>
+
+          <div class="action-row">
+            ${!consentGranted
+              ? '<button type="button" class="btn btn-primary" id="btn-downloads-request-consent">Autorizar cópias no IndexedDB</button>'
+              : `<button type="button" class="btn btn-primary" id="btn-downloads-queue" ${report.queue.canDownloadCount === 0 ? 'disabled' : ''}>Baixar restantes da fila (${report.queue.canDownloadCount})</button>
+                 <button type="button" class="btn" id="btn-downloads-library" ${report.sessionOnlyLibraryCount === 0 ? 'disabled' : ''}>Baixar biblioteca aberta (${report.sessionOnlyLibraryCount})</button>
+                 <button type="button" class="btn" id="btn-downloads-always-offline-run" ${report.alwaysOfflinePendingDownloadTracks.length === 0 ? 'disabled' : ''}>Baixar listas Sempre offline (${report.alwaysOfflinePendingDownloadTracks.length})</button>`}
+            <button type="button" class="btn btn-sm" id="btn-downloads-check-quota">Verificar cota e espaço</button>
+            <button type="button" class="btn btn-sm" id="btn-downloads-reevaluate">Reavaliar listas</button>
+            ${consentGranted ? '<button type="button" class="btn btn-sm" id="btn-downloads-request-revoke">Revogar consentimento</button>' : ''}
+          </div>
+
+          ${consentConfirmHtml}
+          ${revokeConfirmHtml}
+        </div>
+
+        ${batchHtml}
+
+        <!-- Listas importadas (0.2.6) Sempre offline por escopo -->
+        <div class="connect-card">
+          <div class="integration-toolbar">
+            <div>
+              <h3>Listas importadas sempre offline (${report.playlists.length})</h3>
+              <p class="sync-note">
+                Confirmação persistente por escopo (${escapeHtml(scope.label)}). Ao abrir músicas locais correspondentes, as listas marcadas são reavaliadas sem loops, preservando A, B, A e pendências.
+              </p>
+            </div>
+            <button type="button" class="btn btn-sm" id="btn-downloads-open-integrations">Abrir Integrações</button>
+          </div>
+          ${playlistConfirmHtml}
+          ${report.playlists.length === 0
+            ? '<div class="empty-state"><h3>Nenhuma playlist importada neste escopo</h3><p>Importe playlists em Integrações (Spotify JSON, YouTube Takeout CSV, M3U/M3U8 ou backup Ouvira) para marcá-las como Sempre offline.</p></div>'
+            : `<ul class="integration-entry-list">
+                ${report.playlists.map((pl) => `
+                  <li class="integration-entry-row">
+                    <div class="integration-entry-main">
+                      <div class="integration-entry-title">${escapeHtml(pl.name)} ${pl.alwaysOffline ? '<span class="offline-pill">Sempre offline</span>' : ''}</div>
+                      <div class="integration-entry-sub">
+                        ${pl.totalOccurrences} ocorrência(s) · ${pl.offlineReadyOccurrences} pronta(s) offline · ${pl.sessionOnlyOccurrences} somente na sessão · ${pl.pendingOccurrences} pendente(s)
+                        ${pl.missingBytes > 0 ? ` · faltam ${formatBytesPt(pl.missingBytes)}` : ''}
+                      </div>
+                    </div>
+                    <div class="integration-entry-actions">
+                      <span class="match-badge ${pl.tripReady ? 'found' : (pl.offlineReadyOccurrences > 0 ? 'review' : 'unavailable')}">${pl.readyPct}% offline</span>
+                      ${pl.canDownloadCount > 0 && consentGranted
+                        ? `<button type="button" class="btn btn-sm" data-dl-playlist="${escapeHtml(pl.id)}">Baixar (${pl.canDownloadCount})</button>`
+                        : ''}
+                      <button type="button" class="btn ${pl.alwaysOffline ? 'btn-sm' : 'btn-primary btn-sm'}"
+                              data-toggle-always-offline="${escapeHtml(pl.id)}"
+                              aria-pressed="${String(pl.alwaysOffline)}">
+                        ${pl.alwaysOffline ? 'Desativar Sempre offline' : 'Manter sempre offline'}
+                      </button>
+                    </div>
+                  </li>
+                `).join('')}
+              </ul>`}
+        </div>
+
+        <!-- Relatório de disponibilidade da fila atual (preserva A B A) -->
+        <div class="connect-card" id="downloads-availability-report">
+          <div class="integration-toolbar">
+            <div>
+              <h3>Relatório de disponibilidade da fila (${report.queue.totalOccurrences})</h3>
+              <p class="sync-note">
+                Preserva a ordem e repetições (A, B, A): ${report.queue.offlineReadyOccurrences} pronta(s) offline, ${report.queue.sessionOnlyOccurrences} somente nesta sessão e ${report.queue.unavailableOccurrences} indisponível(is).
+              </p>
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-downloads-request-play-offline" ${playOfflinePlan.playableCount === 0 ? 'disabled' : ''}>
+                Tocar somente offline (${playOfflinePlan.playableCount})
+              </button>
+            </div>
+          </div>
+          ${playOfflineConfirmHtml}
+          ${report.queue.occurrences.length === 0
+            ? '<div class="empty-state"><h3>Fila vazia</h3><p>Adicione músicas locais ou toque uma cópia offline salva abaixo para preencher o relatório de viagem.</p></div>'
+            : `<ul class="downloads-batch-list">
+                ${report.queue.occurrences.map((occ) => {
+                  const st = availMeta(occ.status);
+                  return `
+                    <li class="integration-entry-row">
+                      <div class="integration-entry-main">
+                        <div class="integration-entry-title">${occ.index + 1}. ${escapeHtml(occ.title)}</div>
+                        <div class="integration-entry-sub">${escapeHtml(occ.artist)}${occ.sizeBytes ? ` · ${formatBytesPt(occ.sizeBytes)}` : ''}</div>
+                      </div>
+                      <span class="match-badge ${st.cls}">${escapeHtml(st.label)}</span>
+                    </li>
+                  `;
+                }).join('')}
+              </ul>`}
+        </div>
+
+        <!-- Cópias gerenciadas no IndexedDB deste escopo -->
+        <div class="connect-card">
+          <div class="integration-toolbar">
+            <div>
+              <h3>Cópias gerenciadas no IndexedDB (${managedCopies.length})</h3>
+              <p class="sync-note">
+                Disponíveis após reiniciar o navegador sem reabrir arquivos. Somente cópias gerenciadas pelo Ouvira neste escopo podem ser removidas após confirmação.
+              </p>
+            </div>
+            ${report.managedCopiesCount > 0
+              ? '<button type="button" class="btn btn-danger btn-sm" id="btn-downloads-request-clear-all">Remover cópias deste escopo</button>'
+              : ''}
+          </div>
+          ${clearAllConfirmHtml}
+          ${managedCopies.length === 0
+            ? `<div class="empty-state">
+                 <h3>${report.managedCopiesCount === 0 ? 'Nenhuma cópia offline salva neste escopo' : 'Nenhuma cópia encontrada na busca'}</h3>
+                 <p>${report.managedCopiesCount === 0 ? 'Autorize as cópias no IndexedDB e baixe arquivos locais já escolhidos para ouvi-los mesmo após reiniciar.' : 'Limpe ou ajuste a busca sem acentos acima.'}</p>
+               </div>`
+            : `<ul class="integration-entry-list">
+                ${managedCopies.map((copy) => {
+                  const confirmRow = this.downloadsRemoveConfirmId === copy.recordingId;
+                  return `
+                    <li class="integration-entry-row" style="flex-direction:column;align-items:stretch;gap:10px">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                        <div class="integration-entry-main">
+                          <div class="integration-entry-title">${escapeHtml(copy.title)}</div>
+                          <div class="integration-entry-sub">${escapeHtml(copy.artist)} · ${escapeHtml(copy.album)} · ${formatBytesPt(copy.sizeBytes)}${copy.durationMs ? ` · ${escapeHtml(millisText(copy.durationMs))}` : ''}</div>
+                        </div>
+                        <div class="integration-entry-actions">
+                          <span class="offline-pill">Gerenciada</span>
+                          <button type="button" class="btn btn-primary btn-sm" data-play-offline-rec="${escapeHtml(copy.recordingId)}">Tocar offline</button>
+                          <button type="button" class="btn btn-danger btn-sm" data-request-remove-copy="${escapeHtml(copy.recordingId)}">Remover cópia</button>
+                        </div>
+                      </div>
+                      ${confirmRow ? `
+                        <div id="downloads-remove-confirm" class="confirm-box" role="alertdialog" aria-label="Confirmar remoção de cópia gerenciada">
+                          <strong>Remover a cópia gerenciada de "${escapeHtml(copy.title)}"?</strong>
+                          <p class="sync-note">Apenas esta cópia do Ouvira no IndexedDB em ${escapeHtml(scope.label)} será removida. O arquivo original no seu aparelho não é alterado.</p>
+                          <div class="action-row">
+                            <button type="button" class="btn btn-danger btn-sm" id="btn-downloads-confirm-remove" data-confirm-remove-rec="${escapeHtml(copy.recordingId)}">Confirmar remoção</button>
+                            <button type="button" class="btn btn-sm" id="btn-downloads-cancel-remove">Cancelar</button>
+                          </div>
+                        </div>
+                      ` : ''}
+                    </li>
+                  `;
+                }).join('')}
+              </ul>`}
+        </div>
+      </div>
+    `;
+
+    const currentScopeId = scope.scopeId;
+
+    // Eventos de consentimento
+    document.getElementById('btn-downloads-request-consent')?.addEventListener('click', () => {
+      this.downloadsConsentConfirmOpen = true;
+      this.downloadsRevokeConfirmOpen = false;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-cancel-consent')?.addEventListener('click', () => {
+      this.downloadsConsentConfirmOpen = false;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-confirm-consent')?.addEventListener('click', async () => {
+      try {
+        this.offlineDownloads.grantConsent({ confirmed: true, expectedScopeId: currentScopeId });
+        this.downloadsConsentConfirmOpen = false;
+        this.downloadsNote = `Consentimento offline ativado em ${scope.label}.`;
+        this.toast(this.downloadsNote);
+        await this.offlineDownloads.checkQuota();
+        this.renderView();
+      } catch (err) {
+        this.downloadsNote = err instanceof OfflineDownloadError ? err.message : 'Não foi possível ativar o consentimento.';
+        this.toast(this.downloadsNote);
+        this.renderView();
+      }
+    });
+
+    document.getElementById('btn-downloads-request-revoke')?.addEventListener('click', () => {
+      this.downloadsRevokeConfirmOpen = true;
+      this.downloadsConsentConfirmOpen = false;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-cancel-revoke')?.addEventListener('click', () => {
+      this.downloadsRevokeConfirmOpen = false;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-confirm-revoke')?.addEventListener('click', () => {
+      try {
+        this.offlineDownloads.revokeConsent({ confirmed: true, expectedScopeId: currentScopeId });
+        this.downloadsRevokeConfirmOpen = false;
+        this.downloadsNote = `Consentimento revogado em ${scope.label}.`;
+        this.toast(this.downloadsNote);
+        this.renderView();
+      } catch (err) {
+        this.toast(err instanceof OfflineDownloadError ? err.message : 'Não foi possível revogar o consentimento.');
+      }
+    });
+
+    // Verificação de cota e reavaliação
+    document.getElementById('btn-downloads-check-quota')?.addEventListener('click', async () => {
+      const q = await this.offlineDownloads.checkQuota();
+      this.downloadsNote = q.quotaBytes !== null
+        ? `Espaço verificado: ${formatBytesPt(q.usableForDownloadsBytes)} livres para downloads (${q.percentUsed}% usado).`
+        : `Uso gerenciado pelo Ouvira: ${formatBytesPt(q.managedBytes)} (cota do navegador indisponível).`;
+      this.toast(this.downloadsNote);
+      this.renderView();
+    });
+
+    document.getElementById('btn-downloads-reevaluate')?.addEventListener('click', async () => {
+      this.reevaluateIntegrations({ render: false });
+      const res = await this.reevaluateAlwaysOffline({ render: false, allowRetryFailed: false });
+      this.downloadsNote = res.queuedCount > 0
+        ? `Reavaliação concluiu ${res.queuedCount} cópia(s) das listas Sempre offline.`
+        : 'Listas Sempre offline reavaliadas: nenhuma cópia pendente nova.';
+      this.toast(this.downloadsNote);
+      this.renderView();
+    });
+
+    document.getElementById('btn-downloads-open-integrations')?.addEventListener('click', () => {
+      this.navigateTo('integrations');
+    });
+
+    // Lotes rápidos (fila, biblioteca, listas sempre offline)
+    const runBatch = async (tracks, label, sourceKind = 'manual', playlistId = null) => {
+      try {
+        this.downloadsNote = '';
+        await this.offlineDownloads.enqueueTracks(tracks, {
+          label,
+          expectedScopeId: currentScopeId,
+          sourceKind,
+          playlistId,
+        });
+        this.reconcileLibraryWithOfflineCopies();
+        this.renderView();
+      } catch (err) {
+        this.downloadsNote = err instanceof OfflineDownloadError ? err.message : 'Não foi possível iniciar o lote de downloads.';
+        this.toast(this.downloadsNote);
+        this.renderView();
+      }
+    };
+
+    document.getElementById('btn-downloads-queue')?.addEventListener('click', () => {
+      runBatch(report.queue.downloadCandidates, 'Fila atual (Modo Viagem 2.0)', 'queue');
+    });
+    document.getElementById('btn-downloads-library')?.addEventListener('click', () => {
+      runBatch(report.sessionOnlyLibraryTracks, 'Biblioteca aberta (Modo Viagem 2.0)', 'library');
+    });
+    document.getElementById('btn-downloads-always-offline-run')?.addEventListener('click', () => {
+      runBatch(report.alwaysOfflinePendingDownloadTracks, 'Listas Sempre offline', 'always_offline_playlist');
+    });
+
+    // Controles do lote: pausar, continuar, cancelar, repetir falhas, limpar resumo
+    document.getElementById('btn-downloads-pause')?.addEventListener('click', () => {
+      this.offlineDownloads.pauseBatch();
+      this.toast('Lote de downloads pausado.');
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-resume')?.addEventListener('click', async () => {
+      try {
+        await this.offlineDownloads.resumeBatch({ expectedScopeId: currentScopeId });
+        this.reconcileLibraryWithOfflineCopies();
+        this.renderView();
+      } catch (err) {
+        this.toast(err instanceof OfflineDownloadError ? err.message : 'Não foi possível continuar o lote.');
+      }
+    });
+    document.getElementById('btn-downloads-cancel')?.addEventListener('click', () => {
+      this.offlineDownloads.cancelBatch();
+      this.toast('Lote de downloads cancelado.');
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-retry')?.addEventListener('click', async () => {
+      try {
+        const res = await this.offlineDownloads.retryFailed({
+          libraryById: this.byRecordingId,
+          expectedScopeId: currentScopeId,
+        });
+        if (!res.ok) {
+          this.toast('Reabra os arquivos locais ausentes para repetir as falhas.');
+        }
+        this.reconcileLibraryWithOfflineCopies();
+        this.renderView();
+      } catch (err) {
+        this.toast(err instanceof OfflineDownloadError ? err.message : 'Não foi possível repetir as falhas.');
+      }
+    });
+    document.getElementById('btn-downloads-clear-batch')?.addEventListener('click', () => {
+      this.offlineDownloads.clearBatchSummary();
+      this.renderView();
+    });
+
+    // Listas importadas Sempre offline
+    this.el.viewContent.querySelectorAll('[data-dl-playlist]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pl = report.playlists.find((p) => p.id === btn.dataset.dlPlaylist);
+        if (pl && pl.downloadCandidates.length) {
+          runBatch(pl.downloadCandidates, `Playlist "${pl.name}"`, 'playlist', pl.id);
+        }
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-toggle-always-offline]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pl = report.playlists.find((p) => p.id === btn.dataset.toggleAlwaysOffline);
+        if (!pl) return;
+        if (!pl.alwaysOffline && !consentGranted) {
+          this.downloadsConsentConfirmOpen = true;
+          this.downloadsNote = 'Autorize primeiro as cópias no IndexedDB para ativar Sempre offline.';
+          this.renderView();
+          return;
+        }
+        this.downloadsPlaylistConfirm = {
+          playlistId: pl.id,
+          name: pl.name,
+          enable: !pl.alwaysOffline,
+        };
+        this.renderView();
+      });
+    });
+
+    document.getElementById('btn-downloads-cancel-playlist-rule')?.addEventListener('click', () => {
+      this.downloadsPlaylistConfirm = null;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-confirm-playlist-rule')?.addEventListener('click', async () => {
+      const pending = this.downloadsPlaylistConfirm;
+      if (!pending) return;
+      try {
+        this.offlineDownloads.setPlaylistAlwaysOffline(
+          { id: pending.playlistId, name: pending.name },
+          pending.enable,
+          { confirmed: true, expectedScopeId: currentScopeId },
+        );
+        this.downloadsPlaylistConfirm = null;
+        this.downloadsNote = pending.enable
+          ? `Playlist "${pending.name}" marcada como Sempre offline em ${scope.label}.`
+          : `Regra Sempre offline desativada para "${pending.name}".`;
+        this.toast(this.downloadsNote);
+        if (pending.enable) {
+          await this.reevaluateAlwaysOffline({ render: false });
+        }
+        this.renderView();
+      } catch (err) {
+        this.downloadsNote = err instanceof OfflineDownloadError ? err.message : 'Não foi possível salvar a regra da playlist.';
+        this.toast(this.downloadsNote);
+        this.renderView();
+      }
+    });
+
+    // Tocar somente offline (confirmado, preservando fila anterior e A B A)
+    document.getElementById('btn-downloads-request-play-offline')?.addEventListener('click', () => {
+      this.downloadsPlayOfflineConfirmOpen = true;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-cancel-play-offline')?.addEventListener('click', () => {
+      this.downloadsPlayOfflineConfirmOpen = false;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-confirm-play-offline')?.addEventListener('click', async () => {
+      const res = applyConfirmedOfflinePlayback(this.queue, playOfflinePlan, {
+        confirmed: true,
+        trackToQueueItem: (t) => this.trackToQueueItem(t),
+      });
+      this.downloadsPlayOfflineConfirmOpen = false;
+      if (!res.ok) {
+        this.toast('Nenhuma cópia offline disponível na fila atual.');
+        this.renderView();
+        return;
+      }
+      await this.loadCurrentTrack({ autoplay: true });
+      this.persistCheckpoint(true);
+      this.pushConnectState(true);
+      this.updateBadges();
+      this.toast(
+        res.preservedPreviousQueue
+          ? `Tocando ${res.appliedCount} ocorrência(s) offline. Fila anterior preservada em Sessões e retomada.`
+          : `Tocando ${res.appliedCount} ocorrência(s) offline.`,
+      );
+      this.renderView();
+    });
+
+    // Reproduzir cópia offline diretamente do IndexedDB (funciona após reinício sem reabrir arquivos)
+    this.el.viewContent.querySelectorAll('[data-play-offline-rec]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const recId = btn.dataset.playOfflineRec;
+        this.reconcileLibraryWithOfflineCopies();
+        const track = this.byRecordingId.get(recId);
+        if (!track) return;
+        this.queue.setQueue([this.trackToQueueItem(track)], 0, {
+          saveCurrentLabel: this.queue.queue.length > 0 ? 'Antes de tocar cópia offline' : null,
+        });
+        await this.loadCurrentTrack({ autoplay: true });
+        this.persistCheckpoint(true);
+        this.pushConnectState(true);
+        this.toast(`Tocando cópia offline "${track.title}".`);
+      });
+    });
+
+    // Remoção individual (somente cópias gerenciadas após confirmação)
+    this.el.viewContent.querySelectorAll('[data-request-remove-copy]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.downloadsRemoveConfirmId = btn.dataset.requestRemoveCopy;
+        this.downloadsClearAllConfirmOpen = false;
+        this.renderView();
+      });
+    });
+    document.getElementById('btn-downloads-cancel-remove')?.addEventListener('click', () => {
+      this.downloadsRemoveConfirmId = null;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-confirm-remove')?.addEventListener('click', async (e) => {
+      const recId = e.currentTarget.dataset.confirmRemoveRec;
+      try {
+        const wasCurrentOffline = this.currentPlaybackFromOffline && this.queue.current?.recordingId === recId;
+        await this.offlineDownloads.removeManagedCopy(recId, {
+          confirmed: true,
+          expectedScopeId: currentScopeId,
+        });
+        if (wasCurrentOffline) {
+          this.audio.clear();
+          this.currentPlaybackFromOffline = false;
+          this.currentPlaybackScopeId = null;
+          this.playbackStatus = 'idle';
+        }
+        this.downloadsRemoveConfirmId = null;
+        this.reconcileLibraryWithOfflineCopies();
+        this.reevaluateIntegrations({ render: false });
+        this.downloadsNote = 'Cópia gerenciada removida do IndexedDB. O arquivo original não foi alterado.';
+        this.toast(this.downloadsNote);
+        this.renderAll();
+      } catch (err) {
+        this.toast(err instanceof OfflineDownloadError ? err.message : 'Não foi possível remover a cópia.');
+      }
+    });
+
+    // Remoção de todas as cópias gerenciadas do escopo ativo (após confirmação)
+    document.getElementById('btn-downloads-request-clear-all')?.addEventListener('click', () => {
+      this.downloadsClearAllConfirmOpen = true;
+      this.downloadsRemoveConfirmId = null;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-cancel-clear-all')?.addEventListener('click', () => {
+      this.downloadsClearAllConfirmOpen = false;
+      this.renderView();
+    });
+    document.getElementById('btn-downloads-confirm-clear-all')?.addEventListener('click', async () => {
+      try {
+        const res = await this.offlineDownloads.removeAllManagedCopies({
+          confirmed: true,
+          expectedScopeId: currentScopeId,
+        });
+        if (this.currentPlaybackFromOffline) {
+          this.audio.clear();
+          this.currentPlaybackFromOffline = false;
+          this.currentPlaybackScopeId = null;
+          this.playbackStatus = 'idle';
+        }
+        this.downloadsClearAllConfirmOpen = false;
+        this.reconcileLibraryWithOfflineCopies();
+        this.reevaluateIntegrations({ render: false });
+        this.downloadsNote = `${res.removedCount} cópia(s) gerenciada(s) removida(s) de ${scope.label}.`;
+        this.toast(this.downloadsNote);
+        this.renderAll();
+      } catch (err) {
+        this.toast(err instanceof OfflineDownloadError ? err.message : 'Não foi possível limpar as cópias deste escopo.');
+      }
     });
   }
 

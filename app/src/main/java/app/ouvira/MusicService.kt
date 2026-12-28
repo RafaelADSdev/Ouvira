@@ -105,7 +105,9 @@ class MusicService:MediaLibraryService(),Player.Listener {
             val id=app.library.value.byId[requested]?.id ?: requested
             val song=runBlocking { app.dao.find(id) } ?: throw IOException()
             if(!app.permits(song))throw IOException("Acesso revogado")
+            val local=app.travelPlaybackUri(spec.uri,song)
             when {
+                local!=null -> spec.withUri(local)
                 song.offline && app.files.readable(song.local) -> spec.withUri(Uri.parse(song.local))
                 song.hidden || song.trashed || !song.cloud -> throw IOException("Arquivo indisponível")
                 song.remote.startsWith("content:") -> spec.withUri(Uri.parse(song.remote))
@@ -215,7 +217,8 @@ class MusicService:MediaLibraryService(),Player.Listener {
         if(!ready) return
         val ids=List(main.mediaItemCount){main.getMediaItemAt(it).mediaId}
         checkpoints.trySend(Checkpoint(ids=ids,current=main.currentMediaItemIndex.coerceAtLeast(0),
-            position=main.currentPosition.coerceAtLeast(0),shuffle=main.shuffleModeEnabled,repeat=main.repeatMode))
+            position=main.currentPosition.coerceAtLeast(0),shuffle=main.shuffleModeEnabled,repeat=main.repeatMode,
+            localOnlyIds=main.localQueueIds()))
         lastSave=System.currentTimeMillis()
     }
     private fun widget(){
@@ -260,11 +263,12 @@ class MusicService:MediaLibraryService(),Player.Listener {
         if(counted!=current && current.isNotBlank()){
             val id=current
             counted=id
+            val travel=main.currentMediaItem?.travelOwner!=null
             owner.launch {
                 app.dao.played(id,System.currentTimeMillis())
                 val song=app.dao.find(id) ?: return@launch
                 val o=app.readOptions()
-                if(o.onPlay && o.target.isNotBlank() && song.cloud && !song.fresh) app.queue(listOf(song))
+                if(!travel && o.onPlay && o.target.isNotBlank() && song.cloud && !song.fresh) app.queue(listOf(song))
             }
         }
     }
@@ -311,6 +315,12 @@ class MusicService:MediaLibraryService(),Player.Listener {
         owner.launch {
             yield()
             if(current!=id || main.playerError==null) return@launch
+            if(main.currentMediaItem?.travelOwner!=null) {
+                main.pause()
+                state.notice.value="Cópia local indisponível. Atualize o Modo Viagem."
+                app.notices.emit(state.notice.value)
+                return@launch
+            }
             val song=app.dao.find(id)
             if(song==null || !song.cloud || app.online() || !wanted) {
                 main.pause()

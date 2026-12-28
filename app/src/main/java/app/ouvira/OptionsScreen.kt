@@ -45,11 +45,11 @@ import kotlinx.coroutines.flow.first
 }
 @Composable fun OptionsScreen(vm:LibraryModel,page:String,o:Options,rows:List<Song>){
     Column {
-        Top(when(page){ "sources"->"Pastas e contas";"downloads"->"Downloads";"car"->"Android Auto";else->"Configurações" }){vm.back()}
+        Top(when(page){ "sources"->"Pastas e contas";"downloadSettings"->"Ajustes de downloads";"car"->"Android Auto";else->"Configurações" }){vm.back()}
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=28.dp+LocalPlayerInset.current)) {
             when(page){
                 "sources"->Sources(vm,o)
-                "downloads"->Downloads(vm,o,rows)
+                "downloadSettings"->DownloadSettings(vm,o,rows)
                 "car"->CarOptions(vm,o)
                 else->Preferences(vm,o)
             }
@@ -59,7 +59,7 @@ import kotlinx.coroutines.flow.first
 @Composable private fun Preferences(vm:LibraryModel,o:Options){
     val app=vm.app
     ItemRow(I.FolderOpen,"Pastas e contas","Celular e Google Drive"){vm.go("sources")}
-    ItemRow(I.DownloadForOffline,"Downloads","Pasta de destino e sincronização"){vm.go("downloads")}
+    ItemRow(I.DownloadForOffline,"Downloads","Fila, pasta e Modo Viagem"){vm.go("downloads")}
     ItemRow(I.DirectionsCar,"Android Auto","Abas da biblioteca e acesso pelo carro"){vm.go("car")}
     Heading("Biblioteca")
     ItemRow(I.Palette,"Tema",skinName(o.skin)){vm.show("theme")}
@@ -132,22 +132,12 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
             modifier=Modifier.padding(bottom=LocalPlayerInset.current).padding(20.dp).fillMaxWidth().heightIn(min=52.dp)){Text("Usar esta pasta e suas subpastas")}
     }
 }
-@Composable private fun Downloads(vm:LibraryModel,o:Options,rows:List<Song>){
+@Composable private fun DownloadSettings(vm:LibraryModel,o:Options,rows:List<Song>){
     val app=vm.app
     val sources by vm.sources.collectAsStateWithLifecycle()
-    val transfers by vm.jobs.collectAsStateWithLifecycle()
-    val progress by app.progress.collectAsStateWithLifecycle()
     val a=LocalActions.current
     val location=remember(o.target){o.target.takeIf {it.isNotEmpty()}?.let {Uri.parse(it).lastPathSegment?.substringAfter(':')} ?: "Escolher no celular"}
     ItemRow(I.FolderOpen,"Pasta de destino",location,click=a.target)
-    if(vm.importingAudio) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-        Label("Recebendo e verificando o áudio…",14,muted,modifier=Modifier.padding(20.dp))
-    } else ItemRow(I.Link,"Importar por link","Arquivo de áudio próprio ou autorizado"){
-        vm.selectingTarget=false
-        vm.linkDraft=""
-    }
-    DirectImport(vm,o)
     Toggle(I.Wifi,"Só em rede sem franquia","Aguardar Wi-Fi ou rede sem limite de dados",o.wifi){
         vm.task {app.change {it.copy(wifi=!it.wifi)}.join();app.transfers(!o.wifi,true)}
     }
@@ -170,21 +160,6 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
     ItemRow(I.Refresh,"Atualizar agora",highlight=true){vm.task {app.files.sync();vm.message("Biblioteca atualizada.")}}
     if(o.delete==DeleteRule.ASK)rows.filter {it.trashed && it.managed}.forEach { s->
         ItemRow(I.DeleteOutline,s.title,"Na lixeira do Drive. Revisar cópia local."){vm.panel=Panel("deleteCopy",s.id)}
-    }
-    Heading("Fila de downloads")
-    if(transfers.isEmpty())Label("Nenhum download pendente",14,muted,modifier=Modifier.padding(20.dp))
-    val index=remember(rows){rows.associateBy {it.id}}
-    transfers.forEach { job->
-        val percent=progress?.takeIf {it.first==job.id}?.second
-        val s=index[job.id]
-        val desc=when {job.error!=""->job.error+" Toque para tentar novamente."
-            percent!=null && percent>=0->"$percent%"
-            percent!=null->"Baixando…"
-            else->"Aguardando"}
-        ItemRow(if(job.error=="")I.Downloading else I.Refresh,s?.title ?: "Arquivo",desc,
-            tail={Action(I.Close,"Cancelar download"){vm.task {vm.dao.cancel(job.id)}}}){
-            if(s!=null && job.error!="")vm.trip(listOf(s))
-        }
     }
 }
 

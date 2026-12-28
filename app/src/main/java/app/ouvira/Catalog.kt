@@ -31,7 +31,8 @@ data class Source(@PrimaryKey val id:String, val name:String, val driveId:String
 data class Mix(@PrimaryKey val name:String, val ids:List<String> = emptyList())
 @Entity(tableName="checkpoint")
 data class Checkpoint(@PrimaryKey val key:Int = 1, val ids:List<String>, val current:Int,
-                      val position:Long, val shuffle:Boolean, val repeat:Int)
+                      val position:Long, val shuffle:Boolean, val repeat:Int,
+                      @ColumnInfo(defaultValue="''") val localOnlyIds:List<String> = emptyList())
 @Entity(tableName="saved_sessions")
 data class SavedSession(@PrimaryKey val id:String,val name:String,val savedAt:Long,
                         @Embedded val queue:Checkpoint)
@@ -72,16 +73,38 @@ interface LibraryDao {
     @Query("SELECT * FROM saved_sessions ORDER BY savedAt DESC, id") fun sessions():Flow<List<SavedSession>>
     @Upsert suspend fun saveSession(row:SavedSession)
     @Query("DELETE FROM saved_sessions WHERE id=:id") suspend fun forgetSession(id:String)
-    @Query("SELECT * FROM transfers ORDER BY created") fun transfers():Flow<List<Transfer>>
+    @Query("SELECT * FROM transfers WHERE error!='$TRANSFER_CANCELED' ORDER BY created") fun transfers():Flow<List<Transfer>>
     @Query("SELECT * FROM transfers WHERE error='' ORDER BY created LIMIT 1") suspend fun next():Transfer?
+    @Query("SELECT * FROM transfers ORDER BY created") suspend fun allJobs():List<Transfer>
+    @Insert(onConflict=OnConflictStrategy.IGNORE) suspend fun addJobs(rows:List<Transfer>):List<Long>
+    @Query("UPDATE transfers SET error='',created=:at WHERE id=:id AND error!=''") suspend fun reviveJob(id:String,at:Long):Int
+    @Query("UPDATE transfers SET error=:state WHERE id IN (:ids)") suspend fun markJobs(ids:List<String>,state:String):Int
+    // Only an explicit request may restart a paused, failed or canceled row.
+    @Transaction suspend fun requestJobs(ids:List<String>,manual:Boolean,at:Long=System.currentTimeMillis()):Int {
+        val added=addJobs(ids.map { Transfer(it,created=at) })
+        var changed=0
+        ids.forEachIndexed { i,id -> changed+=if(added[i]!=-1L) 1 else if(manual) reviveJob(id,at) else 0 }
+        return changed
+    }
+    // The state check and the new copy share a transaction. A pause or cancel therefore
+    // either wins, and nothing is saved, or finds the download already finished.
+    @Transaction suspend fun commitDownload(id:String,uri:String,revision:String,checksum:Long,allowed:(Song)->Boolean):Song? {
+        if(requested(id)==0) return null
+        val song=find(id) ?: return null
+        if(song.revision!=revision || song.trashed || song.hidden || !allowed(song)) return null
+        copyAt(id,uri,revision,true,checksum)
+        cancel(id)
+        return find(id)
+    }
     @Upsert suspend fun save(s:Source)
     @Upsert suspend fun save(s:Song)
     @Upsert suspend fun save(m:Mix)
     @Upsert suspend fun save(q:Checkpoint)
     @Upsert suspend fun enqueue(t:List<Transfer>)
     @Query("DELETE FROM transfers WHERE id=:id") suspend fun cancel(id:String)
-    @Query("SELECT COUNT(*) FROM transfers WHERE id=:id") suspend fun requested(id:String):Int
-    @Query("UPDATE transfers SET error=:message WHERE id=:id") suspend fun failed(id:String,message:String)
+    @Query("DELETE FROM transfers WHERE id=:id AND error=''") suspend fun discardJob(id:String)
+    @Query("SELECT COUNT(*) FROM transfers WHERE id=:id AND error=''") suspend fun requested(id:String):Int
+    @Query("UPDATE transfers SET error=:message WHERE id=:id AND error=''") suspend fun failed(id:String,message:String)
     @Query("UPDATE songs SET count=count+1, played=:at WHERE id=:id") suspend fun played(id:String,at:Long)
     @Query("UPDATE songs SET favorite=:value WHERE id IN (:ids)") suspend fun setFavorite(ids:List<String>,value:Boolean)
     @Transaction suspend fun like(id:String) {
@@ -122,7 +145,7 @@ interface LibraryDao {
 }
 
 @Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class, SavedSession::class],
-    version=3,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3)],exportSchema=true)
+    version=4,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3),AutoMigration(from=3,to=4)],exportSchema=true)
 @TypeConverters(IdConverter::class)
 abstract class LibraryDb: RoomDatabase() { abstract fun dao():LibraryDao }
 
@@ -195,6 +218,7 @@ class Ouvira: Application(), androidx.work.Configuration.Provider {
     val covers get()=profiles.active.coverDirectory.apply { mkdirs() }
     override fun onCreate() {
         super.onCreate()
+        profiles.active.startTravel()
         scope.launch { readOptions(); scheduleSync() }
     }
 }

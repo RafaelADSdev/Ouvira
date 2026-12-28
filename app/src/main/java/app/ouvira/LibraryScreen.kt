@@ -186,7 +186,10 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
                 Action(I.DeleteOutline,"Excluir playlist"){vm.show("deleteList")}
         }
         LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(top=8.dp,bottom=18.dp+LocalPlayerInset.current)){
-            if(vm.tab==Section.LISTS && selection==null)item { ItemRow(I.PlaylistAdd,"Importar e revisar playlists"){vm.go("imports")} }
+            if(vm.tab==Section.LISTS && selection==null)item {
+                ItemRow(I.PlaylistAdd,"Importar e revisar playlists"){vm.go("imports")}
+                ItemRow(I.Luggage,"Modo Viagem 2.0","Playlists sempre offline"){vm.go("travel")}
+            }
             if(vm.tab==Section.LISTS && selection==null)item { ItemRow(I.Add,"Nova playlist",highlight=true){vm.show("newList")} }
             if(vm.tab==Section.FOLDERS && selection==null)item { ItemRow(I.CreateNewFolder,"Gerenciar pastas",highlight=true){vm.go("sources")} }
             if(selection!=null && tracks.isNotEmpty())item { TripRow(vm,tracks) }

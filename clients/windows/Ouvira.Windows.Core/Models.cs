@@ -46,6 +46,16 @@ public sealed class LocalTrack
     public string? FilePath { get; set; }
 
     [JsonIgnore]
+    public bool HasOfflineCopy { get; set; }
+
+    // Nunca trafega pelo Connect (privacidade de caminhos locais).
+    [JsonIgnore]
+    public string? OfflineCopyPath { get; set; }
+
+    [JsonIgnore]
+    public bool IsOfflineOnlyEntry { get; set; }
+
+    [JsonIgnore]
     public List<LyricLine> Lyrics { get; set; } = [];
 }
 

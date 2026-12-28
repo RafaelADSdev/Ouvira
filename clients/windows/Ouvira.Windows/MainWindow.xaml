@@ -1,7 +1,7 @@
 <Window x:Class="Ouvira.Windows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Ouvira · Windows 0.2.6"
+        Title="Ouvira · Windows 0.3.0"
         Width="1240" Height="780"
         MinWidth="960" MinHeight="640"
         WindowStartupLocation="CenterScreen"
@@ -31,7 +31,7 @@
           </Border>
           <StackPanel Margin="12,1,0,0" VerticalAlignment="Center">
             <TextBlock Text="Ouvira" FontSize="22" FontWeight="ExtraBold" Foreground="{DynamicResource TextMain}"/>
-            <TextBlock Text="Windows 0.2.6 · Local" FontSize="11.5" Foreground="{DynamicResource TextDim}"/>
+            <TextBlock Text="Windows 0.3.0 · Local" FontSize="11.5" Foreground="{DynamicResource TextDim}"/>
           </StackPanel>
         </StackPanel>
 
@@ -40,6 +40,7 @@
           <Button x:Name="NavSongs" Content="Músicas" Style="{StaticResource PrimaryButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="songs"/>
           <Button x:Name="NavFavorites" Content="Favoritas" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="favorites"/>
           <Button x:Name="NavSources" Content="Fontes e nuvem" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="sources"/>
+          <Button x:Name="NavDownloads" Content="Downloads e viagem" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="downloads"/>
           <Button x:Name="NavQueue" Content="Fila atual" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="queue"/>
           <Button x:Name="NavSessions" Content="Sessões e retomada" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="sessions"/>
           <Button x:Name="NavReplay" Content="Estatísticas / Replay" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="replay"/>
@@ -103,7 +104,8 @@
             <Button Content="Tocar selecionada" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="BtnPlaySelectedTrack_Click"/>
             <Button Content="Tocar a seguir" Style="{StaticResource OuviraButton}" Margin="0,0,8,0" Click="BtnPlayNextSelected_Click"/>
             <Button Content="+ Adicionar à fila" Style="{StaticResource OuviraButton}" Margin="0,0,8,0" Click="BtnAppendSelected_Click"/>
-            <Button Content="★ Favoritar" Style="{StaticResource OuviraButton}" Click="BtnToggleFavoriteSelected_Click"/>
+            <Button Content="★ Favoritar" Style="{StaticResource OuviraButton}" Margin="0,0,8,0" Click="BtnToggleFavoriteSelected_Click"/>
+            <Button Content="↓ Baixar offline" Style="{StaticResource OuviraButton}" Click="BtnDownloadSelected_Click" ToolTip="Copia a faixa selecionada para o diretório offline privado com consentimento"/>
           </StackPanel>
           <ListBox x:Name="LibraryList" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextMain}"
                    MouseDoubleClick="LibraryList_DoubleClick" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -149,6 +151,120 @@
               </DockPanel>
               <TextBlock Text="Remover aqui apenas retira o atalho da biblioteca do Ouvira; os arquivos originais nunca são apagados." FontSize="12" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,8"/>
               <ListBox x:Name="KnownFoldersList" Height="140" Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" Foreground="{DynamicResource TextMain}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Pastas adicionadas"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Painel 1C: Downloads e Modo Viagem 2.0 (0.3.0) -->
+      <ScrollViewer Grid.Row="2" x:Name="DownloadsPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+          <!-- 1. Resumo real de disponibilidade, consentimento e espaço -->
+          <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="20" Padding="18" Margin="0,0,0,14">
+            <StackPanel>
+              <DockPanel>
+                <TextBlock Text="Downloads e Modo Viagem 2.0" FontSize="16" FontWeight="Bold"/>
+                <TextBlock x:Name="DownloadsConsentBadge" Text="● Consentimento pendente" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextDim}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+              </DockPanel>
+              <TextBlock x:Name="DownloadsScopeText" Text="Escopo ativo: Visitante local" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,6,0,4" TextWrapping="Wrap"/>
+              <TextBlock Text="Copia apenas arquivos próprios já selecionados localmente para a pasta privada do Ouvira neste PC, isolada por escopo (visitante, conta ou perfil). Nenhum áudio é baixado da internet, arquivos somente na nuvem aguardam disponibilização no provedor e originais nunca são apagados." FontSize="12" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+              <UniformGrid Columns="4" Margin="0,0,0,12">
+                <Border Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="14" Padding="12" Margin="0,0,6,0">
+                  <StackPanel>
+                    <TextBlock Text="PRONTAS OFFLINE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDim}"/>
+                    <TextBlock x:Name="DlStatReadyText" Text="0" FontSize="20" FontWeight="ExtraBold" Foreground="{DynamicResource OkBrush}" Margin="0,2,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="14" Padding="12" Margin="3,0,3,0">
+                  <StackPanel>
+                    <TextBlock Text="ESPAÇO USADO" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDim}"/>
+                    <TextBlock x:Name="DlStatUsedText" Text="0 B" FontSize="18" FontWeight="ExtraBold" Foreground="{DynamicResource TextMain}" Margin="0,2,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="14" Padding="12" Margin="3,0,3,0">
+                  <StackPanel>
+                    <TextBlock Text="SEM ORIGINAL (OK)" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDim}"/>
+                    <TextBlock x:Name="DlStatOrphanOkText" Text="0" FontSize="20" FontWeight="ExtraBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,2,0,0"/>
+                  </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="14" Padding="12" Margin="6,0,0,0">
+                  <StackPanel>
+                    <TextBlock Text="FILA / FALHAS" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDim}"/>
+                    <TextBlock x:Name="DlStatQueueFailText" Text="0 / 0" FontSize="18" FontWeight="ExtraBold" Foreground="{DynamicResource TextMain}" Margin="0,2,0,0"/>
+                  </StackPanel>
+                </Border>
+              </UniformGrid>
+
+              <TextBlock x:Name="DownloadsDiskText" Text="Espaço livre: medindo..." FontSize="12" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+              <TextBlock x:Name="DownloadsDirText" Text="Pasta privada gerenciada: ..." FontSize="11.5" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+              <WrapPanel>
+                <Button x:Name="BtnDlGrantConsent" Content="Autorizar cópias offline" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" Click="BtnDlGrantConsent_Click"/>
+                <Button x:Name="BtnDlRevokeConsent" Content="Pausar/revogar autorização" Style="{StaticResource OuviraButton}" Margin="0,0,8,6" Click="BtnDlRevokeConsent_Click" Visibility="Collapsed"/>
+                <ComboBox x:Name="DlMarginBox" MinWidth="150" MinHeight="34" Margin="0,0,8,6" SelectionChanged="DlMarginBox_SelectionChanged" AutomationProperties.Name="Margem de segurança de disco">
+                  <ComboBoxItem Content="Margem: 256 MB" Tag="268435456"/>
+                  <ComboBoxItem Content="Margem: 512 MB" Tag="536870912" IsSelected="True"/>
+                  <ComboBoxItem Content="Margem: 1 GB" Tag="1073741824"/>
+                </ComboBox>
+                <Button Content="Verificar integridade (SHA-256)" Style="{StaticResource OuviraButton}" Margin="0,0,8,6" Click="BtnDlVerifyIntegrity_Click"/>
+                <Button Content="Atualizar resumo" Style="{StaticResource OuviraButton}" Margin="0,0,0,6" Click="BtnDlRefresh_Click"/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- 2. Fila de downloads locais e controles -->
+          <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="20" Padding="18" Margin="0,0,0,14">
+            <StackPanel>
+              <DockPanel Margin="0,0,0,6">
+                <TextBlock Text="Fila de cópias locais (atômica com SHA-256)" FontSize="16" FontWeight="Bold"/>
+                <TextBlock x:Name="DownloadsQueueStatePill" Text="● Parada" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextDim}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+              </DockPanel>
+              <ProgressBar x:Name="DownloadsProgressBar" Minimum="0" Maximum="100" Value="0" Height="8" Margin="0,2,0,6" Foreground="{DynamicResource AccentPrimary}" Background="{DynamicResource BgBase}"/>
+              <TextBlock x:Name="DownloadsProgressText" Text="Nenhuma cópia em andamento." FontSize="12" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+              <WrapPanel Margin="0,0,0,10">
+                <Button Content="Copiar biblioteca local" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" Click="BtnDlEnqueueLibrary_Click"/>
+                <Button x:Name="BtnDlPauseResume" Content="Pausar fila" Style="{StaticResource OuviraButton}" Margin="0,0,8,6" Click="BtnDlPauseResume_Click"/>
+                <Button Content="Repetir falhas" Style="{StaticResource OuviraButton}" Margin="0,0,8,6" Click="BtnDlRetryAll_Click"/>
+                <Button Content="Cancelar fila" Style="{StaticResource DangerButton}" Margin="0,0,8,6" Click="BtnDlCancelAll_Click"/>
+                <Button Content="Limpar concluídos" Style="{StaticResource OuviraButton}" Margin="0,0,0,6" Click="BtnDlClearFinished_Click"/>
+              </WrapPanel>
+
+              <ListBox x:Name="DownloadsQueueList" Height="165" Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" Foreground="{DynamicResource TextMain}" Margin="0,0,0,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Fila de downloads offline"/>
+              <WrapPanel>
+                <Button Content="Repetir item selecionado" Style="{StaticResource OuviraButton}" Margin="0,0,8,4" Click="BtnDlRetrySelected_Click"/>
+                <Button Content="Cancelar item selecionado" Style="{StaticResource DangerButton}" Margin="0,0,0,4" Click="BtnDlCancelSelected_Click"/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- 3. Playlists importadas com 'Sempre offline' -->
+          <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="20" Padding="18" Margin="0,0,0,14">
+            <StackPanel>
+              <DockPanel Margin="0,0,0,6">
+                <TextBlock Text="Playlists importadas (Sempre offline)" FontSize="16" FontWeight="Bold"/>
+                <Button DockPanel.Dock="Right" Content="Atualizar agora" Style="{StaticResource OuviraButton}" Padding="10,6" FontSize="12" Click="BtnDlReconcilePlaylists_Click"/>
+              </DockPanel>
+              <TextBlock Text="Ao ativar 'Sempre offline', novas faixas locais correspondentes da biblioteca entram automaticamente na fila sem loops. Repetições (A, B, A) e pendências são preservadas; placeholders na nuvem ficam aguardando o provedor." FontSize="12" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+              <ListBox x:Name="DownloadsPlaylistsList" Height="125" Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" Foreground="{DynamicResource TextMain}" Margin="0,0,0,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Playlists para Modo Viagem"/>
+              <WrapPanel>
+                <Button Content="Ativar / desativar Sempre offline" Style="{StaticResource PrimaryButton}" Click="BtnDlToggleAlwaysOffline_Click"/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- 4. Cópias gerenciadas neste dispositivo -->
+          <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="20" Padding="18">
+            <StackPanel>
+              <TextBlock Text="Cópias gerenciadas neste escopo" FontSize="16" FontWeight="Bold"/>
+              <TextBlock Text="Cópias prontas continuam tocáveis mesmo após reiniciar o app ou desconectar a pasta original. Remover aqui apaga exclusivamente a cópia privada do Ouvira — os arquivos originais nunca são tocados." FontSize="12" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+              <ListBox x:Name="DownloadsCopiesList" Height="165" Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" Foreground="{DynamicResource TextMain}" Margin="0,0,0,8" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Cópias offline gerenciadas"/>
+              <WrapPanel>
+                <Button Content="Tocar cópia offline" Style="{StaticResource PrimaryButton}" Margin="0,0,8,4" Click="BtnDlPlayCopy_Click"/>
+                <Button Content="Remover cópia gerenciada" Style="{StaticResource DangerButton}" Margin="0,0,8,4" Click="BtnDlRemoveCopy_Click"/>
+                <Button Content="Remover todas deste escopo" Style="{StaticResource DangerButton}" Margin="0,0,0,4" Click="BtnDlRemoveAllCopies_Click"/>
+              </WrapPanel>
             </StackPanel>
           </Border>
         </StackPanel>
@@ -383,7 +499,8 @@
               <WrapPanel Margin="0,0,0,8">
                 <Button x:Name="BtnImportPlayMatched" Content="Tocar correspondências locais" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" Click="BtnImportPlayMatched_Click" IsEnabled="False"/>
                 <Button x:Name="BtnImportRemovePlaylist" Content="Remover playlist" Style="{StaticResource DangerButton}" Margin="0,0,12,6" Click="BtnImportRemovePlaylist_Click" IsEnabled="False"/>
-                <CheckBox x:Name="ImportPendingOnlyCheck" Content="Somente pendentes" Foreground="{DynamicResource TextMain}" VerticalAlignment="Center" Margin="0,0,0,6" Click="ImportPendingOnlyCheck_Click"/>
+                <CheckBox x:Name="ImportPendingOnlyCheck" Content="Somente pendentes" Foreground="{DynamicResource TextMain}" VerticalAlignment="Center" Margin="0,0,14,6" Click="ImportPendingOnlyCheck_Click"/>
+                <CheckBox x:Name="ImportAlwaysOfflineCheck" Content="Sempre offline (Modo Viagem)" Foreground="{DynamicResource AccentPrimary}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,0,6" Click="ImportAlwaysOfflineCheck_Click" IsEnabled="False"/>
               </WrapPanel>
 
               <TextBlock x:Name="ImportPlaylistSummaryText" Text="Nenhuma playlist importada selecionada neste escopo." FontSize="12" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,6"/>
@@ -667,7 +784,7 @@
       </ScrollViewer>
 
       <!-- Barra de status -->
-      <TextBlock Grid.Row="3" x:Name="StatusFooter" Text="Pronto · Ouvira Windows 0.2.6" FontSize="12" Foreground="{DynamicResource TextDim}" Margin="4,10,0,0"/>
+      <TextBlock Grid.Row="3" x:Name="StatusFooter" Text="Pronto · Ouvira Windows 0.3.0" FontSize="12" Foreground="{DynamicResource TextDim}" Margin="4,10,0,0"/>
     </Grid>
 
     <!-- Painel Direito: Agora Tocando + Letras -->

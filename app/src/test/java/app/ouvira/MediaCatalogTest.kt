@@ -145,6 +145,8 @@ class MediaCatalogTest {
             app.packageName,123,android.os.Process.myUid(),1,1,true,Bundle.EMPTY,true)
         val session=service.get().onGetSession(controller)
         val updates=mutableMapOf<String,Int>()
+        var started=0
+        var finished=0
         val pages=mutableMapOf<String,List<String>>()
         val main=shadowOf(Looper.getMainLooper())
         fun await(description:String,done:()->Boolean) {
@@ -157,8 +159,10 @@ class MediaCatalogTest {
         }
         val connection=SessionBrowser.Builder(app,session.token).setListener(object:SessionBrowser.Listener {
             override fun onChildrenChanged(browser:SessionBrowser,parentId:String,itemCount:Int,params:LibraryParams?) {
+                started++
                 val response=browser.getChildren(parentId,0,100,null)
                 response.addListener({
+                    finished++
                     updates[parentId]=(updates[parentId] ?: 0)+1
                     pages[parentId]=response.get().value!!.map { it.mediaMetadata.title.toString() }
                 },app.mainExecutor)
@@ -166,9 +170,16 @@ class MediaCatalogTest {
         }).buildAsync()
         try {
             await("Connected") { connection.isDone && app.library.value.songs.size==1 }
+            // Room publishes on a worker. Drain the service's initial index callback
+            // on the main looper before subscribing to *subsequent* edits.
+            main.idle()
             val browser=connection.get()
             for(parent in listOf("LIBRARY","OFFLINE","LISTS")) browser.subscribe(parent,null)
             await("Initial car pages") { pages.size==3 }
+            // Finish the initial 300 ms notification window before measuring the delta.
+            main.idleFor(350,TimeUnit.MILLISECONDS)
+            main.idle()
+            await("Initial browser responses") { finished == started }
             assertTrue("Viagem" in pages.getValue("LISTS"))
             val previous=updates.getValue("OFFLINE")
             runBlocking(Dispatchers.IO) { app.dao.save(Mix("Nova",listOf("first"))) }
