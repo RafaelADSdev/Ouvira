@@ -4,12 +4,12 @@
 
 <br/>
 
-[![Versão](https://img.shields.io/badge/versão-0.1.8_piloto-BCA8FF?style=for-the-badge&labelColor=1B1925)](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.1.8)
+[![Versão](https://img.shields.io/badge/versão-0.1.9_piloto-BCA8FF?style=for-the-badge&labelColor=1B1925)](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.1.9)
 [![Android](https://img.shields.io/badge/Android-8.0%2B_(API_26–36)-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-BOM_2026.06-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Media3](https://img.shields.io/badge/Media3-1.9.1-FF6F00?style=for-the-badge&labelColor=1B1925)](app/src/main/java/app/ouvira/MusicService.kt)
-[![Testes](https://img.shields.io/badge/Testes-55%2F55_passando-22C55E?style=for-the-badge&labelColor=1B1925)](#-qualidade-e-status-dos-testes)
+[![Testes](https://img.shields.io/badge/Testes-61%2F61_passando-22C55E?style=for-the-badge&labelColor=1B1925)](#-qualidade-e-status-dos-testes)
 
 <p align="center">
   <strong>Player de música nativo para Android</strong> com design elegante inspirado no Samsung Music / One UI,<br/>
@@ -21,9 +21,9 @@
 
 </div>
 
-**[Baixar o APK 0.1.8 para Android](https://github.com/RafaelADSdev/Ouvira/releases/download/v0.1.8/Ouvira-0.1.8.apk)** · [Todos os arquivos e somas SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.1.8)
+**[Baixar o APK 0.1.9 para Android](https://github.com/RafaelADSdev/Ouvira/releases/download/v0.1.9/Ouvira-0.1.9.apk)** · [Todos os arquivos e somas SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.1.9)
 
-O piloto **0.1.8** corrige as faixas que apareciam em dobro depois de um download do Drive. Ao reconhecer a mesma gravação, o Ouvira mostra uma única faixa e dá preferência à cópia offline, tanto no celular quanto no [Android Auto](#abrir-o-ouvira-no-android-auto). As playlists, os favoritos e a posição na fila são preservados.
+O piloto **0.1.9** traz [novos atalhos para o Android Auto](#abrir-o-ouvira-no-android-auto). Ao alternar entre Início, Playlists, Biblioteca e Offline, o Ouvira reaproveita as páginas já carregadas enquanto o conteúdo continua igual. O app também mantém a correção que agrupa uma música do Drive e sua cópia offline.
 
 Instale o APK sobre a versão anterior para manter a biblioteca. A sincronização de pastas do Drive está em teste com contas convidadas. Qualquer pessoa pode usar músicas locais e escolher arquivos pelo seletor do Android.
 
@@ -178,7 +178,7 @@ Ouvira/
 │       │   │   ├── Drive.kt             # OAuth Android + listagem paginada da API do Google Drive
 │       │   │   ├── Transfers.kt         # Fila de downloads, verificação de integridade e WorkManager
 │       │   │   ├── MusicService.kt      # ExoPlayer, SimpleCache, crossfade, equalizer, checkpoint
-│       │   │   ├── MediaCatalog.kt      # Acesso à sessão, busca e resolução de MediaItems
+│       │   │   ├── MediaCatalog.kt      # Acesso à sessão, cache das abas, busca e seleção
 │       │   │   ├── CarLibrary.kt        # Abas, coleções e filas do Android Auto
 │       │   │   ├── LibraryScreen.kt     # Tela principal, abas, filtros, busca e estado vazio
 │       │   │   ├── PlayerScreen.kt      # Miniplayer flutuante e player expandido com cores dinâmicas
@@ -192,10 +192,11 @@ Ouvira/
 │       │   │   ├── Sheets.kt            # Bottom sheets (fila, letras LRC, equalizador, timer, temas)
 │       │   │   └── Widget.kt            # Widget Jetpack Glance para tela inicial
 │       │   └── res/
-│       │       ├── drawable/            # Vetores da marca (mark.xml, launcher.xml)
+│       │       ├── drawable/            # Marca e ícones das abas e atalhos do Android Auto
 │       │       ├── font/manrope.ttf     # Fonte variável Manrope (OFL)
 │       │       └── xml/                 # automotive_app_desc.xml, widget.xml, paths.xml
 │       └── test/java/app/ouvira/
+│           ├── CarArtworkTest.kt        # Renderização dos ícones e prévia dos atalhos
 │           ├── CatalogTest.kt           # Persistência Room (inclui benchmark com 5.000 faixas)
 │           ├── DriveAuthorizationTest.kt # Retorno da autorização do Google
 │           ├── DriveSessionTest.kt      # Conta, paginação, importação e desconexão
@@ -228,6 +229,13 @@ Ouvira/
 ## Abrir o Ouvira no Android Auto
 
 A partir do piloto **0.1.7**, use a grade de apps da central para abrir o **Ouvira**. O cartão ao lado do Maps mostra os controles rápidos. O [Android Auto desenha a interface de mídia](https://developer.android.com/media/media3/session/serve-content) e controla o tamanho do cartão, os botões e a apresentação das abas.
+
+Na versão **0.1.9**, procure a pilha de cartões azuis para abrir **Playlists** e o símbolo de reprodução sobre fundo turquesa para abrir a **Fila**. Sem uma fila salva, **Offline** ocupa esse espaço. As abas usam símbolos monocromáticos que a central pode colorir.
+
+<p align="center">
+  <img src="docs/assets/android-auto.png" width="520" alt="Ícones do Ouvira para as abas, o acesso rápido e as oito opções da Biblioteca no Android Auto"/>
+  <br/><em>Prévia dos ícones gerada com os recursos do aplicativo. A disposição na central pode variar.</em>
+</p>
 
 ### Se o ícone não aparecer
 
@@ -262,7 +270,7 @@ O cliente Android do piloto está configurado com público externo em modo de te
 2. Configure a tela de consentimento OAuth, o escopo de leitura e as contas de teste.
 3. Crie um **ID de cliente OAuth do tipo Android** com os dados da sua assinatura:
 
-| Campo | Valor no piloto (`0.1.8`) |
+| Campo | Valor no piloto (`0.1.9`) |
 | --- | --- |
 | **Pacote (`applicationId`)** | `app.ouvira` |
 | **SHA-1 do certificado piloto** | `A2:AC:B3:26:43:04:4F:B4:F2:E9:F0:F3:D8:D4:DE:91:B1:97:E2:14` |
@@ -310,14 +318,14 @@ O script executa testes, Lint, build release, validação do AAB (`bundletool`),
 
 | Verificação | Status | Detalhes |
 | --- | :---: | --- |
-| **Testes automatizados (JUnit + Robolectric)** | ✅ **55 / 55** | Biblioteca, cópias offline, Drive com respostas simuladas, capas, equalizador, migração, estatísticas, Replay, UI Compose e catálogo automotivo |
+| **Testes automatizados (JUnit + Robolectric)** | ✅ **61 / 61** | Biblioteca, cópias offline, Drive com respostas simuladas, capas, equalizador, migração, estatísticas, Replay, UI Compose, catálogo e ícones automotivos |
 | **Persistência em escala** | ✅ **Aprovada** | Inserção e reabertura de **5.000 faixas** no Room preservando fila e playlists |
 | **Compilação Release (R8 minify + shrink)** | ✅ **Aprovada** | APK assinado com alinhamento de 16 KB conferido e AAB validado com a mesma assinatura |
 | **Android Lint (`lintDebug`)** | ✅ **0 erros** | Provedores privados (`exported=false`) e serviço de mídia restrito a controladores confiáveis |
 | **Hardware real (áudio, fones, EQ, bateria)** | ⏳ **Em validação** | Pronto para teste no celular físico |
 | **Google Drive OAuth (subpastas reais)** | ⏳ **Em validação** | API ativada, cliente Android configurado e autorização por conta em teste. Falta confirmar a navegação com uma conta real no celular |
-| **Navegação automotiva em teste local** | ✅ **Aprovada** | O MediaBrowser da plataforma abre as abas e as playlists em Robolectric. O controlador Media3 seleciona a faixa, avança e volta na fila. |
-| **Android Auto (DHU / veículo real)** | ⏳ **Em validação** | Conferir a presença do ícone, a abertura da biblioteca, o áudio e os comandos na central com o APK atualizado. |
+| **Navegação automotiva em teste local** | ✅ **Aprovada** | Com 266 faixas e 147 disponíveis offline, 16 trocas entre abas já carregadas dispensaram novas consultas ao banco. Os testes também cobrem mudanças nas playlists, seleção, avanço e retomada da fila. |
+| **Android Auto (DHU / veículo real)** | ⏳ **Em validação** | Conferir na central o tempo de troca de abas, a aparência dos atalhos, o áudio e os comandos na versão 0.1.9. |
 
 ---
 
