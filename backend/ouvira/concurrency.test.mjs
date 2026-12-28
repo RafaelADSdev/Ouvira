@@ -12,6 +12,8 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { validateQueueDocument } from '../../clients/web/src/sync-contract.mjs';
 import { OuviraSyncClient, createMemoryStorage } from '../../clients/web/src/sync-client.mjs';
 import { exerciseRest } from './staging-http.mjs';
+import { exerciseRaces } from './races.mjs';
+import { buildWindows } from './interop.mjs';
 
 const deps = resolve(process.argv[2] || '.');
 const { Client } = createRequire(join(deps, 'package.json'))('pg');
@@ -19,6 +21,9 @@ const bin = join(deps, 'node_modules/@embedded-postgres/windows-x64/native/bin')
 const dir = mkdtempSync(join(tmpdir(),'ouvira-postgres-'));
 const host = '127.0.0.1', user = 'ouvira_fixture', password = randomBytes(24).toString('hex');
 const data = join(dir,'db'), pw = join(dir,'pw');
+// Compila enquanto as corridas são testadas. A falha aparece no teste que usa o cliente.
+const windowsClient = process.argv.includes('--http') ? buildWindows(dir) : null;
+windowsClient?.catch(()=>{});
 const clients = [];
 let running = false;
 function tool(name, ...args) {
@@ -155,8 +160,9 @@ try {
     assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
     assert.equal(results.find(r=>r.status==='rejected').reason.code,'22023');
   });
+  await exerciseRaces({clients,one,register,account});
   if(process.argv.includes('--http')) await test('PostgREST real isola perfis e bloqueia o aparelho revogado nas quatro frentes',()=>
-    exerciseRest({admin,host,port,dir,deps,bin,account,profile,first}));
+    exerciseRest({admin,host,port,dir,deps,bin,account,profile,first,windowsClient}));
   await test('Recuperação em uma cópia física isolada do cluster de teste',async ()=>{
     const query='select count(*)::int as value from ouvira.profiles';
     const expected=await one(admin,query);
@@ -181,7 +187,7 @@ try {
     } finally {tool('pg_ctl','-D',copy,'-m','fast','-w','stop');}
   });
 } finally {
-  await Promise.allSettled(clients.map(c=>c.end()));
+  await Promise.allSettled([windowsClient,...clients.map(c=>c.end())]);
   if(running)tool('pg_ctl','-D',data,'-m','fast','-w','stop');
   rmSync(dir,{recursive:true,force:true,maxRetries:3});
 }

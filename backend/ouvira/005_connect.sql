@@ -168,10 +168,15 @@ begin
   ) then raise exception 'Aparelho sem acesso' using errcode = '42501'; end if;
 end $$;
 
-create function ouvira.connect_lock_device(p_profile uuid, p_device uuid) returns void language plpgsql volatile security definer set search_path = '' as $$
+-- As chamadas do Connect no mesmo perfil entram em fila, sempre por esta trava e antes de qualquer linha.
+-- Sem ela, revogações mútuas, confirmação com desligamento e limpezas simultâneas se travavam (40P01),
+-- e um comando enviado durante o desligamento sobrevivia até o controle ser ligado de novo.
+-- `or replace` permite atualizar um piloto existente aplicando só esta função (docs/homologacao-1.0.0.md).
+create or replace function ouvira.connect_lock_device(p_profile uuid, p_device uuid) returns void language plpgsql volatile security definer set search_path = '' as $$
 begin
   perform ouvira.need_profile(p_profile);
   if p_device is null then raise exception 'Aparelho sem acesso' using errcode = '42501'; end if;
+  perform pg_advisory_xact_lock(hashtextextended('ouvira.connect.' || p_profile, 0));
   perform 1 from ouvira.sync_devices d where d.id = p_device and d.profile = p_profile and d.revoked is null for share;
   if not found then raise exception 'Aparelho sem acesso' using errcode = '42501'; end if;
 end $$;

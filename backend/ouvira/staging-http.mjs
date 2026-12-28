@@ -6,8 +6,9 @@ import {once} from 'node:events';
 import {createServer} from 'node:net';
 import {join, delimiter} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {exerciseAccess,exerciseClients} from './interop.mjs';
 
-export async function exerciseRest({admin,host,port,dir,deps,bin,account,profile,first}) {
+export async function exerciseRest({admin,host,port,dir,deps,bin,account,profile,first,windowsClient}) {
   const password=randomBytes(24).toString('hex'), secret=randomBytes(32).toString('hex');
   const other=randomUUID();
   await admin.query('insert into auth.users values ($1)',[other]);
@@ -34,10 +35,10 @@ export async function exerciseRest({admin,host,port,dir,deps,bin,account,profile
   const stopped=once(server,'exit');
   await once(server,'spawn');
   const url=`http://${host}:${web}/rpc/ouvira_`;
-  function token(sub) {
+  function token(sub,{role='authenticated',seconds=90,key=secret}={}) {
     const part=v=>Buffer.from(JSON.stringify(v)).toString('base64url');
-    const text=part({alg:'HS256',typ:'JWT'})+'.'+part({role:'authenticated',sub,exp:Math.floor(Date.now()/1000)+90});
-    return text+'.'+createHmac('sha256',secret).update(text).digest('base64url');
+    const text=part({alg:'HS256',typ:'JWT'})+'.'+part({role,sub,exp:Math.floor(Date.now()/1000)+seconds});
+    return text+'.'+createHmac('sha256',key).update(text).digest('base64url');
   }
   async function rpc(name,params={},who=account,status=200) {
     const response=await fetch(url+name,{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),
@@ -80,6 +81,8 @@ export async function exerciseRest({admin,host,port,dir,deps,bin,account,profile
     assert.equal((await rpc('connect_poll')).commands.length,0);
     await admin.query('select public.ouvira_revoke($1,$2)',[profile,temp]);
     for(const [name,args] of routes) await rpc(name,{...args,p_device:temp},account,403);
+    await exerciseAccess({admin,base:`http://${host}:${web}`,token,account,other,profile,first,revoked:temp});
+    await exerciseClients({admin,base:`http://${host}:${web}`,token,windowsClient});
   } finally {
     if(server.exitCode===null)server.kill();
     await stopped;
