@@ -60,7 +60,7 @@ import kotlinx.coroutines.flow.first
     val app=vm.app
     ItemRow(I.FolderOpen,"Pastas e contas","Celular e Google Drive"){vm.go("sources")}
     ItemRow(I.DownloadForOffline,"Downloads","Pasta de destino e sincronização"){vm.go("downloads")}
-    ItemRow(I.DirectionsCar,"Android Auto","Atalhos do painel"){vm.go("car")}
+    ItemRow(I.DirectionsCar,"Android Auto","Abas da biblioteca e acesso pelo carro"){vm.go("car")}
     Heading("Biblioteca")
     ItemRow(I.Palette,"Tema",skinName(o.skin)){vm.show("theme")}
     Toggle(I.AutoAwesome,"Cores da capa","Colorir o fundo do player",o.dynamic){app.change {it.copy(dynamic=!it.dynamic)}}
@@ -181,8 +181,21 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
 }
 
 @Composable private fun CarOptions(vm:LibraryModel,o:Options){
-    Label("Escolha até quatro atalhos e coloque os mais usados no início. O painel define quantos aparecem.",15,muted,
-        modifier=Modifier.padding(20.dp),lines=5)
+    var help by remember { mutableStateOf(false) }
+    ItemRow(I.DirectionsCar,"Como abrir no carro","Na grade de apps da central, toque em Ouvira. Se o ícone não aparecer, veja a ajuda.",
+        tail={ Action(if(help) I.ExpandLess else I.ExpandMore,if(help) "Fechar ajuda" else "Ouvira não aparece?"){ help=!help } }
+    ){ help=!help }
+    AnimatedVisibility(help) {
+        Column(Modifier.padding(horizontal=20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Label("Ouvira não aparece?",16,weight=FontWeight.Bold)
+            Label("Com o carro parado, abra as configurações do Android Auto no celular. Em Personalizar inicializador, marque Ouvira e reconecte o celular.",14,muted,lines=Int.MAX_VALUE)
+            Label("Se instalou o APK e o Ouvira não está na lista, abra Versão. Toque 10 vezes nas informações da versão e confirme. No menu ⋮, abra Configurações do desenvolvedor e ative Fontes desconhecidas.",14,muted,lines=Int.MAX_VALUE)
+            Label("Essa opção também permite outros apps compatíveis instalados fora da Play Store. Ative só se confiar neles.",14,muted,lines=Int.MAX_VALUE)
+        }
+    }
+    Heading("Abas da central")
+    Label("Escolha até quatro. Toque em uma aba marcada para removê-la. Para abrir as faixas direto, adicione Músicas e mova para o início.",14,muted,
+        modifier=Modifier.padding(horizontal=20.dp,vertical=4.dp),lines=5)
     (o.car+Shortcut.entries.filterNot {it in o.car}).forEach { sc->
         val index=o.car.indexOf(sc)
         ItemRow(if(index<0)I.AddCircleOutline else I.CheckCircle,sc.label,highlight=index>=0,

@@ -37,6 +37,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
     private val owner=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private lateinit var main:ExoPlayer
     private lateinit var library:MediaLibrarySession
+    private lateinit var catalog:MediaCatalog
     private lateinit var cache:SimpleCache
     private lateinit var factory:DataSource.Factory
     private var eq:Equalizer?=null
@@ -95,7 +96,12 @@ class MusicService:MediaLibraryService(),Player.Listener {
             override fun play(){ waiting=false; super.play() }
         }
         val activity=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
-        library=MediaLibrarySession.Builder(this,forwarding,MediaCatalog(app,owner)).setSessionActivity(activity).build()
+        catalog=MediaCatalog(app,owner)
+        library=MediaLibrarySession.Builder(this,forwarding,catalog).setSessionActivity(activity)
+            .setSessionExtras(android.os.Bundle().apply {
+                putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV,true)
+                putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT,true)
+            }).build()
         app.scope.launch { for(q in checkpoints) app.dao.save(q) }
         owner.launch {
             val q=app.dao.checkpoint()
@@ -118,8 +124,10 @@ class MusicService:MediaLibraryService(),Player.Listener {
             val oldArt=tracks[current]?.art
             tracks=withContext(Dispatchers.Default){ rows.associateBy {it.id} }
             if(oldArt!=tracks[current]?.art) widget()
-            library.notifyChildrenChanged("root",app.options.value.car.size,null)
+            catalog.refresh(library)
         }}
+        owner.launch { app.dao.lists().distinctUntilChanged().collect { catalog.refresh(library) } }
+        owner.launch { app.options.map { it.car }.distinctUntilChanged().collect { catalog.refresh(library) } }
         owner.launch { app.options.collect { applyEq(); widget() } }
         owner.launch {
             state.excerpt.collectLatest { request ->
@@ -153,8 +161,9 @@ class MusicService:MediaLibraryService(),Player.Listener {
             if(primary) setWakeMode(C.WAKE_MODE_NETWORK)
         }
 
-    override fun onGetSession(controllerInfo:MediaSession.ControllerInfo):MediaLibrarySession? =
-        if(controllerInfo.uid==android.os.Process.myUid() || controllerInfo.isTrusted) library else null
+    // Media3 binds a platform MediaBrowser with an anonymous placeholder first.
+    // The actual caller is verified in MediaCatalog.onConnect, before it can browse.
+    override fun onGetSession(controllerInfo:MediaSession.ControllerInfo):MediaLibrarySession = library
 
     private fun cancelWait(){ waiting=false; state.notice.value="" }
     private fun snapshot() {
@@ -341,7 +350,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
         measure("")
         state.excerpt.value=null
         snapshot();checkpoints.close();owner.cancel();endFade();releaseEq()
-        main.removeListener(this);library.release();main.release();cache.release()
+        main.removeListener(this);library.release();catalog.release();main.release();cache.release()
         state.playing.value=false
         app.scope.launch { OuviraWidget().updateAll(app) }
         super.onDestroy()

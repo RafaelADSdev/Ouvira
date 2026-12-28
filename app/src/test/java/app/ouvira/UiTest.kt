@@ -131,6 +131,22 @@ class UiTest {
         compose.onNodeWithText("Configurações").performClick()
         compose.onNodeWithText("Android Auto").assertIsDisplayed().performClick()
         compose.onNodeWithText("Início").assertExists()
+        compose.onNodeWithText("Como abrir no carro").performClick()
+        compose.onNodeWithText("Fontes desconhecidas",substring=true).assertExists()
+        compose.onNodeWithText("Como abrir no carro").performClick()
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        fun waitForTabs(tabs:List<Shortcut>){
+            compose.waitUntil(10000){
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+                app.options.value.car==tabs
+            }
+        }
+        compose.onNodeWithText("Offline").performScrollTo().performClick()
+        waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.LIBRARY))
+        compose.onNodeWithText("Músicas").performScrollTo().performClick()
+        waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.LIBRARY,Shortcut.SONGS))
+        compose.onNodeWithContentDescription("Mover Músicas para cima").performScrollTo().performClick()
+        waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.SONGS,Shortcut.LIBRARY))
     }
     @Test
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)

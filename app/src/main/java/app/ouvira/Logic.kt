@@ -14,7 +14,7 @@ enum class Section(val title: String) {
 }
 enum class Shortcut(val label:String) {
     HOME("Início"), LISTS("Playlists"), LIBRARY("Biblioteca"), OFFLINE("Offline"),
-    FOLDERS("Pastas"), FAVORITES("Favoritas"), RECENT("Recentes")
+    FOLDERS("Pastas"), FAVORITES("Favoritas"), RECENT("Recentes"), SONGS("Músicas")
 }
 
 data class Lyric(val time: Long, val line: String)
