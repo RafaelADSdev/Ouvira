@@ -238,7 +238,7 @@ function createFakeMicEnvironment({
 // =========================================================================
 
 test('0.8.0 Reconhecimento local: impressão compacta, truncamento seguro, deslocamento temporal e abstenção em ambiguidade', async () => {
-  assert.equal(WEB_VERSION, '0.8.0');
+  assert.equal(WEB_VERSION, '0.9.0');
 
   // Silêncio e áudio muito curto geram impressão vazia
   assert.equal(fingerprintPcm(new Float32Array(ACOUSTIC_SAMPLE_RATE * 2)).byteLength, 0);

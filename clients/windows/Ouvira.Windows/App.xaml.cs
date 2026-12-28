@@ -3,6 +3,27 @@ using System.Windows.Media;
 
 namespace Ouvira.Windows;
 
+public static class NavAssist
+{
+    public static readonly DependencyProperty ShortcutProperty =
+        DependencyProperty.RegisterAttached("Shortcut", typeof(string), typeof(NavAssist), new PropertyMetadata(string.Empty));
+
+    public static string GetShortcut(DependencyObject obj) => (string)obj.GetValue(ShortcutProperty);
+    public static void SetShortcut(DependencyObject obj, string value) => obj.SetValue(ShortcutProperty, value);
+
+    public static readonly DependencyProperty ShowShortcutProperty =
+        DependencyProperty.RegisterAttached("ShowShortcut", typeof(bool), typeof(NavAssist), new PropertyMetadata(true));
+
+    public static bool GetShowShortcut(DependencyObject obj) => (bool)obj.GetValue(ShowShortcutProperty);
+    public static void SetShowShortcut(DependencyObject obj, bool value) => obj.SetValue(ShowShortcutProperty, value);
+
+    public static readonly DependencyProperty ShortcutBrushProperty =
+        DependencyProperty.RegisterAttached("ShortcutBrush", typeof(Brush), typeof(NavAssist), new PropertyMetadata(null));
+
+    public static Brush? GetShortcutBrush(DependencyObject obj) => (Brush?)obj.GetValue(ShortcutBrushProperty);
+    public static void SetShortcutBrush(DependencyObject obj, Brush? value) => obj.SetValue(ShortcutBrushProperty, value);
+}
+
 public partial class App : Application
 {
     public static void ApplyTheme(string theme)

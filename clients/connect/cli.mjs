@@ -12,7 +12,7 @@ function parseArgs(argv) {
       throw new Error('Use bridge.mjs com HTTPS para controle entre aparelhos.');
     } else if (a === '--help' || a === '-h') {
       console.log([
-        'Ouvira Connect Local + Player Web (0.8.0)',
+        'Ouvira Connect Local + Player Web (0.9.0)',
         '',
         'Uso: node clients/connect/cli.mjs [--port 47821] [--host 127.0.0.1]',
         '',
@@ -32,7 +32,7 @@ const instance = createConnectServer(opts);
 const info = await instance.listen();
 
 console.log('');
-console.log('  Ouvira Connect Local (0.8.0) pronto');
+console.log('  Ouvira Connect Local (0.9.0) pronto');
 console.log(`  • Player Web:       ${info.baseUrl}/`);
 console.log(`  • Controle Remoto:  ${info.remoteUrl}`);
 console.log(`  • Saúde da API:     ${info.baseUrl}/api/v1/health`);

@@ -102,7 +102,7 @@ public partial class MainWindow
         if (DjView.SeedSearch.Visibility != Visibility.Visible) return;
         var query = DjView.SeedQuery.Text.Trim();
         var found = query.Length == 0 ? [] :
-            DjEngine.SearchSeedTracks(_library, query, isPlayableLocal: IsTrackAuthorizedLocal)
+            DjEngine.SearchSeedTracks(_library, query, isPlayableLocal: IsTrackAuthorizedLocal, searchIndex: _librarySearchIndex)
                 .Select(track => new DjSeedChoice(track)).ToArray();
         DjView.SeedResults.ItemsSource = found;
         DjView.SeedSearchStatus.Text = query.Length == 0 ? "Digite um termo para buscar." :

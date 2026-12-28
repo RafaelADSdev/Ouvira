@@ -356,6 +356,7 @@ export function parseFriendSelectionInput(input) {
   try {
     limitImportJsonDepth(text, MAX_JSON_DEPTH);
     parsed = JSON.parse(text);
+    checkSelectionTokens(text);
   } catch {
     return {
       ok: false,
@@ -387,6 +388,25 @@ export function parseFriendSelectionInput(input) {
     digest: stablePayloadDigest(checked.document),
     errors: [],
   };
+}
+
+// JSON.parse normalizes 1.0 to 1 and discards repeated keys. Android and Windows
+// reject both. Visit the original tokens only after the JSON syntax check.
+function checkSelectionTokens(text) {
+  const objects = [];
+  for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}]|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?/g)) {
+    const token = match[0];
+    if (token === '{') objects.push(new Set());
+    else if (token === '}') objects.pop();
+    else if (token.endsWith(':')) {
+      const name = JSON.parse(token.slice(0, -1));
+      const keys = objects.at(-1);
+      if (keys.has(name)) throw new SyntaxError('Campo repetido');
+      keys.add(name);
+    } else if (token[0] !== '"' && /[.Ee]/.test(token)) {
+      throw new SyntaxError('Número inteiro obrigatório');
+    }
+  }
 }
 
 function projectAuthorizedLibrary(localLibrary, isTrackAuthorized, displayTrack) {

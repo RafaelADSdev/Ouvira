@@ -1971,6 +1971,7 @@ await LibraryBackupTests.RunAsync(RunTest, Assert);
 await AudioQueueTests.RunAsync(RunTest, Assert);
 await ConnectivityTests.RunAsync(RunTest, Assert);
 await RecognitionTests.RunAsync(RunTest, Assert);
+await NavigationPerformanceTests.RunAsync(RunTest, Assert);
 
 Console.WriteLine($"Resultado: {passed} passou, {failed} falhou.");
 return failed == 0 ? 0 : 1;

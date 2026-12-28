@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101016">
-  <title>Ouvira Web 0.8.0 · Player e biblioteca local</title>
+  <title>Ouvira Web 0.9.0 · Player e biblioteca local</title>
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles/ouvira.css">
 </head>
 <body>
+  <a href="#main-area" class="skip-link">Pular para o conteúdo principal</a>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <symbol id="ouvira-mark" viewBox="0 0 48 48">
@@ -34,97 +35,176 @@
   <div id="app" class="app-shell">
     <!-- Barra Lateral -->
     <aside class="sidebar" aria-label="Navegação do Ouvira">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg><use href="#ouvira-mark"/></svg>
+      <div class="sidebar-head">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg><use href="#ouvira-mark"/></svg>
+          </div>
+          <div>
+            <div class="brand-name">Ouvira</div>
+            <div class="brand-sub">Web 0.9.0 · Local</div>
+          </div>
         </div>
-        <div>
-          <div class="brand-name">Ouvira</div>
-          <div class="brand-sub">Web 0.8.0 · Local</div>
-        </div>
+        <button type="button" class="btn btn-sm mobile-nav-toggle" id="btn-nav-toggle"
+                aria-expanded="false" aria-controls="nav-panel" aria-label="Abrir ou recolher seções de navegação">
+          <span>Seções</span>
+          <span class="nav-badge" id="mobile-nav-current">Músicas</span>
+        </button>
       </div>
 
-      <nav class="nav-list" aria-label="Seções">
-        <button type="button" class="nav-btn" data-nav="songs" aria-current="page">
-          <span class="nav-left">Músicas</span>
-          <span class="nav-badge" id="badge-songs">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="albums">
-          <span class="nav-left">Álbuns</span>
-          <span class="nav-badge" id="badge-albums">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="artists">
-          <span class="nav-left">Artistas</span>
-          <span class="nav-badge" id="badge-artists">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="folders">
-          <span class="nav-left">Pastas</span>
-          <span class="nav-badge" id="badge-folders">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="favorites">
-          <span class="nav-left">Favoritas</span>
-          <span class="nav-badge" id="badge-favorites">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="library">
-          <span class="nav-left">Central de biblioteca</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="dj">
-          <span class="nav-left">Ouvira DJ</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="listening">
-          <span class="nav-left">Minha escuta</span>
-          <span class="nav-badge" id="badge-listening">Desativada</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="queue">
-          <span class="nav-left">Filas de reprodução</span>
-          <span class="nav-badge" id="badge-queue">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="audio">
-          <span class="nav-left">Central de áudio</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="sessions">
-          <span class="nav-left">Sessões e retomada</span>
-          <span class="nav-badge" id="badge-sessions">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="connect">
-          <span class="nav-left">Ouvira Connect</span>
-          <span class="nav-badge" id="badge-connect">Local</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="sync">
-          <span class="nav-left">Conta e sincronização</span>
-          <span class="nav-badge" id="badge-sync">Visitante</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="groups">
-          <span class="nav-left">Grupos e compartilhamento</span>
-          <span class="nav-badge" id="badge-groups">Visitante</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="integrations">
-          <span class="nav-left">Integrações</span>
-          <span class="nav-badge" id="badge-integrations">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="recognition">
-          <span class="nav-left">Reconhecimento e busca</span>
-          <span class="nav-badge" id="badge-recognition">Local</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="downloads">
-          <span class="nav-left">Downloads e Modo Viagem</span>
-          <span class="nav-badge" id="badge-downloads">0</span>
-        </button>
-      </nav>
+      <div class="mobile-quick-nav" role="group" aria-label="Atalhos rápidos no celular">
+        <button type="button" class="quick-nav-btn" data-quick-nav="songs" aria-current="page">Músicas</button>
+        <button type="button" class="quick-nav-btn" data-quick-nav="queue">Filas</button>
+        <button type="button" class="quick-nav-btn" data-quick-nav="downloads">Downloads</button>
+        <button type="button" class="quick-nav-btn" data-quick-nav="connect">Connect</button>
+      </div>
 
-      <div class="sidebar-card">
-        <div style="display:flex;justify-content:space-between;align-items:center">
-          <span style="font-size:12px;font-weight:750;color:var(--dim)">Tema visual</span>
-          <span id="sidebar-connect-pill" class="status-pill"><span class="dot"></span><span>Offline</span></span>
+      <div class="nav-panel" id="nav-panel" data-mobile-open="false">
+        <div class="nav-filter-wrap">
+          <svg class="nav-filter-icon" width="15" height="15" aria-hidden="true"><use href="#ic-search"/></svg>
+          <input id="nav-filter" class="nav-filter-input" type="search" autocomplete="off"
+                 aria-label="Localizar seção na navegação"
+                 placeholder="Localizar seção (Alt+N)…">
         </div>
-        <div class="theme-pills" role="group" aria-label="Escolher tema">
-          <button type="button" data-theme-pick="escuro" aria-pressed="true">Escuro</button>
-          <button type="button" data-theme-pick="amoled" aria-pressed="false">AMOLED</button>
-          <button type="button" data-theme-pick="claro" aria-pressed="false">Claro</button>
+
+        <nav class="nav-list" id="nav-list" aria-label="Seções do Ouvira">
+          <section class="nav-group" data-nav-group="biblioteca" aria-label="Biblioteca">
+            <button type="button" class="nav-group-toggle" data-nav-group-toggle="biblioteca"
+                    aria-expanded="true" aria-controls="nav-group-biblioteca">
+              <span class="nav-group-title">Biblioteca</span>
+              <span class="nav-group-meta">
+                <span class="nav-group-count" data-nav-group-count="biblioteca">6</span>
+                <span class="nav-group-chevron" aria-hidden="true">▾</span>
+              </span>
+            </button>
+            <div class="nav-group-items" id="nav-group-biblioteca">
+              <button type="button" class="nav-btn" data-nav="songs" data-nav-group-item="biblioteca" aria-current="page">
+                <span class="nav-left">Músicas</span>
+                <span class="nav-badge" id="badge-songs">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="albums" data-nav-group-item="biblioteca">
+                <span class="nav-left">Álbuns</span>
+                <span class="nav-badge" id="badge-albums">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="artists" data-nav-group-item="biblioteca">
+                <span class="nav-left">Artistas</span>
+                <span class="nav-badge" id="badge-artists">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="folders" data-nav-group-item="biblioteca">
+                <span class="nav-left">Pastas</span>
+                <span class="nav-badge" id="badge-folders">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="favorites" data-nav-group-item="biblioteca">
+                <span class="nav-left">Favoritas</span>
+                <span class="nav-badge" id="badge-favorites">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="library" data-nav-group-item="biblioteca">
+                <span class="nav-left">Central de biblioteca</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="nav-group" data-nav-group="reproducao" aria-label="Reprodução e descoberta">
+            <button type="button" class="nav-group-toggle" data-nav-group-toggle="reproducao"
+                    aria-expanded="true" aria-controls="nav-group-reproducao">
+              <span class="nav-group-title">Reprodução e descoberta</span>
+              <span class="nav-group-meta">
+                <span class="nav-group-count" data-nav-group-count="reproducao">5</span>
+                <span class="nav-group-chevron" aria-hidden="true">▾</span>
+              </span>
+            </button>
+            <div class="nav-group-items" id="nav-group-reproducao">
+              <button type="button" class="nav-btn" data-nav="queue" data-nav-group-item="reproducao">
+                <span class="nav-left">Filas de reprodução</span>
+                <span class="nav-badge" id="badge-queue">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="audio" data-nav-group-item="reproducao">
+                <span class="nav-left">Central de áudio</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="sessions" data-nav-group-item="reproducao">
+                <span class="nav-left">Sessões e retomada</span>
+                <span class="nav-badge" id="badge-sessions">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="dj" data-nav-group-item="reproducao">
+                <span class="nav-left">Ouvira DJ</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="listening" data-nav-group-item="reproducao">
+                <span class="nav-left">Minha escuta</span>
+                <span class="nav-badge" id="badge-listening">Desativada</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="nav-group" data-nav-group="ferramentas" aria-label="Offline e ferramentas">
+            <button type="button" class="nav-group-toggle" data-nav-group-toggle="ferramentas"
+                    aria-expanded="true" aria-controls="nav-group-ferramentas">
+              <span class="nav-group-title">Offline e ferramentas</span>
+              <span class="nav-group-meta">
+                <span class="nav-group-count" data-nav-group-count="ferramentas">3</span>
+                <span class="nav-group-chevron" aria-hidden="true">▾</span>
+              </span>
+            </button>
+            <div class="nav-group-items" id="nav-group-ferramentas">
+              <button type="button" class="nav-btn" data-nav="downloads" data-nav-group-item="ferramentas">
+                <span class="nav-left">Downloads e Modo Viagem</span>
+                <span class="nav-badge" id="badge-downloads">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="integrations" data-nav-group-item="ferramentas">
+                <span class="nav-left">Integrações</span>
+                <span class="nav-badge" id="badge-integrations">0</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="recognition" data-nav-group-item="ferramentas">
+                <span class="nav-left">Reconhecimento e busca</span>
+                <span class="nav-badge" id="badge-recognition">Local</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="nav-group" data-nav-group="conectividade" aria-label="Conectividade e conta">
+            <button type="button" class="nav-group-toggle" data-nav-group-toggle="conectividade"
+                    aria-expanded="true" aria-controls="nav-group-conectividade">
+              <span class="nav-group-title">Conectividade e conta</span>
+              <span class="nav-group-meta">
+                <span class="nav-group-count" data-nav-group-count="conectividade">3</span>
+                <span class="nav-group-chevron" aria-hidden="true">▾</span>
+              </span>
+            </button>
+            <div class="nav-group-items" id="nav-group-conectividade">
+              <button type="button" class="nav-btn" data-nav="connect" data-nav-group-item="conectividade">
+                <span class="nav-left">Ouvira Connect</span>
+                <span class="nav-badge" id="badge-connect">Local</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="sync" data-nav-group-item="conectividade">
+                <span class="nav-left">Conta e sincronização</span>
+                <span class="nav-badge" id="badge-sync">Visitante</span>
+              </button>
+              <button type="button" class="nav-btn" data-nav="groups" data-nav-group-item="conectividade">
+                <span class="nav-left">Grupos e compartilhamento</span>
+                <span class="nav-badge" id="badge-groups">Visitante</span>
+              </button>
+            </div>
+          </section>
+        </nav>
+
+        <div id="nav-filter-empty" class="nav-filter-empty" hidden role="status" aria-live="polite">
+          <p id="nav-filter-empty-text">Nenhuma seção encontrada.</p>
+          <button type="button" class="btn btn-sm" id="btn-nav-filter-clear">Limpar filtro</button>
         </div>
-        <a href="/remote" target="_blank" rel="noopener" class="btn btn-sm" style="text-decoration:none">
-          Abrir controle remoto (/remote)
-        </a>
+
+        <div class="sidebar-card">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:12px;font-weight:750;color:var(--dim)">Tema visual</span>
+            <span id="sidebar-connect-pill" class="status-pill"><span class="dot"></span><span>Offline</span></span>
+          </div>
+          <div class="theme-pills" role="group" aria-label="Escolher tema">
+            <button type="button" data-theme-pick="escuro" aria-pressed="true">Escuro</button>
+            <button type="button" data-theme-pick="amoled" aria-pressed="false">AMOLED</button>
+            <button type="button" data-theme-pick="claro" aria-pressed="false">Claro</button>
+          </div>
+          <a href="/remote" target="_blank" rel="noopener" class="btn btn-sm" style="text-decoration:none">
+            Abrir controle remoto (/remote)
+          </a>
+        </div>
       </div>
     </aside>
 
@@ -147,7 +227,8 @@
       </div>
 
       <header class="top-bar">
-        <div>
+        <div class="page-head-group">
+          <div class="page-eyebrow" id="view-group-label">Biblioteca</div>
           <h1 class="page-heading" id="view-title" tabindex="-1">Músicas</h1>
           <div class="page-meta" id="view-meta">Nenhuma faixa carregada · Reprodução 100% local</div>
         </div>
@@ -168,10 +249,11 @@
       </header>
 
       <div class="search-wrap" id="search-wrap">
-        <svg class="search-icon" width="18" height="18"><use href="#ic-search"/></svg>
+        <svg class="search-icon" width="18" height="18" aria-hidden="true"><use href="#ic-search"/></svg>
         <input id="search-input" class="search-input" type="search" autocomplete="off"
                aria-label="Buscar na biblioteca"
                placeholder="Buscar por música, artista, álbum ou pasta (ignora acentos)">
+        <button type="button" class="btn btn-sm search-clear-btn" id="btn-clear-search" hidden aria-label="Limpar busca">Limpar</button>
       </div>
 
       <section id="view-content" aria-live="polite"></section>

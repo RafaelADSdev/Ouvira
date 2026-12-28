@@ -99,6 +99,21 @@ import { NamedQueueView } from './named-queue-view.mjs';
 import { FriendSelectionView } from './friend-selection-view.mjs';
 import { RemotePlaybackController } from './remote-playback.mjs';
 import { RecognitionView } from './recognition-view.mjs';
+import {
+  describeEmptyState,
+  filterNavGroups,
+  findNavItem,
+  nextNavFocusIndex,
+} from './nav-catalog.mjs';
+import {
+  DEFAULT_GROUP_PAGE_SIZE,
+  DEFAULT_QUEUE_PAGE_SIZE,
+  DEFAULT_TRACK_PAGE_SIZE,
+  DurationProbeQueue,
+  TrackSearchIndex,
+  pageForItemIndex,
+  slicePage,
+} from './list-window.mjs';
 
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm']);
 const COVER_GRADIENTS = [
@@ -148,6 +163,37 @@ export class OuviraWebApp {
     this.activeView = 'songs';
     this.selectedGroup = null;    // { kind: 'album'|'artist'|'folder', key }
     this.searchQuery = '';
+    this.navFilterQuery = '';
+    this.collapsedNavGroups = new Set();
+    this.mobileNavOpen = false;
+    this.trackSearchIndex = new TrackSearchIndex();
+    this.trackListPage = 0;
+    this.groupListPage = 0;
+    this.queueListPage = 0;
+    this.playbackLoadSeq = 0;
+    this._pendingAutoplay = false;
+    this._lyricsCache = null;
+    this.durationProbeQueue = new DurationProbeQueue({
+      concurrency: 4,
+      batchSize: 8,
+      batchDelayMs: 120,
+      probeFn: (track, ctrl) => this._probeTrackDurationOnce(track, ctrl),
+      onDuration: (track, durationMs) => {
+        const current = this.byRecordingId.get(track.recordingId);
+        if (current?.file === track.file) {
+          current.durationMs = durationMs;
+          for (const item of this.queue.queue) {
+            if (item.recordingId === current.recordingId) item.durationMs = durationMs;
+          }
+        }
+      },
+      onBatchFlush: () => {
+        this.reevaluateIntegrations({ render: false });
+        this.renderView();
+        this.renderNowPlaying();
+        this.pushConnectState(false);
+      },
+    });
     this.playbackStatus = 'idle';
     this.sleepTimeout = null;
     this.sleepEndOfTrack = false;
@@ -306,11 +352,21 @@ export class OuviraWebApp {
     const q = (id) => document.getElementById(id);
     this.el = {
       mainArea: q('main-area'),
+      viewGroupLabel: q('view-group-label'),
       viewTitle: q('view-title'),
       viewMeta: q('view-meta'),
       viewContent: q('view-content'),
       searchWrap: q('search-wrap'),
       searchInput: q('search-input'),
+      btnClearSearch: q('btn-clear-search'),
+      btnNavToggle: q('btn-nav-toggle'),
+      mobileNavCurrent: q('mobile-nav-current'),
+      navPanel: q('nav-panel'),
+      navList: q('nav-list'),
+      navFilter: q('nav-filter'),
+      navFilterEmpty: q('nav-filter-empty'),
+      navFilterEmptyText: q('nav-filter-empty-text'),
+      btnNavFilterClear: q('btn-nav-filter-clear'),
       filePicker: q('file-picker'),
       folderPicker: q('folder-picker'),
       importPlaylistPicker: q('import-playlist-picker'),
@@ -376,6 +432,87 @@ export class OuviraWebApp {
       });
     });
 
+    document.querySelectorAll('[data-quick-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.navigateTo(btn.dataset.quickNav);
+      });
+    });
+
+    document.querySelectorAll('[data-nav-group-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const groupId = btn.dataset.navGroupToggle;
+        const expanded = btn.getAttribute('aria-expanded') !== 'true';
+        this.setNavGroupExpanded(groupId, expanded);
+      });
+    });
+
+    this.el.btnNavToggle?.addEventListener('click', () => {
+      this.setMobileNavOpen(!this.mobileNavOpen);
+    });
+
+    this.el.navFilter?.addEventListener('input', (e) => {
+      this.applyNavFilter(e.target.value);
+    });
+
+    this.el.navFilter?.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (this.navFilterQuery) {
+          e.preventDefault();
+          this.applyNavFilter('');
+        } else if (this.mobileNavOpen) {
+          e.preventDefault();
+          this.setMobileNavOpen(false);
+          this.el.btnNavToggle?.focus();
+        }
+      } else if (e.key === 'Enter') {
+        const firstVisible = this.getVisibleNavButtons()[0];
+        if (firstVisible) {
+          e.preventDefault();
+          this.navigateTo(firstVisible.dataset.nav);
+          this.el.viewTitle?.focus();
+        }
+      } else if (e.key === 'ArrowDown') {
+        const firstVisible = this.getVisibleNavButtons()[0];
+        if (firstVisible) {
+          e.preventDefault();
+          firstVisible.focus();
+        }
+      }
+    });
+
+    this.el.btnNavFilterClear?.addEventListener('click', () => {
+      this.applyNavFilter('');
+      this.el.navFilter?.focus();
+    });
+
+    this.el.navList?.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (this.navFilterQuery) {
+          e.preventDefault();
+          this.applyNavFilter('');
+          this.el.navFilter?.focus();
+        } else if (this.mobileNavOpen) {
+          e.preventDefault();
+          this.setMobileNavOpen(false);
+          this.el.btnNavToggle?.focus();
+        }
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const visible = this.getVisibleNavButtons();
+      if (!visible.length) return;
+      const currentIdx = visible.indexOf(document.activeElement);
+      const nextIdx = nextNavFocusIndex(currentIdx, e.key, visible.length);
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        visible[nextIdx].focus();
+      }
+    });
+
+    this.el.btnClearSearch?.addEventListener('click', () => {
+      this.clearLibrarySearch({ focusInput: true });
+    });
+
     document.addEventListener('visibilitychange', () => {
       this.cloudRemote?.handleVisibilityChange();
       if (document.hidden) {
@@ -387,6 +524,7 @@ export class OuviraWebApp {
     window.addEventListener('pagehide', () => {
       this.persistCheckpoint(true);
       this.listening?.flush();
+      this.durationProbeQueue?.cancelAll();
       this.recognitionView?.dispose();
       this.offlineDownloads?.revokeAllObjectUrls();
       this.remotePlayback?.dispose();
@@ -400,6 +538,7 @@ export class OuviraWebApp {
     });
     window.addEventListener('beforeunload', () => {
       this.listening?.flush();
+      this.durationProbeQueue?.cancelAll();
       this.recognitionView?.dispose();
       this.offlineDownloads?.revokeAllObjectUrls();
     });
@@ -464,6 +603,9 @@ export class OuviraWebApp {
 
     this.el.searchInput.addEventListener('input', (e) => {
       this.searchQuery = e.target.value;
+      if (this.el.btnClearSearch) this.el.btnClearSearch.hidden = !this.searchQuery;
+      this.trackListPage = 0;
+      this.groupListPage = 0;
       if (this.activeView === 'library') this.libraryView.page = 0;
       this.renderView();
     });
@@ -546,7 +688,16 @@ export class OuviraWebApp {
 
     // Atalhos de teclado (quando não digitando em input)
     window.addEventListener('keydown', (e) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      const inEditable = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
+        || document.activeElement?.isContentEditable;
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        this.setMobileNavOpen(true);
+        this.el.navFilter?.focus();
+        this.el.navFilter?.select?.();
+        return;
+      }
+      if (inEditable) return;
       if (e.code === 'Space') {
         e.preventDefault();
         this.togglePlayPause();
@@ -554,6 +705,9 @@ export class OuviraWebApp {
         this.nextTrack();
       } else if (e.code === 'ArrowLeft' && e.altKey) {
         this.previousTrack();
+      } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !this.el.searchWrap?.hidden) {
+        e.preventDefault();
+        this.el.searchInput?.focus();
       }
     });
 
@@ -723,26 +877,49 @@ export class OuviraWebApp {
   }
 
   probeDuration(track) {
-    const temp = new Audio();
-    const url = URL.createObjectURL(track.file);
-    temp.preload = 'metadata';
-    temp.src = url;
-    const cleanup = () => URL.revokeObjectURL(url);
-    temp.addEventListener('loadedmetadata', () => {
-      const current = this.byRecordingId.get(track.recordingId);
-      if (current?.file === track.file && Number.isFinite(temp.duration)) {
-        current.durationMs = Math.round(temp.duration * 1000);
-        for (const item of this.queue.queue) {
-          if (item.recordingId === current.recordingId) item.durationMs = current.durationMs;
-        }
-        this.reevaluateIntegrations({ render: false });
-        this.renderView();
-        this.renderNowPlaying();
-        this.pushConnectState(false);
+    if (!track?.file) return;
+    this.durationProbeQueue.enqueue(track);
+  }
+
+  _probeTrackDurationOnce(track, ctrl) {
+    return new Promise((resolve) => {
+      if (!track?.file || ctrl?.aborted) {
+        resolve(0);
+        return;
       }
-      cleanup();
-    }, { once: true });
-    temp.addEventListener('error', cleanup, { once: true });
+      const temp = new Audio();
+      const url = URL.createObjectURL(track.file);
+      let settled = false;
+      const done = (durationMs = 0) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        temp.removeEventListener('loadedmetadata', onLoaded);
+        temp.removeEventListener('error', onError);
+        try {
+          temp.removeAttribute('src');
+          temp.load();
+        } catch {
+          // Ignora limpeza redundante
+        }
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignora revogação redundante
+        }
+        resolve(durationMs);
+      };
+      const onLoaded = () => {
+        done(Number.isFinite(temp.duration) && temp.duration > 0 ? Math.round(temp.duration * 1000) : 0);
+      };
+      const onError = () => done(0);
+      const timer = setTimeout(() => done(0), 12000);
+      if (ctrl) ctrl.abort = () => done(0);
+      temp.preload = 'metadata';
+      temp.addEventListener('loadedmetadata', onLoaded, { once: true });
+      temp.addEventListener('error', onError, { once: true });
+      temp.src = url;
+    });
   }
 
   /**
@@ -1053,6 +1230,8 @@ export class OuviraWebApp {
   }
 
   resetQueuePlayback(nextQueue) {
+    this.playbackLoadSeq = (this.playbackLoadSeq || 0) + 1;
+    this._pendingAutoplay = false;
     this.listening.onPause(this.audio.positionMs);
     this.playbackOccurrence = null;
     this.queue = nextQueue;
@@ -1100,11 +1279,17 @@ export class OuviraWebApp {
   }
 
   async loadCurrentTrack({ autoplay = false, startPositionMs = 0, djSource = null, namedSource = null } = {}) {
+    const loadSeq = (this.playbackLoadSeq = (this.playbackLoadSeq || 0) + 1);
+    this._pendingAutoplay = Boolean(autoplay);
     const expectedQueue = this.queue;
     const expectedScope = this.namedQueues?.token;
     const cur = this.queue.current;
-    const isCurrent = () => this.queue === expectedQueue && cur === this.queue.current && expectedScope === this.namedQueues?.token;
+    const isCurrent = () => this.playbackLoadSeq === loadSeq
+      && this.queue === expectedQueue
+      && cur === this.queue.current
+      && expectedScope === this.namedQueues?.token;
     if (!cur) {
+      this._pendingAutoplay = false;
       this.playbackStatus = 'idle';
       this.renderNowPlaying();
       return { ok: false, status: 'idle', message: 'Fila vazia.' };
@@ -1118,7 +1303,7 @@ export class OuviraWebApp {
     if (dj) {
       if (this.djLoadedOccurrence !== cur && this.audio.currentUrl && !this.audio.paused) this.audio.pause();
       const resolved = djSource || await this.djAudio.resolve(dj.token, cur.recordingId, dj);
-      if (this.queue.temporaryPlayback !== dj || this.queue.current !== cur || !this.djAudio.canAccess(dj.token)) {
+      if (!isCurrent() || this.queue.temporaryPlayback !== dj || !this.djAudio.canAccess(dj.token)) {
         return { ok: false, status: 'aborted', message: 'A faixa ou o perfil do DJ mudou.' };
       }
       playableBlob = resolved?.blob;
@@ -1144,6 +1329,7 @@ export class OuviraWebApp {
 
     if (!isCurrent()) return { ok: false, status: 'aborted', message: 'A faixa ou o perfil mudou.' };
     if (!playableBlob) {
+      this._pendingAutoplay = false;
       this.playbackOccurrence = null;
       this.audio.clear();
       this.remotePlayback?.syncFromAudio();
@@ -1179,8 +1365,11 @@ export class OuviraWebApp {
     this.renderAll();
 
     if (autoplay) {
-      return this.playCurrent();
+      const playRes = await this.playCurrent();
+      if (this.playbackLoadSeq === loadSeq) this._pendingAutoplay = false;
+      return playRes;
     }
+    this._pendingAutoplay = false;
     this.playbackStatus = 'paused';
     this.renderNowPlaying();
     this.persistCheckpoint(true);
@@ -1235,20 +1424,27 @@ export class OuviraWebApp {
   }
 
   async nextTrack({ automatic = false } = {}) {
-    const wasPlaying = this.playbackStatus === 'playing' || automatic;
+    const expectedQueue = this.queue;
+    const expectedScope = this.namedQueues?.token;
+    const wasPlaying = this.playbackStatus === 'playing' || this._pendingAutoplay || automatic;
     const item = this.queue.next({ automatic });
     if (!item) {
       this.pauseCurrent();
       return { ok: true, status: 'paused', message: 'Fim da fila.' };
     }
     const res = await this.loadCurrentTrack({ autoplay: wasPlaying });
+    if (res?.status === 'aborted' || this.queue !== expectedQueue || this.namedQueues?.token !== expectedScope) {
+      return res;
+    }
     this.persistCheckpoint(true);
     this.pushConnectState(true);
     return res;
   }
 
   async previousTrack() {
-    const wasPlaying = this.playbackStatus === 'playing';
+    const expectedQueue = this.queue;
+    const expectedScope = this.namedQueues?.token;
+    const wasPlaying = this.playbackStatus === 'playing' || this._pendingAutoplay;
     this.queue.positionMs = this.audio.positionMs;
     const prevId = this.queue.current?.occurrenceId;
     const item = this.queue.previous();
@@ -1258,6 +1454,9 @@ export class OuviraWebApp {
       return { ok: true, status: this.playbackStatus };
     }
     const res = await this.loadCurrentTrack({ autoplay: wasPlaying });
+    if (res?.status === 'aborted' || this.queue !== expectedQueue || this.namedQueues?.token !== expectedScope) {
+      return res;
+    }
     this.persistCheckpoint(true);
     this.pushConnectState(true);
     return res;
@@ -1307,6 +1506,13 @@ export class OuviraWebApp {
     }
     this.recognitionView?.handleScopeChange(snap);
     if (queueChanged) {
+      clearTimeout(this.sleepTimeout);
+      this.sleepTimeout = null;
+      this.sleepEndOfTrack = false;
+      if (this.el?.sleepTimer) this.el.sleepTimer.value = '0';
+      this.trackListPage = 0;
+      this.groupListPage = 0;
+      this.queueListPage = 0;
       this.namedQueueView.close();
       this.savedCheckpoint = this.namedQueues.read().queues.find(({ id }) => id === this.namedQueues.activeId)?.checkpoint;
       this.resetQueuePlayback(new QueueEngine({
@@ -1395,6 +1601,8 @@ export class OuviraWebApp {
     const curTrack = cur ? this.byRecordingId.get(cur.recordingId) : null;
     const isPlayingOfflineOnly = this.currentPlaybackFromOffline || (curTrack && !isLocalAuthorizedAudioSource(curTrack));
     if (isPlayingOfflineOnly) {
+      this.playbackLoadSeq = (this.playbackLoadSeq || 0) + 1;
+      this._pendingAutoplay = false;
       this.audio.clear();
       this.remotePlayback?.syncFromAudio();
       this.currentPlaybackFromOffline = false;
@@ -2121,13 +2329,34 @@ export class OuviraWebApp {
     const cur = this.queue.current;
     const track = cur ? this.byRecordingId.get(cur.recordingId) : null;
     const lines = track?.lyrics || [];
+    const recId = cur?.recordingId || null;
     if (!lines.length) {
+      if (this._lyricsCache?.empty && this._lyricsCache.recordingId === recId) return;
+      this._lyricsCache = { recordingId: recId, lines: null, activeIdx: -1, empty: true };
       this.el.lyricsBox.innerHTML =
         '<span style="color:var(--dim);font-size:12.5px">Nenhuma letra sincronizada (.lrc) associada à faixa atual.</span>';
       return;
     }
     const pos = this.audio.currentUrl ? this.audio.positionMs : this.queue.positionMs;
     const activeIdx = activeLyricIndex(lines, pos);
+    if (this._lyricsCache && !this._lyricsCache.empty
+      && this._lyricsCache.recordingId === recId
+      && this._lyricsCache.lines === lines) {
+      if (this._lyricsCache.activeIdx === activeIdx) return;
+      const nodes = this.el.lyricsBox.querySelectorAll('.lyric-line');
+      if (nodes.length === lines.length) {
+        if (this._lyricsCache.activeIdx >= 0 && nodes[this._lyricsCache.activeIdx]) {
+          nodes[this._lyricsCache.activeIdx].classList.remove('active');
+        }
+        if (activeIdx >= 0 && nodes[activeIdx]) {
+          nodes[activeIdx].classList.add('active');
+          nodes[activeIdx].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+        this._lyricsCache.activeIdx = activeIdx;
+        return;
+      }
+    }
+    this._lyricsCache = { recordingId: recId, lines, activeIdx, empty: false };
     this.el.lyricsBox.innerHTML = lines
       .map((l, idx) => `<div class="lyric-line ${idx === activeIdx ? 'active' : ''}">${escapeHtml(l.line)}</div>`)
       .join('');
@@ -2178,9 +2407,11 @@ export class OuviraWebApp {
   }
 
   renderView() {
+    this.updateNavContext(this.activeView);
     const showSearch = ['songs', 'albums', 'artists', 'folders', 'favorites', 'downloads', 'library'].includes(this.activeView)
       || (this.activeView === 'integrations' && this.integrationReviewPosition === null && !this.integrationCsv);
     this.el.searchWrap.hidden = !showSearch;
+    if (this.el.btnClearSearch) this.el.btnClearSearch.hidden = !this.searchQuery;
     this.el.searchInput.placeholder = this.activeView === 'integrations'
       ? 'Buscar em playlists importadas, faixas ou pendências (ignora acentos)'
       : (this.activeView === 'downloads'
@@ -2190,12 +2421,13 @@ export class OuviraWebApp {
     if (this.activeView === 'favorites' || this.activeView === 'songs') {
       const favOnly = this.activeView === 'favorites';
       this.el.viewTitle.textContent = favOnly ? 'Favoritas' : 'Músicas';
-      const list = filterTracks(this.library.map((track) => this.displayLibraryTrack(track)), this.searchQuery, {
+      const list = this.trackSearchIndex.filter(this.library, this.searchQuery, {
         favoritesOnly: favOnly,
         favoriteIds: this.favorites,
+        displayFn: (track) => this.displayLibraryTrack(track),
       });
       this.el.viewMeta.textContent = `${list.length} ${list.length === 1 ? 'música' : 'músicas'} · 100% local neste navegador`;
-      this.renderTrackList(list, { emptyTitle: favOnly ? 'Nenhuma música favorita ainda' : 'Sua biblioteca local está pronta' });
+      this.renderTrackList(list, { emptyKind: favOnly ? 'favorites' : 'songs' });
       return;
     }
 
@@ -2268,30 +2500,100 @@ export class OuviraWebApp {
     }
   }
 
-  renderTrackList(tracks, { emptyTitle = 'Nenhuma música encontrada', headerExtra = '' } = {}) {
-    if (!tracks.length) {
-      this.el.viewContent.innerHTML = `
-        ${headerExtra}
-        <div class="panel empty-state">
-          <h3>${escapeHtml(emptyTitle)}</h3>
-          <p>Selecione arquivos locais ou pastas sincronizadas (Google Drive, Dropbox, OneDrive e NAS pelo seletor do SO), arraste para esta janela ou gere faixas de teste sintetizadas localmente (zero áudio de terceiros, sem upload silencioso).</p>
+  buildEmptyStateHtml(spec, { badge = '' } = {}) {
+    return `
+      <div class="panel empty-state" role="status">
+        ${badge ? `<span class="empty-state-badge">${escapeHtml(badge)}</span>` : ''}
+        <h3>${escapeHtml(spec.title)}</h3>
+        <p>${escapeHtml(spec.body)}</p>
+        ${spec.actions?.length ? `
           <div class="action-row">
-            <button type="button" class="btn btn-primary" data-empty-action="files">Selecionar arquivos</button>
-            <button type="button" class="btn" data-empty-action="demo">Gerar faixas de teste (local)</button>
+            ${spec.actions.map((action) => `
+              <button type="button" class="btn ${action.primary ? 'btn-primary' : ''}" data-empty-action="${escapeHtml(action.id)}">
+                ${escapeHtml(action.label)}
+              </button>
+            `).join('')}
           </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  bindEmptyStateActions(container) {
+    container.querySelectorAll('[data-empty-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.emptyAction;
+        if (action === 'files') this.el.filePicker.click();
+        else if (action === 'folder') this.pickFolder();
+        else if (action === 'demo') this.loadLocalDemoTracks();
+        else if (action === 'clear-search') this.clearLibrarySearch({ focusInput: true });
+        else if (action === 'go-songs') this.navigateTo('songs');
+      });
+    });
+  }
+
+  buildListPagerHtml(win, { kind, label, extraHtml = '', footer = false } = {}) {
+    if (win.pageCount <= 1 && !extraHtml) return '';
+    return `
+      <div class="list-window-bar ${footer ? 'is-footer' : ''}" role="navigation" aria-label="${escapeHtml(label)}">
+        <span class="list-window-summary">
+          Exibindo ${win.startIndex + 1}–${win.endIndex} de ${win.total}
+        </span>
+        <div class="list-pager">
+          ${extraHtml}
+          ${win.pageCount > 1 ? `
+            <button type="button" class="btn btn-sm" data-list-page="${escapeHtml(kind)}:${win.page - 1}" ${win.hasPrev ? '' : 'disabled'}>Anterior</button>
+            <span class="list-pager-status">Página ${win.page + 1} de ${win.pageCount}</span>
+            <button type="button" class="btn btn-sm" data-list-page="${escapeHtml(kind)}:${win.page + 1}" ${win.hasNext ? '' : 'disabled'}>Próxima</button>
+          ` : ''}
         </div>
-      `;
-      this.el.viewContent.querySelector('[data-empty-action="files"]')?.addEventListener('click', () => this.el.filePicker.click());
-      this.el.viewContent.querySelector('[data-empty-action="demo"]')?.addEventListener('click', () => this.loadLocalDemoTracks());
+      </div>
+    `;
+  }
+
+  bindListPager(container) {
+    container.querySelectorAll('[data-list-page]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [kind, rawPage] = btn.dataset.listPage.split(':');
+        const nextPage = Math.max(0, Number(rawPage) || 0);
+        if (kind === 'tracks') this.trackListPage = nextPage;
+        else if (kind === 'groups') this.groupListPage = nextPage;
+        else if (kind === 'queue') this.queueListPage = nextPage;
+        this.renderView();
+        this.el.viewTitle?.focus();
+      });
+    });
+  }
+
+  renderTrackList(tracks, { emptyKind = 'songs', emptyTitle = '', groupLabel = '', headerExtra = '' } = {}) {
+    if (!tracks.length) {
+      const spec = describeEmptyState(emptyKind, {
+        query: this.searchQuery,
+        libraryCount: this.library.length,
+        groupLabel,
+      });
+      if (emptyTitle && spec.kind === 'library-empty') spec.title = emptyTitle;
+      const badge = spec.kind === 'search-empty' ? 'Busca sem correspondência' : '100% local';
+      this.el.viewContent.innerHTML = `${headerExtra}${this.buildEmptyStateHtml(spec, { badge })}`;
+      this.bindEmptyStateActions(this.el.viewContent);
       return;
     }
 
+    const win = slicePage(tracks, this.trackListPage, DEFAULT_TRACK_PAGE_SIZE);
+    this.trackListPage = win.page;
     const currentRecId = this.queue.current?.recordingId;
+    const pagerTop = this.buildListPagerHtml(win, { kind: 'tracks', label: 'Paginação da lista de músicas' });
+    const pagerBottom = win.pageCount > 1
+      ? this.buildListPagerHtml(win, { kind: 'tracks', label: 'Paginação inferior da lista de músicas', footer: true })
+      : '';
+
     this.el.viewContent.innerHTML = `
       ${headerExtra}
       <div class="panel">
-        <ul class="track-list">
-          ${tracks.map((t, idx) => {
+        ${pagerTop}
+        <ul class="track-list" data-track-list-delegated="true">
+          ${win.items.map((t, localIdx) => {
+            const globalIdx = win.startIndex + localIdx;
             const isCur = t.recordingId === currentRecId;
             const fav = this.favorites.has(t.recordingId);
             const isOffline = this.offlineDownloads.hasCopy(t.recordingId);
@@ -2302,7 +2604,7 @@ export class OuviraWebApp {
                 <div class="cover-tile" style="background:${t.coverTint}">${cover
                   ? `<img class="library-cover-image" src="${escapeHtml(cover)}" alt="" loading="lazy">`
                   : escapeHtml((t.title[0] || 'O').toUpperCase())}</div>
-                <div class="track-info" data-play-idx="${idx}">
+                <div class="track-info" data-play-idx="${globalIdx}">
                   <div class="track-title">${escapeHtml(t.title)} ${isOffline ? '<span class="offline-pill">Offline</span>' : ''}</div>
                   <div class="track-sub">${escapeHtml(t.artist)} · ${escapeHtml(t.album)}${t.lyrics?.length ? ' · LRC' : ''}${isOffline && !t.file ? ' · Cópia no IndexedDB' : ''}</div>
                 </div>
@@ -2320,45 +2622,53 @@ export class OuviraWebApp {
             `;
           }).join('')}
         </ul>
+        ${pagerBottom}
       </div>
     `;
 
-    this.el.viewContent.querySelectorAll('[data-play-idx]').forEach((el) => {
-      el.addEventListener('click', async () => {
-        const idx = Number(el.dataset.playIdx);
-        this.queue.setQueue(tracks.map((t) => this.trackToQueueItem(t)), idx);
-        await this.loadCurrentTrack({ autoplay: true });
-        this.persistCheckpoint(true);
-        this.pushConnectState(true);
-      });
-    });
-    this.el.viewContent.querySelectorAll('[data-next-rec]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const track = this.byRecordingId.get(btn.dataset.nextRec);
+    this.bindListPager(this.el.viewContent);
+
+    const listEl = this.el.viewContent.querySelector('[data-track-list-delegated]');
+    listEl?.addEventListener('click', async (event) => {
+      const target = event.target.closest('[data-edit-track], [data-next-rec], [data-add-rec], [data-fav-rec], [data-play-idx]');
+      if (!target) return;
+      if (target.dataset.editTrack) {
+        this.libraryView.openEditor(target.dataset.editTrack, target);
+        return;
+      }
+      if (target.dataset.nextRec) {
+        const track = this.byRecordingId.get(target.dataset.nextRec);
         if (!track) return;
         this.queue.playNext(this.trackToQueueItem(track));
         this.toast(`"${track.title}" tocará a seguir.`);
         this.updateBadges();
         this.persistCheckpoint(true);
         this.pushConnectState(true);
-      });
-    });
-    this.el.viewContent.querySelectorAll('[data-add-rec]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const track = this.byRecordingId.get(btn.dataset.addRec);
+        return;
+      }
+      if (target.dataset.addRec) {
+        const track = this.byRecordingId.get(target.dataset.addRec);
         if (!track) return;
         this.queue.append(this.trackToQueueItem(track));
         this.toast(`"${track.title}" adicionada à fila (ocorrência própria).`);
         this.updateBadges();
         this.persistCheckpoint(true);
         this.pushConnectState(true);
-      });
-    });
-    this.el.viewContent.querySelectorAll('[data-fav-rec]').forEach((btn) => {
-      btn.addEventListener('click', () => this.toggleFavorite(btn.dataset.favRec));
-    });
-    this.el.viewContent.querySelectorAll('[data-edit-track]').forEach((btn) => {
-      btn.addEventListener('click', () => this.libraryView.openEditor(btn.dataset.editTrack, btn));
+        return;
+      }
+      if (target.dataset.favRec) {
+        this.toggleFavorite(target.dataset.favRec);
+        return;
+      }
+      if (target.dataset.playIdx !== undefined) {
+        const idx = Number(target.dataset.playIdx);
+        this.queue.setQueue(tracks.map((t) => this.trackToQueueItem(t)), idx);
+        const res = await this.loadCurrentTrack({ autoplay: true });
+        if (res?.status !== 'aborted') {
+          this.persistCheckpoint(true);
+          this.pushConnectState(true);
+        }
+      }
     });
   }
 
@@ -2367,24 +2677,30 @@ export class OuviraWebApp {
     const titles = { albums: 'Álbuns', artists: 'Artistas', folders: 'Pastas' };
     this.el.viewTitle.textContent = this.selectedGroup ? this.selectedGroup.key : titles[kind];
 
-    const catalog = this.library.map((track) => this.displayLibraryTrack(track));
     if (this.selectedGroup) {
-      const subset = filterTracks(
-        catalog.filter((t) => (t[field] || 'Sem categoria') === this.selectedGroup.key),
-        this.searchQuery,
-      );
+      const subset = this.trackSearchIndex.filter(this.library, this.searchQuery, {
+        displayFn: (track) => this.displayLibraryTrack(track),
+      }).filter((t) => (t[field] || 'Sem categoria') === this.selectedGroup.key);
       this.el.viewMeta.textContent = `${subset.length} música(s) em ${this.selectedGroup.key}`;
       const backBar = `<div style="margin-bottom:10px"><button type="button" class="btn btn-sm" id="btn-back-groups">← Voltar para ${titles[kind]}</button></div>`;
-      this.renderTrackList(subset, { headerExtra: backBar });
+      this.renderTrackList(subset, {
+        emptyKind: 'group-tracks',
+        groupLabel: this.selectedGroup.key,
+        headerExtra: backBar,
+      });
       document.getElementById('btn-back-groups')?.addEventListener('click', () => {
         this.selectedGroup = null;
+        this.trackListPage = 0;
         this.renderView();
       });
       return;
     }
 
     const groups = new Map();
-    for (const t of filterTracks(catalog, this.searchQuery)) {
+    const filteredCatalog = this.trackSearchIndex.filter(this.library, this.searchQuery, {
+      displayFn: (track) => this.displayLibraryTrack(track),
+    });
+    for (const t of filteredCatalog) {
       const k = t[field] || 'Sem categoria';
       const arr = groups.get(k) || [];
       arr.push(t);
@@ -2428,13 +2744,30 @@ export class OuviraWebApp {
       : '';
 
     if (!groups.size) {
-      this.el.viewContent.innerHTML = `${hybridStorageHtml}${savedFolderHtml}<div class="panel empty-state"><h3>Nenhum item em ${titles[kind]}</h3><p>Adicione arquivos ou pastas locais, de nuvem sincronizada (Drive, Dropbox, OneDrive) ou NAS para organizar sua biblioteca.</p></div>`;
+      const emptySpec = describeEmptyState(kind, {
+        query: this.searchQuery,
+        libraryCount: this.library.length,
+        sectionTitle: titles[kind],
+      });
+      this.el.viewContent.innerHTML = `${hybridStorageHtml}${savedFolderHtml}${this.buildEmptyStateHtml(emptySpec, {
+        badge: emptySpec.kind === 'search-empty' ? 'Busca sem correspondência' : titles[kind],
+      })}`;
+      this.bindEmptyStateActions(this.el.viewContent);
     } else {
+      const entries = [...groups.entries()];
+      const win = slicePage(entries, this.groupListPage, DEFAULT_GROUP_PAGE_SIZE);
+      this.groupListPage = win.page;
+      const pagerTop = this.buildListPagerHtml(win, { kind: 'groups', label: `Paginação de ${titles[kind]}` });
+      const pagerBottom = win.pageCount > 1
+        ? this.buildListPagerHtml(win, { kind: 'groups', label: `Paginação inferior de ${titles[kind]}`, footer: true })
+        : '';
+
       this.el.viewContent.innerHTML = `
         ${hybridStorageHtml}
         ${savedFolderHtml}
-        <div class="card-grid">
-          ${[...groups.entries()].map(([name, items]) => `
+        ${pagerTop}
+        <div class="card-grid" data-group-grid-delegated="true">
+          ${win.items.map(([name, items]) => `
             <button type="button" class="group-card" data-open-group="${escapeHtml(name)}">
               <div class="cover-tile" style="background:${items[0].coverTint}">${escapeHtml((name[0] || 'O').toUpperCase())}</div>
               <h4>${escapeHtml(name)}</h4>
@@ -2442,17 +2775,20 @@ export class OuviraWebApp {
             </button>
           `).join('')}
         </div>
+        ${pagerBottom}
       `;
+      this.bindListPager(this.el.viewContent);
     }
 
     document.getElementById('btn-hybrid-open-folder')?.addEventListener('click', () => this.pickFolder());
     document.getElementById('btn-hybrid-open-files')?.addEventListener('click', () => this.el.filePicker.click());
 
-    this.el.viewContent.querySelectorAll('[data-open-group]').forEach((card) => {
-      card.addEventListener('click', () => {
-        this.selectedGroup = { kind, key: card.dataset.openGroup };
-        this.renderView();
-      });
+    this.el.viewContent.querySelector('[data-group-grid-delegated]')?.addEventListener('click', (event) => {
+      const card = event.target.closest('[data-open-group]');
+      if (!card) return;
+      this.selectedGroup = { kind, key: card.dataset.openGroup };
+      this.trackListPage = 0;
+      this.renderView();
     });
     this.el.viewContent.querySelectorAll('[data-reopen-dir]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2489,31 +2825,61 @@ export class OuviraWebApp {
     `;
 
     if (!this.queue.queue.length) {
-      this.el.viewContent.innerHTML = `${controls}<div class="panel empty-state"><h3>Fila vazia</h3><p>Clique em qualquer música da biblioteca ou use "+ Fila" para montar uma sequência (inclusive com repetições intencionais).</p></div>`;
+      const emptySpec = describeEmptyState('queue', { libraryCount: this.library.length });
+      this.el.viewContent.innerHTML = `${controls}${this.buildEmptyStateHtml(emptySpec, { badge: 'Fila atual' })}`;
+      this.bindEmptyStateActions(this.el.viewContent);
     } else {
       const curOcc = this.queue.current?.occurrenceId;
+      const win = slicePage(this.queue.queue, this.queueListPage, DEFAULT_QUEUE_PAGE_SIZE);
+      this.queueListPage = win.page;
+      const currentPage = this.queue.currentIndex >= 0
+        ? pageForItemIndex(this.queue.currentIndex, this.queue.queue.length, DEFAULT_QUEUE_PAGE_SIZE)
+        : 0;
+      const jumpBtnHtml = win.pageCount > 1 && this.queue.currentIndex >= 0 && currentPage !== win.page
+        ? `<button type="button" class="btn btn-sm" id="btn-queue-jump-current">Ir para a faixa atual (#${this.queue.currentIndex + 1})</button>`
+        : '';
+      const pagerTop = this.buildListPagerHtml(win, {
+        kind: 'queue',
+        label: 'Paginação da fila de reprodução',
+        extraHtml: jumpBtnHtml,
+      });
+      const pagerBottom = win.pageCount > 1
+        ? this.buildListPagerHtml(win, { kind: 'queue', label: 'Paginação inferior da fila de reprodução', footer: true })
+        : '';
+
       this.el.viewContent.innerHTML = `
         ${controls}
         <div class="panel">
-          <ul class="track-list">
-            ${this.queue.queue.map((item, idx) => `
-              <li class="track-row ${item.occurrenceId === curOcc ? 'current' : ''}">
-                <span style="min-width:24px;color:var(--dim);font-variant-numeric:tabular-nums;font-weight:700">${idx + 1}</span>
-                <button type="button" class="track-info queue-track-select" data-sel-occ="${escapeHtml(item.occurrenceId)}" ${item.occurrenceId === curOcc ? 'aria-current="true"' : ''}>
-                  <span class="track-title">${escapeHtml(this.displayLibraryTrack(item).title)}</span>
-                  <span class="track-sub">${escapeHtml(this.displayLibraryTrack(item).artist)}</span>
-                </button>
-                <span class="track-time">${millisText(item.durationMs)}</span>
-                <div class="track-actions">
-                  <button type="button" class="btn btn-sm" data-move-up="${escapeHtml(item.occurrenceId)}" aria-label="Subir a faixa ${idx + 1}" ${idx === 0 ? 'disabled' : ''}>↑</button>
-                  <button type="button" class="btn btn-sm" data-move-down="${escapeHtml(item.occurrenceId)}" aria-label="Descer a faixa ${idx + 1}" ${idx === this.queue.queue.length - 1 ? 'disabled' : ''}>↓</button>
-                  <button type="button" class="btn btn-sm btn-danger" data-rem-occ="${escapeHtml(item.occurrenceId)}" aria-label="Remover a faixa ${idx + 1}">Remover</button>
-                </div>
-              </li>
-            `).join('')}
+          ${pagerTop}
+          <ul class="track-list" data-queue-list-delegated="true">
+            ${win.items.map((item, localIdx) => {
+              const idx = win.startIndex + localIdx;
+              const shown = this.displayLibraryTrack(item);
+              return `
+                <li class="track-row ${item.occurrenceId === curOcc ? 'current' : ''}">
+                  <span style="min-width:24px;color:var(--dim);font-variant-numeric:tabular-nums;font-weight:700">${idx + 1}</span>
+                  <button type="button" class="track-info queue-track-select" data-sel-occ="${escapeHtml(item.occurrenceId)}" ${item.occurrenceId === curOcc ? 'aria-current="true"' : ''}>
+                    <span class="track-title">${escapeHtml(shown.title)}</span>
+                    <span class="track-sub">${escapeHtml(shown.artist)}</span>
+                  </button>
+                  <span class="track-time">${millisText(item.durationMs)}</span>
+                  <div class="track-actions">
+                    <button type="button" class="btn btn-sm" data-move-up="${escapeHtml(item.occurrenceId)}" aria-label="Subir a faixa ${idx + 1}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                    <button type="button" class="btn btn-sm" data-move-down="${escapeHtml(item.occurrenceId)}" aria-label="Descer a faixa ${idx + 1}" ${idx === this.queue.queue.length - 1 ? 'disabled' : ''}>↓</button>
+                    <button type="button" class="btn btn-sm btn-danger" data-rem-occ="${escapeHtml(item.occurrenceId)}" aria-label="Remover a faixa ${idx + 1}">Remover</button>
+                  </div>
+                </li>
+              `;
+            }).join('')}
           </ul>
+          ${pagerBottom}
         </div>
       `;
+      this.bindListPager(this.el.viewContent);
+      document.getElementById('btn-queue-jump-current')?.addEventListener('click', () => {
+        this.queueListPage = currentPage;
+        this.renderView();
+      });
     }
 
     this.namedQueueView.bind(this.el.viewContent);
@@ -2543,48 +2909,54 @@ export class OuviraWebApp {
     });
     document.getElementById('btn-clear-queue')?.addEventListener('click', () => {
       this.queue.setQueue([], -1);
+      this.queueListPage = 0;
       this.resetQueuePlayback(this.queue);
       this.persistCheckpoint(true);
       this.renderAll();
       this.pushConnectState(true);
     });
-    this.el.viewContent.querySelectorAll('[data-sel-occ]').forEach((el) => {
-      el.addEventListener('click', async () => {
-        this.queue.selectOccurrence(el.dataset.selOcc);
-        await this.loadCurrentTrack({ autoplay: true });
-        this.persistCheckpoint(true);
-        this.pushConnectState(true);
-      });
-    });
-    this.el.viewContent.querySelectorAll('[data-move-up]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.queue.moveOccurrence(btn.dataset.moveUp, -1);
-        this.persistCheckpoint(true);
-        this.renderView();
-        this.pushConnectState(true);
-      });
-    });
-    this.el.viewContent.querySelectorAll('[data-move-down]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.queue.moveOccurrence(btn.dataset.moveDown, 1);
+
+    this.el.viewContent.querySelector('[data-queue-list-delegated]')?.addEventListener('click', async (event) => {
+      const target = event.target.closest('[data-sel-occ], [data-move-up], [data-move-down], [data-rem-occ]');
+      if (!target) return;
+      if (target.dataset.selOcc) {
+        this.queue.selectOccurrence(target.dataset.selOcc);
+        const res = await this.loadCurrentTrack({ autoplay: true });
+        if (res?.status !== 'aborted') {
+          this.persistCheckpoint(true);
+          this.pushConnectState(true);
+        }
+        return;
+      }
+      if (target.dataset.moveUp) {
+        this.queue.moveOccurrence(target.dataset.moveUp, -1);
         this.persistCheckpoint(true);
         this.renderView();
         this.pushConnectState(true);
-      });
-    });
-    this.el.viewContent.querySelectorAll('[data-rem-occ]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const wasCurrent = this.queue.current?.occurrenceId === btn.dataset.remOcc;
+        return;
+      }
+      if (target.dataset.moveDown) {
+        this.queue.moveOccurrence(target.dataset.moveDown, 1);
+        this.persistCheckpoint(true);
+        this.renderView();
+        this.pushConnectState(true);
+        return;
+      }
+      if (target.dataset.remOcc) {
+        const wasCurrent = this.queue.current?.occurrenceId === target.dataset.remOcc;
         const autoplay = this.playbackStatus === 'playing';
-        this.queue.removeOccurrence(btn.dataset.remOcc);
+        this.queue.removeOccurrence(target.dataset.remOcc);
         if (wasCurrent) {
           this.resetQueuePlayback(this.queue);
-          if (this.queue.current) await this.loadCurrentTrack({ autoplay });
+          if (this.queue.current) {
+            const res = await this.loadCurrentTrack({ autoplay });
+            if (res?.status === 'aborted') return;
+          }
         }
         this.persistCheckpoint(true);
         this.renderAll();
         this.pushConnectState(true);
-      });
+      }
     });
   }
 
@@ -3185,10 +3557,114 @@ export class OuviraWebApp {
     });
   }
 
+  setMobileNavOpen(open) {
+    this.mobileNavOpen = Boolean(open);
+    if (this.el?.navPanel) {
+      this.el.navPanel.dataset.mobileOpen = this.mobileNavOpen ? 'true' : 'false';
+    }
+    this.el?.btnNavToggle?.setAttribute('aria-expanded', String(this.mobileNavOpen));
+  }
+
+  setNavGroupExpanded(groupId, expanded) {
+    const isExpanded = Boolean(expanded);
+    if (isExpanded) this.collapsedNavGroups.delete(groupId);
+    else this.collapsedNavGroups.add(groupId);
+    const toggle = document.querySelector(`[data-nav-group-toggle="${groupId}"]`);
+    const container = document.getElementById(`nav-group-${groupId}`);
+    toggle?.setAttribute('aria-expanded', String(isExpanded));
+    if (container) container.hidden = !isExpanded;
+  }
+
+  getVisibleNavButtons() {
+    if (!this.el?.navList) return [];
+    return [...this.el.navList.querySelectorAll('.nav-btn')].filter((btn) => {
+      if (btn.hidden) return false;
+      const itemsWrap = btn.closest('.nav-group-items');
+      const groupEl = btn.closest('.nav-group');
+      return (!itemsWrap || !itemsWrap.hidden) && (!groupEl || !groupEl.hidden);
+    });
+  }
+
+  applyNavFilter(query) {
+    this.navFilterQuery = String(query ?? '');
+    if (this.el?.navFilter && this.el.navFilter.value !== this.navFilterQuery) {
+      this.el.navFilter.value = this.navFilterQuery;
+    }
+    const result = filterNavGroups(this.navFilterQuery);
+    const matchedByGroup = new Map(result.groups.map(({ group, items }) => [
+      group.id,
+      new Set(items.map((item) => item.id)),
+    ]));
+    const filtering = result.normalized.length > 0;
+
+    document.querySelectorAll('[data-nav-group]').forEach((groupEl) => {
+      const groupId = groupEl.dataset.navGroup;
+      const matchedIds = matchedByGroup.get(groupId);
+      const countEl = groupEl.querySelector(`[data-nav-group-count="${groupId}"]`);
+      const itemsWrap = groupEl.querySelector('.nav-group-items');
+      const toggle = groupEl.querySelector(`[data-nav-group-toggle="${groupId}"]`);
+
+      if (!matchedIds || matchedIds.size === 0) {
+        groupEl.hidden = true;
+        return;
+      }
+      groupEl.hidden = false;
+      if (countEl) countEl.textContent = String(matchedIds.size);
+      groupEl.querySelectorAll('[data-nav-group-item]').forEach((btn) => {
+        btn.hidden = !matchedIds.has(btn.dataset.nav);
+      });
+      const expanded = filtering ? true : !this.collapsedNavGroups.has(groupId);
+      toggle?.setAttribute('aria-expanded', String(expanded));
+      if (itemsWrap) itemsWrap.hidden = !expanded;
+    });
+
+    if (this.el?.navFilterEmpty) {
+      const empty = filtering && result.totalMatches === 0;
+      this.el.navFilterEmpty.hidden = !empty;
+      if (empty && this.el.navFilterEmptyText) {
+        this.el.navFilterEmptyText.textContent = describeEmptyState('nav-filter', { query: this.navFilterQuery }).body;
+      }
+    }
+  }
+
+  updateNavContext(view) {
+    const found = findNavItem(view);
+    if (this.el?.viewGroupLabel && found) {
+      this.el.viewGroupLabel.textContent = found.group.label;
+    }
+    if (this.el?.mobileNavCurrent && found) {
+      this.el.mobileNavCurrent.textContent = found.item.label;
+    }
+    document.querySelectorAll('[data-quick-nav]').forEach((btn) => {
+      btn.setAttribute('aria-current', btn.dataset.quickNav === view ? 'page' : 'false');
+    });
+  }
+
+  clearLibrarySearch({ focusInput = false } = {}) {
+    this.searchQuery = '';
+    this.trackListPage = 0;
+    this.groupListPage = 0;
+    if (this.activeView === 'library') this.libraryView.page = 0;
+    if (this.el?.searchInput) this.el.searchInput.value = '';
+    if (this.el?.btnClearSearch) this.el.btnClearSearch.hidden = true;
+    this.renderView();
+    if (focusInput) this.el?.searchInput?.focus();
+  }
+
   navigateTo(view) {
     const prev = this.activeView;
     this.activeView = view;
     this.selectedGroup = null;
+    this.trackListPage = 0;
+    this.groupListPage = 0;
+    if (view === 'queue' && this.queue.currentIndex >= 0) {
+      this.queueListPage = pageForItemIndex(this.queue.currentIndex, this.queue.queue.length, DEFAULT_QUEUE_PAGE_SIZE);
+    }
+    const found = findNavItem(view);
+    if (found) {
+      this.setNavGroupExpanded(found.group.id, true);
+    }
+    this.setMobileNavOpen(false);
     if (prev === 'connect' && view !== 'connect') {
       this.cloudRemote.stopControllerPolling();
     }
@@ -3198,6 +3674,7 @@ export class OuviraWebApp {
     document.querySelectorAll('[data-nav]').forEach((b) => {
       b.setAttribute('aria-current', b.dataset.nav === view ? 'page' : 'false');
     });
+    this.updateNavContext(view);
     this.renderView();
     if (['library', 'queue', 'audio', 'recognition'].includes(view)) this.el.viewTitle.focus();
     if (view === 'connect' && this.syncClient.isLinked) {

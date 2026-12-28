@@ -1,6 +1,7 @@
 <Application x:Class="Ouvira.Windows.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Ouvira.Windows"
              StartupUri="MainWindow.xaml">
   <Application.Resources>
     <FontFamily x:Key="OuviraFont">pack://application:,,,/Assets/#Manrope</FontFamily>
@@ -34,6 +35,7 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -43,11 +45,15 @@
                     BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="12"
                     Padding="{TemplateBinding Padding}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Bd" Property="Opacity" Value="0.90"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
@@ -63,11 +69,188 @@
       <Setter Property="Foreground" Value="{DynamicResource AccentGlyph}"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="FocusRing" BorderThickness="2" BorderBrush="Transparent" CornerRadius="14" Padding="1">
+              <Border x:Name="Bd"
+                      Background="{TemplateBinding Background}"
+                      CornerRadius="12"
+                      Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Opacity" Value="0.92"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource TextMain}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
 
     <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource OuviraButton}">
       <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
+    </Style>
+
+    <Style x:Key="NavGroupToggle" TargetType="Button">
+      <Setter Property="FontFamily" Value="{StaticResource OuviraFont}"/>
+      <Setter Property="FontSize" Value="10.5"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextDim}"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="Padding" Value="6,5"/>
+      <Setter Property="Margin" Value="0,8,0,3"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd"
+                    Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="8"
+                    Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BgSurface}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="NavItemButton" TargetType="Button">
+      <Setter Property="FontFamily" Value="{StaticResource OuviraFont}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Padding" Value="10,7"/>
+      <Setter Property="Margin" Value="0,0,0,3"/>
+      <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="local:NavAssist.ShortcutBrush" Value="{DynamicResource TextDim}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="FocusRing" BorderThickness="2" BorderBrush="Transparent" CornerRadius="13">
+              <Border x:Name="Bd"
+                      Background="{TemplateBinding Background}"
+                      BorderBrush="{TemplateBinding BorderBrush}"
+                      BorderThickness="{TemplateBinding BorderThickness}"
+                      CornerRadius="11"
+                      Padding="{TemplateBinding Padding}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <ContentPresenter Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                  <TextBlock x:Name="ShortcutBadge"
+                             Grid.Column="1"
+                             Text="{Binding Path=(local:NavAssist.Shortcut), RelativeSource={RelativeSource TemplatedParent}}"
+                             FontSize="10"
+                             FontWeight="SemiBold"
+                             Foreground="{Binding Path=(local:NavAssist.ShortcutBrush), RelativeSource={RelativeSource TemplatedParent}}"
+                             Opacity="0.85"
+                             VerticalAlignment="Center"/>
+                </Grid>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="local:NavAssist.Shortcut" Value="">
+                <Setter TargetName="ShortcutBadge" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+              <Trigger Property="local:NavAssist.ShowShortcut" Value="False">
+                <Setter TargetName="ShortcutBadge" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BgSurface2}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="NavItemButtonActive" TargetType="Button" BasedOn="{StaticResource NavItemButton}">
+      <Setter Property="Background" Value="{DynamicResource AccentPrimary}"/>
+      <Setter Property="Foreground" Value="{DynamicResource AccentGlyph}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="local:NavAssist.ShortcutBrush" Value="{DynamicResource AccentGlyph}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="FocusRing" BorderThickness="2" BorderBrush="Transparent" CornerRadius="13">
+              <Border x:Name="Bd"
+                      Background="{TemplateBinding Background}"
+                      CornerRadius="11"
+                      Padding="{TemplateBinding Padding}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <ContentPresenter Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                  <TextBlock x:Name="ShortcutBadge"
+                             Grid.Column="1"
+                             Text="{Binding Path=(local:NavAssist.Shortcut), RelativeSource={RelativeSource TemplatedParent}}"
+                             FontSize="10"
+                             FontWeight="Bold"
+                             Foreground="{Binding Path=(local:NavAssist.ShortcutBrush), RelativeSource={RelativeSource TemplatedParent}}"
+                             Opacity="0.88"
+                             VerticalAlignment="Center"/>
+                </Grid>
+              </Border>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="local:NavAssist.Shortcut" Value="">
+                <Setter TargetName="ShortcutBadge" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+              <Trigger Property="local:NavAssist.ShowShortcut" Value="False">
+                <Setter TargetName="ShortcutBadge" Property="Visibility" Value="Collapsed"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Opacity" Value="0.92"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource TextMain}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
 
     <Style x:Key="OuviraInput" TargetType="TextBox">
@@ -79,15 +262,23 @@
       <Setter Property="CaretBrush" Value="{DynamicResource AccentPrimary}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}"/>
       <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="TextBox">
-            <Border Background="{TemplateBinding Background}"
+            <Border x:Name="Bd"
+                    Background="{TemplateBinding Background}"
                     BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="12">
               <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
             </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -102,15 +293,23 @@
       <Setter Property="CaretBrush" Value="{DynamicResource AccentPrimary}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}"/>
       <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="PasswordBox">
-            <Border Background="{TemplateBinding Background}"
+            <Border x:Name="Bd"
+                    Background="{TemplateBinding Background}"
                     BorderBrush="{TemplateBinding BorderBrush}"
                     BorderThickness="{TemplateBinding BorderThickness}"
                     CornerRadius="12">
               <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
             </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>

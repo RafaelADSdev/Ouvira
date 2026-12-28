@@ -124,7 +124,7 @@ function createFakeAudioWithRemote({
 // =========================================================================
 
 test('0.7.0 Seleção para amigos v1: aceita exemplo do contrato e bloqueia campos extras, limites e vazamentos', () => {
-  assert.equal(WEB_VERSION, '0.8.0');
+  assert.equal(WEB_VERSION, '0.9.0');
 
   const contractJson = '{"format":"ouvira-selection","version":1,"name":"Encontro","items":[{"title":"Brisa","artist":"Lia","album":"","durationMs":123000}]}';
   const parsed = parseFriendSelectionInput(contractJson);

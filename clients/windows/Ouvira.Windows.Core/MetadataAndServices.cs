@@ -9,8 +9,8 @@ namespace Ouvira.Windows.Core;
 
 public static class OuviraVersionInfo
 {
-    public const string Current = "0.8.0";
-    public const string MusicBrainzUserAgent = "Ouvira/0.8.0 (https://github.com/RafaelADSdev/Ouvira)";
+    public const string Current = "0.9.0";
+    public const string MusicBrainzUserAgent = "Ouvira/0.9.0 (https://github.com/RafaelADSdev/Ouvira)";
 }
 
 /// <summary>
@@ -263,7 +263,7 @@ public sealed class MusicBrainzException(string message, int? statusCode = null)
 
 /// <summary>
 /// Cliente MusicBrainz somente HTTPS, 1 requisição por segundo, sem repetição automática de erros.
-/// Identificação obrigatória: Ouvira/0.8.0 (https://github.com/RafaelADSdev/Ouvira).
+/// Identificação obrigatória: Ouvira/0.9.0 (https://github.com/RafaelADSdev/Ouvira).
 /// </summary>
 public sealed class MusicBrainzClient
 {

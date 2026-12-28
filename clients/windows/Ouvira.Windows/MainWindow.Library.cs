@@ -148,9 +148,7 @@ public partial class MainWindow
         if (_activeSection != "library-center") return;
         var view = LibraryCenterView;
         var selected = (view.Tracks.SelectedItem as LibraryTrackRow)?.Id;
-        var search = LibraryBackupCodec.Normalize(view.TrackSearch.Text);
-        var rows = _library.Where(t => search.Length == 0 ||
-                LibraryBackupCodec.Normalize($"{t.Title} {t.Artist} {t.Album} {t.OriginalMetadata.Title}").Contains(search, StringComparison.Ordinal))
+        var rows = _librarySearchIndex.Filter(_library, view.TrackSearch.Text, includeOriginalTitle: true)
             .OrderBy(t => t.Title, StringComparer.CurrentCultureIgnoreCase)
             .Select(t => new LibraryTrackRow(t.RecordingId, $"{t.Title} — {t.Artist} · {t.Album}")).ToArray();
         _refreshingLibraryCenter = true;

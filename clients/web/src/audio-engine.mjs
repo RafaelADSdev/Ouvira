@@ -78,45 +78,59 @@ export class AudioEngine {
     this.filters = [];
     this.eqGains = [0, 0, 0, 0, 0];
     this.awaitingInteraction = false;
+    this._clearing = false;
     this.leveler = new TrackLeveler(onLevel);
     this.outputId = '';
 
     this.callbacks = { onTimeUpdate, onEnded, onPlayState, onMetadata, onError, onSeeking, onSeeked, onBuffering };
 
+    const isActiveSource = () => !this._clearing && Boolean(this.currentUrl);
+
     this.audio.addEventListener('timeupdate', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onTimeUpdate?.(this.positionMs, this.durationMs);
     });
     this.audio.addEventListener('loadedmetadata', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onMetadata?.(this.durationMs);
     });
     this.audio.addEventListener('ended', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onEnded?.();
     });
     this.audio.addEventListener('play', () => {
+      if (!isActiveSource()) return;
       this.awaitingInteraction = false;
       this.callbacks.onPlayState?.('playing');
     });
     this.audio.addEventListener('playing', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onBuffering?.(false, this.positionMs);
     });
     this.audio.addEventListener('waiting', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onBuffering?.(true, this.positionMs);
     });
     this.audio.addEventListener('stalled', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onBuffering?.(true, this.positionMs);
     });
     this.audio.addEventListener('seeking', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onSeeking?.(this.positionMs);
     });
     this.audio.addEventListener('seeked', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onSeeked?.(this.positionMs);
     });
     this.audio.addEventListener('pause', () => {
+      if (!isActiveSource()) return;
       if (!this.awaitingInteraction) {
         this.callbacks.onPlayState?.('paused');
       }
     });
     this.audio.addEventListener('error', () => {
+      if (!isActiveSource()) return;
       this.callbacks.onError?.('Não foi possível decodificar este arquivo de áudio no navegador.');
     });
   }
@@ -235,6 +249,7 @@ export class AudioEngine {
   }
 
   async play(canPlay = () => true) {
+    const urlAtStart = this.currentUrl;
     if (!canPlay()) return { ok: false, status: 'aborted' };
     this._ensureEqGraph();
     if (!this.audioCtx && this.leveler?.enabled) this.leveler.apply('unsupported', 1);
@@ -245,14 +260,26 @@ export class AudioEngine {
         // Segue tentando reproduzir
       }
     }
-    if (!canPlay()) return { ok: false, status: 'aborted' };
+    if (!canPlay() || this.currentUrl !== urlAtStart) return { ok: false, status: 'aborted' };
     try {
       await this.audio.play();
-      if (!canPlay()) return { ok: false, status: 'aborted' };
+      if (!canPlay() || this.currentUrl !== urlAtStart) {
+        if (this.currentUrl === urlAtStart) {
+          this._clearing = true;
+          try {
+            this.audio.pause?.();
+          } catch {
+            // Ignora erro ao pausar reprodução abortada
+          } finally {
+            this._clearing = false;
+          }
+        }
+        return { ok: false, status: 'aborted' };
+      }
       this.awaitingInteraction = false;
       return { ok: true, status: 'playing' };
     } catch (err) {
-      if (!canPlay()) return { ok: false, status: 'aborted' };
+      if (!canPlay() || this.currentUrl !== urlAtStart) return { ok: false, status: 'aborted' };
       if (err?.name === 'NotAllowedError') {
         this.awaitingInteraction = true;
         this.callbacks.onPlayState?.('awaiting_interaction');
@@ -280,27 +307,32 @@ export class AudioEngine {
    * Essencial ao trocar de escopo (visitante/conta/perfil) ou remover a cópia offline em reprodução.
    */
   clear() {
-    this.cancelPendingSeek?.();
-    this.leveler.setSource(null);
-    this.awaitingInteraction = false;
+    this._clearing = true;
     try {
-      this.audio.pause();
-    } catch {
-      // Ignora erro em ambiente sem reprodução ativa
-    }
-    if (this.currentUrl) {
+      this.cancelPendingSeek?.();
+      this.leveler.setSource(null);
+      this.awaitingInteraction = false;
       try {
-        URL.revokeObjectURL(this.currentUrl);
+        this.audio.pause();
       } catch {
-        // Ignora revogação redundante
+        // Ignora erro em ambiente sem reprodução ativa
       }
-      this.currentUrl = null;
-    }
-    try {
-      this.audio.removeAttribute('src');
-      this.audio.load();
-    } catch {
-      this.audio.src = '';
+      if (this.currentUrl) {
+        try {
+          URL.revokeObjectURL(this.currentUrl);
+        } catch {
+          // Ignora revogação redundante
+        }
+        this.currentUrl = null;
+      }
+      try {
+        this.audio.removeAttribute('src');
+        this.audio.load();
+      } catch {
+        this.audio.src = '';
+      }
+    } finally {
+      this._clearing = false;
     }
     this.callbacks.onPlayState?.('idle');
   }

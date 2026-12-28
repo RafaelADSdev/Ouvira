@@ -78,6 +78,7 @@ public partial class MainWindow : Window
     private readonly List<LocalTrack> _library = [];
     private readonly Dictionary<string, LocalTrack> _byRecId = new(StringComparer.Ordinal);
     private readonly HashSet<string> _knownPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ScopeTransitionState _scopeTransition = new(ReplayScope.GuestScopeKey);
 
     private string _activeSection = "songs";
     private string _currentTheme = "escuro";
@@ -128,6 +129,7 @@ public partial class MainWindow : Window
         _tickTimer.Start();
 
         RestorePreviousState();
+        InitializeNavigationAndSearch();
         StartLocalConnectServer();
         RefreshAllUi();
     }
@@ -411,6 +413,8 @@ public partial class MainWindow : Window
         if (!_byRecId.TryGetValue(cur.RecordingId, out var track))
         {
             _audio.Unload();
+            RefreshNowPlayingUi();
+            SyncConnectState();
             SetStatus($"Arquivo de \"{cur.Title}\" não encontrado no disco nem em cópias offline.");
             return;
         }
@@ -418,6 +422,8 @@ public partial class MainWindow : Window
         if (playablePath is null)
         {
             _audio.Unload();
+            RefreshNowPlayingUi();
+            SyncConnectState();
             SetStatus(cur.ManagedCopyScopeKey is not null
                 ? $"A cópia offline de \"{cur.Title}\" está indisponível no escopo ativo."
                 : string.Equals(track.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase)
@@ -428,6 +434,8 @@ public partial class MainWindow : Window
         if (!_audio.Load(playablePath, startPositionMs, autoPlay))
         {
             _audio.Unload();
+            RefreshNowPlayingUi();
+            SyncConnectState();
             SetStatus("O arquivo deixou de estar disponível.");
             return;
         }
@@ -442,6 +450,7 @@ public partial class MainWindow : Window
 
     private void PlayCurrent()
     {
+        SyncReplayScope();
         if (_queue.Current is null)
         {
             if (_library.Count == 0)
@@ -676,18 +685,19 @@ public partial class MainWindow : Window
 
     private void RefreshLibraryUi()
     {
-        var query = TextLogic.Folded(SearchBox.Text);
+        var previousSelectedId = (LibraryList.SelectedItem as TrackListRow)?.RecordingId;
         var favOnly = _activeSection == "favorites";
-        var filtered = _library.Where(t =>
-        {
-            if (favOnly && !_favorites.Contains(t.RecordingId)) return false;
-            if (string.IsNullOrEmpty(query)) return true;
-            var hay = TextLogic.Folded($"{t.Title} {t.Artist} {t.Album} {t.Folder} {StorageSourceKind.ShortLabel(t.SourceKind)}");
-            return hay.Contains(query, StringComparison.Ordinal);
-        }).ToList();
+        var filtered = _librarySearchIndex.Filter(
+            _library,
+            SearchBox.Text,
+            predicate: favOnly ? t => _favorites.Contains(t.RecordingId) : null,
+            includeOriginalTitle: false);
 
-        LibraryList.ItemsSource = filtered.Select(t =>
+        var rows = new List<TrackListRow>(filtered.Count);
+        TrackListRow? toSelect = null;
+        for (var i = 0; i < filtered.Count; i++)
         {
+            var t = filtered[i];
             var sourceBadge = string.Equals(t.SourceKind, StorageSourceKind.Local, StringComparison.OrdinalIgnoreCase)
                 ? ""
                 : $" · {StorageSourceKind.ShortLabel(t.SourceKind)}";
@@ -697,32 +707,52 @@ public partial class MainWindow : Window
             var offlineBadge = t.IsOfflineOnlyEntry
                 ? " · (cópia offline · sem original)"
                 : (t.HasOfflineCopy ? " · Offline" : "");
-            return new TrackListRow
+            var row = new TrackListRow
             {
                 RecordingId = t.RecordingId,
                 DisplayTitle = (_favorites.Contains(t.RecordingId) ? "★ " : "") + t.Title,
                 Subtitle = $"{t.Artist} · {t.Album}{(t.HasLyrics ? " · LRC" : "")}{sourceBadge}{offlineBadge}{cloudBadge}",
                 DurationLabel = TextLogic.MillisText(t.DurationMs),
             };
-        }).ToList();
+            rows.Add(row);
+            if (previousSelectedId is not null && string.Equals(t.RecordingId, previousSelectedId, StringComparison.Ordinal))
+            {
+                toSelect = row;
+            }
+        }
 
-        NavSongs.Content = $"Músicas ({_library.Count})";
-        NavFavorites.Content = $"Favoritas ({_favorites.Count})";
-        NavQueue.Content = $"Fila atual ({_queue.Queue.Count})";
-        NavSessions.Content = $"Sessões ({_queue.SavedSessions.Count})";
+        LibraryList.ItemsSource = rows;
+        if (toSelect is not null) LibraryList.SelectedItem = toSelect;
+
+        UpdateNavBadges();
     }
 
     private void RefreshQueueUi()
     {
+        var prevOccId = (QueueList.SelectedItem as TrackListRow)?.OccurrenceId;
         var curOcc = _queue.Current?.OccurrenceId;
-        QueueList.ItemsSource = _queue.Queue.Select((q, i) => new TrackListRow
+        var rows = new List<TrackListRow>(_queue.Queue.Count);
+        TrackListRow? toSelect = null;
+        for (var i = 0; i < _queue.Queue.Count; i++)
         {
-            RecordingId = q.RecordingId,
-            OccurrenceId = q.OccurrenceId,
-            DisplayTitle = $"{(q.OccurrenceId == curOcc ? "▶ " : $"{i + 1}. ")}{_byRecId.GetValueOrDefault(q.RecordingId)?.MetadataEdit?.Title ?? q.Title}",
-            Subtitle = $"{_byRecId.GetValueOrDefault(q.RecordingId)?.MetadataEdit?.Artist ?? q.Artist} · ocorrência {q.OccurrenceId[..Math.Min(14, q.OccurrenceId.Length)]}",
-            DurationLabel = TextLogic.MillisText(q.DurationMs),
-        }).ToList();
+            var q = _queue.Queue[i];
+            var edits = _byRecId.GetValueOrDefault(q.RecordingId)?.MetadataEdit;
+            var row = new TrackListRow
+            {
+                RecordingId = q.RecordingId,
+                OccurrenceId = q.OccurrenceId,
+                DisplayTitle = $"{(q.OccurrenceId == curOcc ? "▶ " : $"{i + 1}. ")}{edits?.Title ?? q.Title}",
+                Subtitle = $"{edits?.Artist ?? q.Artist} · ocorrência {q.OccurrenceId[..Math.Min(14, q.OccurrenceId.Length)]}",
+                DurationLabel = TextLogic.MillisText(q.DurationMs),
+            };
+            rows.Add(row);
+            if (prevOccId is not null && string.Equals(q.OccurrenceId, prevOccId, StringComparison.Ordinal))
+            {
+                toSelect = row;
+            }
+        }
+        QueueList.ItemsSource = rows;
+        if (toSelect is not null) QueueList.SelectedItem = toSelect;
     }
 
     private void RefreshSessionsUi()
@@ -809,11 +839,8 @@ public partial class MainWindow : Window
         if (_activeSection == "recognition" && section != "recognition") LeaveRecognitionSection();
         _activeSection = section;
 
-        var navButtons = new[] { NavSongs, NavFavorites, NavLibraryCenter, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavAudioQueues, NavSessions, NavReplay, NavIntegrations, NavRecognition, NavConnect, NavConnectivity, NavSync };
-        foreach (var b in navButtons)
-        {
-            b.Style = (Style)FindResource(b == btn ? "PrimaryButton" : "OuviraButton");
-        }
+        if (NavigationCatalog.FindGroupId(section) is { } groupId) EnsureNavGroupExpanded(groupId);
+        UpdateNavButtonStyles(section);
 
         LibraryPanel.Visibility = section is "songs" or "favorites" ? Visibility.Visible : Visibility.Collapsed;
         SearchBarRow.Visibility = section is "songs" or "favorites" ? Visibility.Visible : Visibility.Collapsed;
@@ -832,37 +859,13 @@ public partial class MainWindow : Window
         ConnectivityView.Visibility = section == "connectivity" ? Visibility.Visible : Visibility.Collapsed;
         RecognitionView.Visibility = section == "recognition" ? Visibility.Visible : Visibility.Collapsed;
         LibraryActions.Visibility = section is "dj" or "smart" or "library-center" or "audio-queues" or "connectivity" or "recognition" ? Visibility.Collapsed : Visibility.Visible;
-        HeaderSubtitle.Text = section switch
-        {
-            "dj" => "Sugestões da sua biblioteca local",
-            "smart" => "Listas que acompanham sua biblioteca",
-            "library-center" => "Gerencie as faixas e leve sua biblioteca para outro dispositivo",
-            "audio-queues" => "Ajuste o som e retome suas filas locais",
-            "connectivity" => "Compartilhe arquivos na rede local (HTTPS) ou troque seleções com amigos",
-            "recognition" => "Reconhecimento local por sinal, sugestões de metadados e links oficiais",
-            _ => "Biblioteca local independente · arraste arquivos ou pastas para cá",
-        };
 
-        HeaderTitle.Text = section switch
-        {
-            "favorites" => "Favoritas",
-            "sources" => "Fontes e nuvem",
-            "downloads" => "Downloads e Modo Viagem",
-            "queue" => "Fila atual",
-            "sessions" => "Sessões e retomada",
-            "replay" => "Estatísticas / Replay",
-            "integrations" => "Integrações e busca",
-            "recognition" => "Reconhecimento e serviços",
-            "connect" => "Ouvira Connect",
-            "connectivity" => "Conectividade",
-            "sync" => "Conta e sincronização",
-            "dj" => "Ouvira DJ",
-            "smart" => "Playlists por regras",
-            "library-center" => "Central de biblioteca",
-            "audio-queues" => "Áudio e filas",
-            _ => "Músicas",
-        };
-        RefreshAllUi();
+        var meta = NavigationCatalog.FindBySection(section);
+        HeaderTitle.Text = meta?.HeaderTitle ?? "Músicas";
+        HeaderSubtitle.Text = meta?.HeaderSubtitle ?? "Biblioteca local independente · arraste arquivos ou pastas para cá";
+
+        SyncReplayScope();
+        RefreshSection(section);
     }
 
     private void Theme_Click(object sender, RoutedEventArgs e)
@@ -876,7 +879,16 @@ public partial class MainWindow : Window
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         SearchPlaceholder.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-        RefreshLibraryUi();
+        if (_library.Count > 500)
+        {
+            _searchDebounceTimer.Stop();
+            _searchDebounceTimer.Start();
+        }
+        else
+        {
+            _searchDebounceTimer.Stop();
+            RefreshLibraryUi();
+        }
     }
 
     private void BtnAddFolder_Click(object sender, RoutedEventArgs e) => OpenFolderAndImport(initialDirectory: null, sourceKind: null);
@@ -963,6 +975,7 @@ public partial class MainWindow : Window
             _library.Remove(t);
             _byRecId.Remove(t.RecordingId);
         }
+        _librarySearchIndex.Prune(_byRecId.Keys.ToHashSet(StringComparer.Ordinal));
         PersistState(force: true);
         RefreshAllUi();
         NotifyLibraryChangedForOffline();
@@ -2288,35 +2301,52 @@ public partial class MainWindow : Window
     private void SyncReplayScope()
     {
         var next = ComputeCurrentReplayScope();
-        if (string.Equals(_activeReplayScope.ScopeKey, next.ScopeKey, StringComparison.Ordinal))
+        if (!_scopeTransition.TryBegin(next.ScopeKey, out var targetGeneration))
         {
-            _activeReplayScope = next;
             return;
         }
 
-        SaveLiveQueue();
-        StopAudioForQueueChange();
-        PersistReplay(force: true);
-        PersistLibrarySessions(_activeReplayScope.ScopeKey);
-        CancelOfflineWorker();
-        _activeReplayScope = next;
-        ChangeLibraryScope(next.ScopeKey);
-        _replayTracker.SetScope(next.ScopeKey);
-        ClearPendingImportUi();
-        _selectedImportPlaylistId = null;
-        _selectedImportEntryPosition = -1;
-        RefreshOfflineLibraryOverlay();
-        LoadAudioQueueScope();
-        ResetDjPanel();
-        ResetSmartPlaylists();
-        RefreshLibraryUi();
-        RefreshQueueUi();
-        RefreshSessionsUi();
-        RefreshNowPlayingUi();
-        RefreshLibraryCenter();
-        ResetConnectivityForScopeChange();
-        ResetRecognitionForScopeChange();
-        SyncConnectState();
+        var committedKey = _activeReplayScope.ScopeKey;
+        string? pendingKey = null;
+        try
+        {
+            SaveLiveQueue();
+            StopAudioForQueueChange();
+            PersistReplay(force: true);
+            PersistLibrarySessions(_activeReplayScope.ScopeKey);
+            CancelOfflineWorker();
+            _activeReplayScope = next;
+            committedKey = next.ScopeKey;
+            _libraryScopeGeneration = targetGeneration;
+            ChangeLibraryScope(next.ScopeKey);
+            _libraryScopeGeneration = targetGeneration;
+            _replayTracker.SetScope(next.ScopeKey);
+            ClearPendingImportUi();
+            _selectedImportPlaylistId = null;
+            _selectedImportEntryPosition = -1;
+            RefreshOfflineLibraryOverlay();
+            LoadAudioQueueScope();
+            ResetDjPanel();
+            ResetSmartPlaylists();
+            RefreshSection(_activeSection);
+            RefreshNowPlayingUi();
+            ResetConnectivityForScopeChange();
+            ResetRecognitionForScopeChange();
+            SyncConnectState();
+            pendingKey = _scopeTransition.Complete(committedKey);
+        }
+        catch
+        {
+            pendingKey = _scopeTransition.Abort();
+            throw;
+        }
+        finally
+        {
+            if (pendingKey is not null)
+            {
+                Dispatcher.BeginInvoke(SyncReplayScope);
+            }
+        }
     }
 
     private void PersistReplay(bool force)
@@ -2526,9 +2556,10 @@ public partial class MainWindow : Window
         var scopeLists = _imports.Load(_activeReplayScope.ScopeKey);
         ImportsScopeBadge.Text = $"Escopo: {_activeReplayScope.DisplayLabel}";
         BtnExportBackup.IsEnabled = scopeLists.Count > 0;
+        var intBase = _isCompactNav ? "Integrações" : "Integrações e busca";
         NavIntegrations.Content = scopeLists.Count > 0
             ? $"Integrações ({scopeLists.Count})"
-            : "Integrações e busca";
+            : intBase;
 
         _updatingImportsUi = true;
         try
@@ -3072,14 +3103,17 @@ public partial class MainWindow : Window
         var scopeKey = _activeReplayScope.ScopeKey;
 
         // Remove entradas puramente offline pertencentes a outro escopo ao alternar perfil/conta.
+        var removedOffline = false;
         for (var i = _library.Count - 1; i >= 0; i--)
         {
             if (_library[i].IsOfflineOnlyEntry)
             {
                 _byRecId.Remove(_library[i].RecordingId);
                 _library.RemoveAt(i);
+                removedOffline = true;
             }
         }
+        if (removedOffline) _librarySearchIndex.Prune(_byRecId.Keys.ToHashSet(StringComparer.Ordinal));
 
         // Atualiza sinalização de cópia offline para faixas já presentes na biblioteca.
         foreach (var track in _library)
@@ -3211,6 +3245,7 @@ public partial class MainWindow : Window
     {
         var summary = _offline.BuildSummary(_activeReplayScope.ScopeKey, _library);
         var active = summary.PendingCount + summary.CopyingCount;
+        var baseLabel = _isCompactNav ? "Downloads" : "Downloads e viagem";
         if (active > 0)
         {
             NavDownloads.Content = $"Downloads ({active} na fila)";
@@ -3221,7 +3256,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            NavDownloads.Content = "Downloads e viagem";
+            NavDownloads.Content = baseLabel;
         }
     }
 

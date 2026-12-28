@@ -304,22 +304,26 @@ public sealed class DjEngine
         bool offlineOnly = false,
         Func<LocalTrack, bool>? isOfflineCopy = null,
         Func<LocalTrack, bool>? isPlayableLocal = null,
-        int limit = 25)
+        int limit = 25,
+        LibrarySearchIndex? searchIndex = null)
     {
-        var foldedQuery = TextLogic.Folded(query);
-        var result = new List<LocalTrack>();
+        var tokens = LibrarySearchIndex.TokenizeQuery(query);
+        var max = Math.Clamp(limit, 1, 100);
+        var result = new List<LocalTrack>(Math.Min(library.Count, max));
         foreach (var track in library)
         {
-            if (foldedQuery.Length > 0)
+            if (tokens.Length > 0)
             {
-                var hay = TextLogic.Folded($"{track.Title} {track.Artist} {track.Album} {track.Folder}");
-                if (!hay.Contains(foldedQuery, StringComparison.Ordinal)) continue;
+                var hay = searchIndex is not null
+                    ? searchIndex.GetOrBuildKey(track, includeOriginalTitle: false)
+                    : TextLogic.Folded($"{track.Title} {track.Artist} {track.Album} {track.Folder}");
+                if (!LibrarySearchIndex.MatchesAllTokens(hay, tokens)) continue;
             }
 
             if (isPlayableLocal is not null && !isPlayableLocal(track)) continue;
             if (offlineOnly && (isOfflineCopy is null || !isOfflineCopy(track))) continue;
             result.Add(track);
-            if (result.Count >= Math.Clamp(limit, 1, 100)) break;
+            if (result.Count >= max) break;
         }
         return result;
     }

@@ -334,7 +334,7 @@ async function createLinkedClient(server, { profileId = PROFILE_A, sessionStore 
 // =========================================================================
 
 test('0.2.4: validação de p_name, p_body (collection_ref), repetições A-B-A, 256 KiB e bloqueio de vazamentos', () => {
-  assert.equal(WEB_VERSION, '0.8.0');
+  assert.equal(WEB_VERSION, '0.9.0');
 
   // Nome 1..64 válido; vazio ou > 64 bloqueado
   assert.equal(validateShareName('Trilha da Estrada').ok, true);

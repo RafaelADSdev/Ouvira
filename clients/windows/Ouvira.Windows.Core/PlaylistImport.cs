@@ -1324,6 +1324,7 @@ public sealed partial class ImportMatcher
     private readonly Dictionary<string, List<LocalTrack>> _byFile;
     private readonly Dictionary<string, List<LocalTrack>> _byBaseTitle;
     private readonly Dictionary<LocalTrack, string> _fileNames;
+    private readonly Dictionary<LocalTrack, (string Title, string Artist, string Album, string Key)> _searchKeys;
 
     public ImportMatcher(IReadOnlyList<LocalTrack> library, Func<LocalTrack, bool>? isAvailable = null)
     {
@@ -1338,6 +1339,7 @@ public sealed partial class ImportMatcher
         _byFile = new Dictionary<string, List<LocalTrack>>(StringComparer.Ordinal);
         _byBaseTitle = new Dictionary<string, List<LocalTrack>>(StringComparer.Ordinal);
         _fileNames = new Dictionary<LocalTrack, string>(_available.Count);
+        _searchKeys = new Dictionary<LocalTrack, (string, string, string, string)>(_available.Count);
 
         foreach (var track in _available)
         {
@@ -1351,6 +1353,11 @@ public sealed partial class ImportMatcher
             var fileName = ExtractSafeFileName(track.FilePath);
             _fileNames[track] = fileName;
             if (fileName.Length > 0) AddToGroup(_byFile, MatchKey(fileName), track);
+
+            var title = track.Title;
+            var artist = track.Artist;
+            var album = track.Album;
+            _searchKeys[track] = (title, artist, album, MatchKey($"{title} {artist} {album} {fileName}"));
         }
     }
 
@@ -1430,12 +1437,28 @@ public sealed partial class ImportMatcher
     public List<LocalTrack> Search(string? query)
     {
         var words = MatchKey(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var results = new List<LocalTrack>();
+        var results = new List<LocalTrack>(Math.Min(_available.Count, ImportLimits.MaxSearchResults));
         foreach (var track in _available)
         {
             if (words.Length > 0)
             {
-                var hay = MatchKey($"{track.Title} {track.Artist} {track.Album} {_fileNames[track]}");
+                var title = track.Title;
+                var artist = track.Artist;
+                var album = track.Album;
+                var cached = _searchKeys[track];
+                string hay;
+                if (string.Equals(cached.Title, title, StringComparison.Ordinal) &&
+                    string.Equals(cached.Artist, artist, StringComparison.Ordinal) &&
+                    string.Equals(cached.Album, album, StringComparison.Ordinal))
+                {
+                    hay = cached.Key;
+                }
+                else
+                {
+                    hay = MatchKey($"{title} {artist} {album} {_fileNames[track]}");
+                    _searchKeys[track] = (title, artist, album, hay);
+                }
+
                 var allPresent = true;
                 foreach (var w in words)
                 {
