@@ -5,11 +5,11 @@ internal static class NavigationPerformanceTests
 {
     public static async Task RunAsync(Func<string, Func<Task>, Task> run, Action<bool, string> assert)
     {
-        await run("Navegação 0.9.0: catálogo em grupos, 16 seções, atalhos únicos e versão 0.9.0", () =>
+        await run("Navegação 1.0.0: catálogo em grupos, 16 seções, atalhos únicos e versão 1.0.0", () =>
         {
-            assert(OuviraVersionInfo.Current == "0.9.0", $"Versão esperada 0.9.0, obtida {OuviraVersionInfo.Current}.");
-            assert(OuviraVersionInfo.MusicBrainzUserAgent.StartsWith("Ouvira/0.9.0 ", StringComparison.Ordinal),
-                $"User-Agent deveria usar 0.9.0, obtido {OuviraVersionInfo.MusicBrainzUserAgent}.");
+            assert(OuviraVersionInfo.Current == "1.0.0", $"Versão esperada 1.0.0, obtida {OuviraVersionInfo.Current}.");
+            assert(OuviraVersionInfo.MusicBrainzUserAgent.StartsWith("Ouvira/1.0.0 ", StringComparison.Ordinal),
+                $"User-Agent deveria usar 1.0.0, obtido {OuviraVersionInfo.MusicBrainzUserAgent}.");
 
             string[] expectedSections =
             [

@@ -1,4 +1,11 @@
-# Ouvira Windows (0.9.0)
+# Ouvira Windows (1.0.0)
+
+Em **Distribuição Windows 1.0.0**, o cliente desktop passa a contar com instalador por usuário para Windows x64 (sem elevação, com atalhos, atualização segura e desinstalação preservando dados), mantém a opção portátil `.NET Desktop 10` e exibe de forma acessível versão, modo visitante/conta e privacidade de dados na interface.
+
+- **Instalador por usuário (Windows x64, sem elevação).** Como Inno Setup, WiX e NSIS não estão instalados neste ambiente, o projeto usa uma solução nativa local simples e auditável em PowerShell (`scripts/install-ouvira.ps1`, `scripts/uninstall-ouvira.ps1`, `Instalar-Ouvira.cmd` e `Desinstalar-Ouvira.cmd`). Instala em `%LOCALAPPDATA%\Programs\Ouvira`, cria atalhos no Menu Iniciar (incluindo desinstalação) e na Área de Trabalho (opcional via `-NoDesktopShortcut`), registra desinstalação apenas em `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ouvira.Windows`, realiza **atualização segura** com staging + verificação SHA-256 + backup/rollback automático e **desinstala preservando integralmente** os dados locais em `%LOCALAPPDATA%\Ouvira` (e quaisquer arquivos extras fora de `install-manifest.json`).
+- **Opção portátil `.NET Desktop 10`.** `scripts/package-windows.ps1` continua gerando o executável único framework-dependent em `clients/windows/dist/win-x64/Ouvira.Windows.exe` (requer `.NET Desktop Runtime 10` x64) ou `-SelfContained` (inclui o runtime).
+- **Versão, modo e privacidade acessíveis na UI.** O rodapé traz o botão **v1.0.0 · Privacidade** (sempre acessível mesmo com laterais recolhidas), e a barra lateral exibe o modo ativo (**Visitante offline**, **Conta desconectada**, **Conta** ou **Perfil**) e a nota de privacidade com suporte a leitores de tela (`AutomationProperties.Name`, `HelpText` e `LiveSetting="Polite"`).
+- **Limites desta entrega.** Pacote sem assinatura Authenticode; não gera wrapper `.exe` do Inno Setup porque o compilador não está instalado localmente; verificação de execução real da janela WPF e instalação no perfil real do Windows ficam para a etapa final de empacotamento/teste manual.
 
 Em **Navegação, desempenho e estabilidade (0.9.0)**, o cliente desktop refina a usabilidade com foco por teclado, legibilidade em telas menores, busca indexada e trocas de escopo protegidas, preservando todos os recursos, contratos e o runner `--pc-interop` até a 0.8.0.
 
@@ -11,7 +18,7 @@ Em **Navegação, desempenho e estabilidade (0.9.0)**, o cliente desktop refina 
 Em **Reconhecimento e serviços (0.8.0)**, você identifica trechos locais contra referências escolhidas do escopo ativo, revisa sugestões de metadados e capas e abre links oficiais com proteção de dados, seguindo o [contrato 0.8.0](../../docs/contrato-0.8.0.md).
 
 - **Reconhecimento local por sinal.** O motor `AcousticMatcher` (`OVAF` v1, puro C#, sem dependências externas) compara amostras mono 11025 Hz com referências escolhidas pelo usuário (máx. **120 s** por referência, em memória por perfil). Suporta **amostra de arquivo** (WAV nativo 8/16/24/32 bits ou IEEE float via `WavPcmReader` e demais formatos locais via Media Foundation) e **microfone opcional (10 s)** via `winmm.dll` somente após gesto e consentimento explícito, mantendo o áudio exclusivamente em RAM e liberando o dispositivo imediatamente ao concluir, cancelar, trocar de aba, sair da tela, mudar de perfil ou fechar o app. Tolera deslocamento temporal, ruído leve e escala de amplitude, e **abstém-se em caso de ambiguidade**.
-- **Metadados e capas.** Sugestões locais offline pelo nome do arquivo com revisão editável e reversível (nunca altera arquivos originais). Consulta opcional sob demanda ao **MusicBrainz** (somente HTTPS, `User-Agent: Ouvira/0.9.0 (https://github.com/RafaelADSdev/Ouvira)`, limite de **1 requisição/segundo**, sem repetição automática de erros, bloqueio de redirecionamentos). Busca de capa frontal opcional no **Cover Art Archive** apenas por release MBID válido, com redirecionamentos HTTPS restritos ao acervo oficial (`coverartarchive.org` / `archive.org`), validação de `Content-Type`, assinatura PNG/JPEG, limite de **5 MiB** e **4096 × 4096 px**. Aplicação via editor de capas existente (`LibraryFiles.SaveCover`).
+- **Metadados e capas.** Sugestões locais offline pelo nome do arquivo com revisão editável e reversível (nunca altera arquivos originais). Consulta opcional sob demanda ao **MusicBrainz** (somente HTTPS, `User-Agent: Ouvira/1.0.0 (https://github.com/RafaelADSdev/Ouvira)`, limite de **1 requisição/segundo**, sem repetição automática de erros, bloqueio de redirecionamentos). Busca de capa frontal opcional no **Cover Art Archive** apenas por release MBID válido, com redirecionamentos HTTPS restritos ao acervo oficial (`coverartarchive.org` / `archive.org`), validação de `Content-Type`, assinatura PNG/JPEG, limite de **5 MiB** e **4096 × 4096 px**. Aplicação via editor de capas existente (`LibraryFiles.SaveCover`).
 - **Links oficiais com prévia.** Pesquisa revisável e sanitizada para **MusicBrainz**, **Spotify**, **YouTube Music**, **Deezer**, **Apple Music** e **Bandcamp** apenas por URLs HTTPS oficiais (sem OAuth novo, sem raspagem e sem extração de mídia de terceiros). Caminhos privados, URLs, e-mails, IDs internos, tokens e extensões são removidos antes da prévia, que informa exatamente o termo enviado e o domínio de destino antes de abrir no navegador.
 - **Perfil protegido.** Ativar **Perfil protegido** no escopo atual bloqueia imediatamente reconhecimento local, microfone, MusicBrainz, Cover Art Archive e links externos, preservando o isolamento de perfis da 0.7.0.
 
@@ -76,11 +83,14 @@ dotnet run --project clients/windows/Ouvira.Windows.Tests -c Release --no-build
 # Abrir o aplicativo Windows
 powershell -ExecutionPolicy Bypass -File clients/windows/scripts/run-windows.ps1
 
-# Empacotar executável único (framework-dependent, leve) em clients/windows/dist/win-x64/Ouvira.Windows.exe
+# Empacotar executável único portátil (framework-dependent .NET Desktop 10, leve) em clients/windows/dist/win-x64/Ouvira.Windows.exe
 powershell -ExecutionPolicy Bypass -File clients/windows/scripts/package-windows.ps1
 
-# Opcional: empacotar self-contained (inclui runtime .NET 10, sem precisar .NET instalado)
-powershell -ExecutionPolicy Bypass -File clients/windows/scripts/package-windows.ps1 -SelfContained
+# Empacotar portátil + instalador distribuível por usuário (ZIP em clients/windows/dist/Ouvira-1.0.0-win-x64-setup.zip)
+powershell -ExecutionPolicy Bypass -File clients/windows/scripts/package-windows.ps1 -IncludeInstaller
+
+# Opcional: empacotar self-contained (inclui runtime .NET 10, sem precisar .NET instalado) + instalador
+powershell -ExecutionPolicy Bypass -File clients/windows/scripts/package-windows.ps1 -SelfContained -IncludeInstaller
 ```
 
 ## Notas

@@ -1363,28 +1363,34 @@ public partial class MainWindow : Window
         var hasDevice = _sync.DeviceId.HasValue;
         var canSync = configured && signedIn && hasProfile && hasDevice && !_syncBusy;
 
+        var modeBadge = OuviraVersionInfo.FormatModeBadge(
+            configured,
+            signedIn,
+            _sync.Session?.AccountLabel,
+            _sync.SelectedProfile?.Name);
+        SyncSidebarBadge.Text = modeBadge;
+        System.Windows.Automation.AutomationProperties.SetHelpText(
+            SyncSidebarBadge,
+            $"{modeBadge}. Dados locais em {OuviraVersionInfo.DefaultDataLocationLabel}, preservados ao desinstalar.");
+        BtnAboutPrivacy.ToolTip = $"Ouvira Windows {OuviraVersionInfo.Current} · {modeBadge} · Dados locais preservados em {OuviraVersionInfo.DefaultDataLocationLabel}";
+
         if (!configured)
         {
             SyncStatePill.Text = "● Visitante offline";
             SyncStatePill.Foreground = (System.Windows.Media.Brush)FindResource("TextDim");
             SyncConfigStatusText.Text = _syncConfig.DisabledReason ?? "Integração desativada.";
-            SyncSidebarBadge.Text = "Conta: visitante offline";
         }
         else if (!signedIn)
         {
             SyncStatePill.Text = "● Visitante offline";
             SyncStatePill.Foreground = (System.Windows.Media.Brush)FindResource("AccentPrimary");
             SyncConfigStatusText.Text = $"Servidor de testes configurado ({_syncConfig.Url}). Entre para sincronizar ou continue como visitante.";
-            SyncSidebarBadge.Text = "Conta: desconectada";
         }
         else
         {
             SyncStatePill.Text = hasDevice ? "● Vinculado" : "● Conectado";
             SyncStatePill.Foreground = (System.Windows.Media.Brush)FindResource("OkBrush");
             SyncConfigStatusText.Text = $"Conectado ao servidor de testes ({_syncConfig.Url}) · sessão em memória.";
-            SyncSidebarBadge.Text = hasProfile
-                ? $"Perfil: {_sync.SelectedProfile!.Name}"
-                : $"Conta: {_sync.Session!.AccountLabel}";
         }
 
         SyncAccountText.Text = signedIn

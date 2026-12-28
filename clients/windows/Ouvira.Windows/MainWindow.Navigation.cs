@@ -221,6 +221,26 @@ public partial class MainWindow
 
     private void BtnShortcuts_Click(object sender, RoutedEventArgs e) => ShowShortcutGuide();
 
+    private void BtnAboutPrivacy_Click(object sender, RoutedEventArgs e) => ShowAboutAndPrivacy();
+
+    private void ShowAboutAndPrivacy()
+    {
+        var protectedScope = _recognitionPolicy.IsProtected(_activeReplayScope.ScopeKey);
+        var summary = OuviraVersionInfo.FormatAboutAndPrivacy(
+            _syncConfig.IsConfigured,
+            _sync.IsSignedIn,
+            _sync.Session?.AccountLabel,
+            _sync.SelectedProfile?.Name,
+            protectedScope);
+
+        MessageBox.Show(
+            this,
+            summary,
+            $"Sobre e privacidade · {OuviraVersionInfo.ProductName} {OuviraVersionInfo.Current}",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
     private void ShowShortcutGuide()
     {
         MessageBox.Show(

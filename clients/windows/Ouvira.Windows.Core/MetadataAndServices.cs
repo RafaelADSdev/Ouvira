@@ -9,8 +9,58 @@ namespace Ouvira.Windows.Core;
 
 public static class OuviraVersionInfo
 {
-    public const string Current = "0.9.0";
-    public const string MusicBrainzUserAgent = "Ouvira/0.9.0 (https://github.com/RafaelADSdev/Ouvira)";
+    public const string Current = "1.0.0";
+    public const string ProductName = "Ouvira Windows";
+    public const string MusicBrainzUserAgent = "Ouvira/1.0.0 (https://github.com/RafaelADSdev/Ouvira)";
+    public const string WindowTitle = $"Ouvira · Windows {Current}";
+    public const string BrandSubtitle = $"Windows {Current} · Local";
+    public const string ReadyFooter = $"Pronto · Ouvira Windows {Current}";
+    public const string DefaultDataLocationLabel = @"%LOCALAPPDATA%\Ouvira";
+    public const string DefaultInstallLocationLabel = @"%LOCALAPPDATA%\Programs\Ouvira";
+
+    public static string FormatModeBadge(
+        bool syncConfigured,
+        bool signedIn,
+        string? accountLabel,
+        string? profileName)
+    {
+        if (!syncConfigured) return "Modo: visitante offline";
+        if (!signedIn) return "Modo: visitante (conta desconectada)";
+        if (!string.IsNullOrWhiteSpace(profileName)) return $"Perfil: {profileName.Trim()}";
+        if (!string.IsNullOrWhiteSpace(accountLabel)) return $"Conta: {accountLabel.Trim()}";
+        return "Modo: conta conectada";
+    }
+
+    public static string FormatAboutAndPrivacy(
+        bool syncConfigured,
+        bool signedIn,
+        string? accountLabel,
+        string? profileName,
+        bool protectedScope)
+    {
+        var mode = FormatModeBadge(syncConfigured, signedIn, accountLabel, profileName);
+        var scopeProtection = protectedScope
+            ? "Ativado (reconhecimento, microfone e consultas externas bloqueados neste escopo)"
+            : "Desativado (consultas externas só ocorrem após ação e consentimento explícito)";
+
+        return string.Join(Environment.NewLine,
+        [
+            $"{ProductName} {Current}",
+            string.Empty,
+            mode,
+            $"Perfil protegido: {scopeProtection}",
+            string.Empty,
+            "Privacidade e dados locais:",
+            $"• Dados locais: {DefaultDataLocationLabel} (preservados ao atualizar ou desinstalar).",
+            $"• Instalação por usuário (sem elevação): {DefaultInstallLocationLabel}.",
+            "• Sessão de conta fica somente em memória e nunca é salva em disco.",
+            "• Nenhuma chamada de rede automática ao abrir o aplicativo.",
+            "• Estatísticas / Replay são opt-in e isoladas por visitante, conta e perfil.",
+            "• Opção portátil disponível (Windows x64, .NET Desktop 10).",
+            string.Empty,
+            "Atalhos de teclado: pressione F1 ou Ctrl+/ para abrir o guia."
+        ]);
+    }
 }
 
 /// <summary>
@@ -263,7 +313,7 @@ public sealed class MusicBrainzException(string message, int? statusCode = null)
 
 /// <summary>
 /// Cliente MusicBrainz somente HTTPS, 1 requisição por segundo, sem repetição automática de erros.
-/// Identificação obrigatória: Ouvira/0.9.0 (https://github.com/RafaelADSdev/Ouvira).
+/// Identificação obrigatória: Ouvira/1.0.0 (https://github.com/RafaelADSdev/Ouvira).
 /// </summary>
 public sealed class MusicBrainzClient
 {

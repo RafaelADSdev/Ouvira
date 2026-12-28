@@ -5,5 +5,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>Ouvira.Windows.Core</AssemblyName>
     <RootNamespace>Ouvira.Windows.Core</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Ouvira</Product>
   </PropertyGroup>
 </Project>

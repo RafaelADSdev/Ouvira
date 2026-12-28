@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Ouvira.Windows"
-        Title="Ouvira · Windows 0.9.0"
+        Title="Ouvira · Windows 1.0.0"
         Width="1240" Height="780"
         MinWidth="820" MinHeight="560"
         WindowStartupLocation="CenterScreen"
@@ -34,7 +34,7 @@
           </Border>
           <StackPanel Margin="10,1,0,0" VerticalAlignment="Center">
             <TextBlock Text="Ouvira" FontSize="20" FontWeight="ExtraBold" Foreground="{DynamicResource TextMain}"/>
-            <TextBlock x:Name="BrandSubtitle" Text="Windows 0.9.0 · Local" FontSize="11" Foreground="{DynamicResource TextDim}"/>
+            <TextBlock x:Name="BrandSubtitle" Text="Windows 1.0.0 · Local" FontSize="11" Foreground="{DynamicResource TextDim}" AutomationProperties.Name="Versão Ouvira Windows 1.0.0, operação local"/>
           </StackPanel>
         </StackPanel>
 
@@ -51,7 +51,8 @@
               <Button Content="Claro" Style="{StaticResource OuviraButton}" Padding="4,5" Margin="3,0,0,0" FontSize="11" Click="Theme_Click" Tag="claro" ToolTip="Tema Claro"/>
             </UniformGrid>
             <TextBlock x:Name="ConnectPortLabel" Text="Porta local: iniciando..." FontSize="11" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap"/>
-            <TextBlock x:Name="SyncSidebarBadge" Text="Conta: visitante offline" FontSize="11" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+            <TextBlock x:Name="SyncSidebarBadge" Text="Modo: visitante offline" FontSize="11" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,3,0,0" AutomationProperties.Name="Modo de conta e sincronização" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock x:Name="PrivacySidebarHint" Text="Privacidade: dados locais preservados · sessão em memória" FontSize="10.5" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,3,0,0" AutomationProperties.Name="Privacidade: dados em LocalAppData Ouvira, preservados ao desinstalar, sessão somente em memória"/>
           </StackPanel>
         </Border>
 
@@ -853,8 +854,9 @@
       <local:ConectividadePanel x:Name="ConnectivityView" Grid.Row="2" Visibility="Collapsed"/>
       <local:RecognitionPanel x:Name="RecognitionView" Grid.Row="2" Visibility="Collapsed"/>
       <DockPanel Grid.Row="3" Margin="4,8,0,0">
-        <TextBlock x:Name="KeyboardHintFooter" DockPanel.Dock="Right" Text="Ctrl+1–0 · Ctrl+F · F6 · F1 atalhos" FontSize="11" Foreground="{DynamicResource TextDim}" Margin="12,0,0,0"/>
-        <TextBlock x:Name="StatusFooter" Text="Pronto · Ouvira Windows 0.9.0" FontSize="12" Foreground="{DynamicResource TextDim}" TextTrimming="CharacterEllipsis"/>
+        <Button x:Name="BtnAboutPrivacy" DockPanel.Dock="Right" Content="v1.0.0 · Privacidade" Style="{StaticResource OuviraButton}" Padding="8,2" FontSize="11" Margin="8,0,0,0" Click="BtnAboutPrivacy_Click" ToolTip="Ver versão, modo visitante/conta e privacidade dos dados locais" AutomationProperties.Name="Sobre o Ouvira Windows 1.0.0, modo de conta e privacidade dos dados"/>
+        <TextBlock x:Name="KeyboardHintFooter" DockPanel.Dock="Right" Text="Ctrl+1–0 · Ctrl+F · F6 · F1 atalhos" FontSize="11" Foreground="{DynamicResource TextDim}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+        <TextBlock x:Name="StatusFooter" Text="Pronto · Ouvira Windows 1.0.0" FontSize="12" Foreground="{DynamicResource TextDim}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
       </DockPanel>
     </Grid>
 
