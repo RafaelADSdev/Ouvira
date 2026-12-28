@@ -59,6 +59,12 @@ val I get()=Icons.Rounded
 private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0xffffcd69 to 0xffb04336,
     0xff66dcc6 to 0xff09454e,0xff739ffc to 0xff22359b,0xfff99cc2 to 0xff713767)
 @Composable fun Cover(song:Song,mod:Modifier,rounded:Int=12){
+    if(song.cloud && song.art.isEmpty()){
+        val app=LocalContext.current.applicationContext as? Ouvira
+        LaunchedEffect(app,song.id,song.revision,song.local) {
+            app?.files?.loadCloudCover(song.id,song.revision)
+        }
+    }
     val colors=palettes[(song.album+song.title).hashCode().ushr(1)%palettes.size]
     Box(mod.clip(RoundedCornerShape(rounded.dp))) {
         Canvas(Modifier.matchParentSize()){

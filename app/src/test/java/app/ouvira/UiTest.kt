@@ -83,6 +83,49 @@ class UiTest {
         compose.onNodeWithText("Sincronizar uma pasta").assertIsDisplayed()
         compose.onNodeWithText("Escolher arquivos").assertIsDisplayed()
     }
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun libraryLoadsEmbeddedDriveCoverBeforePlayback() {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val file=java.io.File(app.cacheDir,"embedded-cover.mp3")
+        val png=java.io.ByteArrayOutputStream()
+        val bitmap=android.graphics.Bitmap.createBitmap(16,16,android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,png)
+        bitmap.recycle()
+        val picture=byteArrayOf(0) + "image/png".toByteArray() + byteArrayOf(0,3,0) + png.toByteArray()
+        val frame="APIC".toByteArray() + java.nio.ByteBuffer.allocate(4).putInt(picture.size).array() +
+            byteArrayOf(0,0) + picture
+        val size=ByteArray(4) { index -> ((frame.size shr (7*(3-index))) and 127).toByte() }
+        val mp3Frame=byteArrayOf(0xff.toByte(),0xfb.toByte(),0x90.toByte(),0x64) + ByteArray(413)
+        file.outputStream().use { out ->
+            out.write(byteArrayOf(73,68,51,3,0,0) + size + frame)
+            repeat(20) { out.write(mp3Frame) }
+        }
+        val provider=object:android.content.ContentProvider() {
+            override fun onCreate()=true
+            override fun getType(uri:android.net.Uri)="audio/mpeg"
+            override fun query(uri:android.net.Uri,p:Array<out String>?,s:String?,a:Array<out String>?,o:String?)=null
+            override fun insert(uri:android.net.Uri,values:android.content.ContentValues?)=null
+            override fun update(uri:android.net.Uri,values:android.content.ContentValues?,s:String?,a:Array<out String>?)=0
+            override fun delete(uri:android.net.Uri,s:String?,a:Array<out String>?)=0
+            override fun openFile(uri:android.net.Uri,mode:String)=android.os.ParcelFileDescriptor.open(
+                file,android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        }
+        provider.attachInfo(app,android.content.pm.ProviderInfo().apply { authority="google.covers" })
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("google.covers",provider)
+        val song=Song("doc:cover","manual","Capa remota","Google Drive","Sem álbum","Drive","embedded-cover.mp3",
+            "audio/mpeg",remote="content://google.covers/embedded-cover.mp3")
+        runBlocking(Dispatchers.IO) { app.dao.save(song) }
+        compose.onNodeWithText("Capa remota").assertExists()
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            runBlocking(Dispatchers.IO) { app.dao.find(song.id)!!.art.isNotEmpty() }
+        }
+        val updated=runBlocking(Dispatchers.IO) { app.dao.find(song.id)!! }
+        Assert.assertTrue(java.io.File(updated.art).length()>0)
+        Assert.assertFalse(updated.offline)
+        Assert.assertEquals("",app.playback.current.value)
+    }
     @Test fun settings(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Configurações").performClick()

@@ -74,6 +74,9 @@ interface LibraryDao {
     @Query("UPDATE songs SET count=count+1, played=:at WHERE id=:id") suspend fun played(id:String,at:Long)
     @Query("UPDATE songs SET favorite=NOT favorite WHERE id=:id") suspend fun like(id:String)
     @Query("UPDATE songs SET art=:path WHERE id=:id") suspend fun setCover(id:String,path:String)
+    @Query("""UPDATE songs SET art=:path
+        WHERE id=:id AND revision=:revision AND art='' AND hidden=0""")
+    suspend fun fillCover(id:String,revision:String,path:String)
     @Query("""UPDATE songs SET title=:title,artist=:artist,album=:album,art=:art
         WHERE id=:id AND revision=:revision AND art=:previous""")
     suspend fun updateTags(id:String,revision:String,previous:String,title:String,artist:String,album:String,art:String)

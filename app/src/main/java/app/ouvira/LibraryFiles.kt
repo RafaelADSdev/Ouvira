@@ -1,3 +1,4 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 package app.ouvira
 
 import android.content.ContentResolver
@@ -6,16 +7,33 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract as Docs
 import android.provider.DocumentsContract.Document as Doc
 import android.provider.OpenableColumns
+import android.util.LruCache
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.MetadataRetriever
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.mp4.Mp4Extractor
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private val formats=setOf("mp3","m4a","aac","ogg","opus","flac","wav","wma","weba","amr","aiff","mka")
 fun audio(name:String,mime:String)=mime.startsWith("audio/") || name.substringAfterLast('.').lowercase() in formats
@@ -33,6 +51,9 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
     private val dao=app.dao
     val status=MutableStateFlow("")
     private val lock=Mutex()
+    private val coverSlots=Semaphore(2)
+    private val loadingCovers=ConcurrentHashMap.newKeySet<Pair<String,String>>()
+    private val coverRetryAt=LruCache<Pair<String,String>,Long>(2048)
 
     suspend fun addDriveFolder(email:String,folder:String,name:String) {
         val source=lock.withLock {
@@ -221,6 +242,72 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
         return writeCover(name) { BitmapFactory.decodeByteArray(data,0,data.size,it) }
     }
 
+    // Read the same embedded artwork as playback, using only the covers of composed rows.
+    internal suspend fun loadCloudCover(id:String,revision:String)=withContext(Dispatchers.IO) {
+        val key=id to revision
+        if((coverRetryAt.get(key) ?: 0)>SystemClock.elapsedRealtime() || !loadingCovers.add(key))
+            return@withContext
+        try {
+            coverSlots.withPermit {
+                val song=dao.find(id) ?: return@withPermit
+                if(!song.cloud || song.hidden || song.revision!=revision || song.art.isNotEmpty()) return@withPermit
+                val complete=try {
+                    withTimeoutOrNull(12000) {
+                        readCloudArtwork(song)?.let { picture ->
+                            embeddedCover(song,picture)?.let { dao.fillCover(id,revision,it) }
+                        }
+                        true
+                    } ?: false
+                } catch(e:CancellationException) { throw e }
+                catch(_:Exception) { false }
+                coverRetryAt.put(key,if(complete) Long.MAX_VALUE else SystemClock.elapsedRealtime()+30000)
+            }
+        } finally { loadingCovers.remove(key) }
+    }
+
+    private suspend fun readCloudArtwork(song:Song):ByteArray? {
+        val http=DefaultHttpDataSource.Factory().setConnectTimeoutMs(5000).setReadTimeoutMs(5000)
+        val uri=when {
+            song.fresh && readable(song.local) -> song.local
+            song.trashed -> return null
+            song.remote.startsWith("content:") -> song.remote
+            else -> {
+                http.setDefaultRequestProperties(mapOf("Authorization" to "Bearer ${drive.token(song.email())}"))
+                drive.url(song.remote)
+            }
+        }
+        val source=DefaultDataSource.Factory(app,http)
+        var remaining=2*1024*1024
+        val bounded=DataSource.Factory {
+            val upstream=source.createDataSource()
+            object:DataSource by upstream {
+                override fun read(buffer:ByteArray,offset:Int,length:Int):Int {
+                    if(length==0) return 0
+                    if(remaining==0) throw IOException("Limite de leitura da capa")
+                    val result=upstream.read(buffer,offset,minOf(length,remaining))
+                    if(result>0) remaining-=result
+                    return result
+                }
+            }
+        }
+        val extractors=DefaultExtractorsFactory().setMp4ExtractorFlags(Mp4Extractor.FLAG_OMIT_TRACK_SAMPLE_TABLE)
+        val factory=DefaultMediaSourceFactory(bounded,extractors)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(0))
+        MetadataRetriever.Builder(app,MediaItem.fromUri(uri)).setMediaSourceFactory(factory).build().use { reader ->
+            val groups=reader.retrieveTrackGroups().await()
+            for(i in 0 until groups.length) {
+                val group=groups[i]
+                if(group.type!=C.TRACK_TYPE_AUDIO) continue
+                for(j in 0 until group.length) {
+                    val tags=group.getFormat(j).metadata ?: continue
+                    val artwork=MediaMetadata.Builder().populateFromMetadata(tags).build().artworkData
+                    if(artwork!=null) return artwork
+                }
+            }
+        }
+        return null
+    }
+
     suspend fun chooseCover(id:String,uri:Uri)=withContext(Dispatchers.IO) {
         val old=dao.find(id) ?: return@withContext
         val path=writeCover("custom-${UUID.randomUUID()}") { opts->
@@ -231,7 +318,7 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
         if(previous.parentFile==app.covers && previous.name.startsWith("custom-")) previous.delete()
     }
 
-    internal suspend fun playbackMetadata(id:String, tags:androidx.media3.common.MediaMetadata) {
+    internal suspend fun playbackMetadata(id:String, tags:MediaMetadata) {
         val s=dao.find(id) ?: return
         fun CharSequence?.field(fallback:String)=this?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
         val title=if(s.title==s.fileName.substringBeforeLast('.')) tags.title.field(s.title) else s.title
