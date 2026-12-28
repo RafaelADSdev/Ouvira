@@ -116,6 +116,9 @@ public partial class MainWindow : Window
         InitializeLibraryCenter();
         InitializeAudioQueueCenter();
         InitializeConnectivity();
+        _musicBrainz = CreateMusicBrainzClient();
+        _coverArt = CreateCoverArtClient();
+        InitializeRecognition();
 
         _audio.MediaEnded += () => Dispatcher.Invoke(() => NextTrack(automatic: true));
         _audio.MediaOpened += durMs => Dispatcher.Invoke(() => OnMediaOpened(durMs));
@@ -668,6 +671,7 @@ public partial class MainWindow : Window
         RefreshLibraryCenter();
         if (_activeSection == "audio-queues") RefreshAudioQueueCenter();
         RefreshConnectivityUi();
+        if (_activeSection == "recognition") RefreshRecognitionUi();
     }
 
     private void RefreshLibraryUi()
@@ -802,9 +806,10 @@ public partial class MainWindow : Window
     private void Nav_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button btn || btn.Tag is not string section) return;
+        if (_activeSection == "recognition" && section != "recognition") LeaveRecognitionSection();
         _activeSection = section;
 
-        var navButtons = new[] { NavSongs, NavFavorites, NavLibraryCenter, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavAudioQueues, NavSessions, NavReplay, NavIntegrations, NavConnect, NavConnectivity, NavSync };
+        var navButtons = new[] { NavSongs, NavFavorites, NavLibraryCenter, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavAudioQueues, NavSessions, NavReplay, NavIntegrations, NavRecognition, NavConnect, NavConnectivity, NavSync };
         foreach (var b in navButtons)
         {
             b.Style = (Style)FindResource(b == btn ? "PrimaryButton" : "OuviraButton");
@@ -825,7 +830,8 @@ public partial class MainWindow : Window
         LibraryCenterView.Visibility = section == "library-center" ? Visibility.Visible : Visibility.Collapsed;
         AudioQueueCenterView.Visibility = section == "audio-queues" ? Visibility.Visible : Visibility.Collapsed;
         ConnectivityView.Visibility = section == "connectivity" ? Visibility.Visible : Visibility.Collapsed;
-        LibraryActions.Visibility = section is "dj" or "smart" or "library-center" or "audio-queues" or "connectivity" ? Visibility.Collapsed : Visibility.Visible;
+        RecognitionView.Visibility = section == "recognition" ? Visibility.Visible : Visibility.Collapsed;
+        LibraryActions.Visibility = section is "dj" or "smart" or "library-center" or "audio-queues" or "connectivity" or "recognition" ? Visibility.Collapsed : Visibility.Visible;
         HeaderSubtitle.Text = section switch
         {
             "dj" => "Sugestões da sua biblioteca local",
@@ -833,6 +839,7 @@ public partial class MainWindow : Window
             "library-center" => "Gerencie as faixas e leve sua biblioteca para outro dispositivo",
             "audio-queues" => "Ajuste o som e retome suas filas locais",
             "connectivity" => "Compartilhe arquivos na rede local (HTTPS) ou troque seleções com amigos",
+            "recognition" => "Reconhecimento local por sinal, sugestões de metadados e links oficiais",
             _ => "Biblioteca local independente · arraste arquivos ou pastas para cá",
         };
 
@@ -845,6 +852,7 @@ public partial class MainWindow : Window
             "sessions" => "Sessões e retomada",
             "replay" => "Estatísticas / Replay",
             "integrations" => "Integrações e busca",
+            "recognition" => "Reconhecimento e serviços",
             "connect" => "Ouvira Connect",
             "connectivity" => "Conectividade",
             "sync" => "Conta e sincronização",
@@ -2307,6 +2315,7 @@ public partial class MainWindow : Window
         RefreshNowPlayingUi();
         RefreshLibraryCenter();
         ResetConnectivityForScopeChange();
+        ResetRecognitionForScopeChange();
         SyncConnectState();
     }
 
@@ -3641,6 +3650,7 @@ public partial class MainWindow : Window
         _audio.Dispose();
         _http.Dispose();
         _syncHttp.Dispose();
+        ShutdownRecognition();
         await ShutdownConnectivityAsync();
         await _connectServer.DisposeAsync();
     }

@@ -23,8 +23,8 @@ android {
         applicationId = 'app.ouvira'
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = '0.7.0'
+        versionCode = 23
+        versionName = '0.8.0'
         buildConfigField 'String', 'OUVIRA_SUPABASE_URL', groovy.json.JsonOutput.toJson(syncUrl)
         buildConfigField 'String', 'OUVIRA_SUPABASE_KEY', groovy.json.JsonOutput.toJson(syncKey)
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'

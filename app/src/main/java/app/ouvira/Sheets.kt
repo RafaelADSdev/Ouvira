@@ -51,6 +51,8 @@ import androidx.media3.common.MediaItem
                         ItemRow(I.Settings,"Configurações"){vm.go("settings")}
                         ItemRow(I.Groups,"Grupos e permissões"){vm.go("groups")}
                         ItemRow(I.Search,"Integrações e busca","Músicas, listas e pendências"){vm.go("discover")}
+                        if(!FamilyGate.isProtected(app,app.profiles.active.id))
+                            ItemRow(I.Mic,"Reconhecer música","Comparar com faixas deste aparelho"){vm.go("recognize")}
                         ItemRow(I.PlaylistAdd,"Importar playlists"){vm.go("imports")}
                         ItemRow(I.Celebration,"Festa local"){vm.go("party")}
                         ItemRow(I.Devices,"Ouvira Connect"){vm.go("connect")}

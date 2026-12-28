@@ -5,7 +5,7 @@
 
 import { folded } from './logic.mjs';
 
-export const WEB_VERSION = '0.7.0';
+export const WEB_VERSION = '0.8.0';
 export const SYNC_MAX_ITEMS = 500;
 export const SYNC_MAX_NAME_LEN = 80;
 export const SYNC_MAX_META_LEN = 200;

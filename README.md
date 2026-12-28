@@ -4,7 +4,7 @@
 
 <br/>
 
-[![Versão](https://img.shields.io/badge/versão-0.1.9_piloto-BCA8FF?style=for-the-badge&labelColor=1B1925)](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.1.9)
+[![Versão](https://img.shields.io/badge/versão-0.8.0-BCA8FF?style=for-the-badge&labelColor=1B1925)](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.8.0)
 [![Android](https://img.shields.io/badge/Android-8.0%2B_(API_26–36)-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-BOM_2026.06-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white&labelColor=1B1925)](app/build.gradle)
@@ -21,7 +21,11 @@
 
 </div>
 
-**Piloto privado** · [Conectividade 0.7.0](docs/piloto-0.7.0.md) · [Áudio e filas 0.6.0](docs/piloto-0.6.0.md) · [Biblioteca portátil 0.5.0](docs/piloto-0.5.0.md) · [DJ, rádio e playlists por regras 0.4.0](docs/piloto-0.4.0.md) · [Downloads e Modo Viagem 2.0 na versão 0.3.0](docs/piloto-0.3.0.md) · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
+**[Baixar para Android e TV](https://github.com/RafaelADSdev/Ouvira/releases/download/v0.8.0/Ouvira-0.8.0.apk)** · **[Windows x64](https://github.com/RafaelADSdev/Ouvira/releases/download/v0.8.0/Ouvira-Windows-0.8.0.zip)** · **[Web e Connect](https://github.com/RafaelADSdev/Ouvira/releases/download/v0.8.0/Ouvira-Web-Connect-0.8.0.zip)** · [AAB, código-fonte, guia e SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.8.0)
+
+**Guias por versão** · [Reconhecimento e serviços 0.8.0](docs/piloto-0.8.0.md) · [Conectividade 0.7.0](docs/piloto-0.7.0.md) · [Áudio e filas 0.6.0](docs/piloto-0.6.0.md) · [Biblioteca portátil 0.5.0](docs/piloto-0.5.0.md) · [DJ, rádio e playlists por regras 0.4.0](docs/piloto-0.4.0.md) · [Downloads e Modo Viagem 2.0 na versão 0.3.0](docs/piloto-0.3.0.md) · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
+
+Na **0.8.0**, escolha músicas da sua biblioteca para reconhecer um trecho pelo microfone ou por um arquivo local. O áudio fica no aparelho. Você também pode conferir sugestões de título, artista e capa e revisar os termos antes de abrir uma pesquisa em serviços musicais. Veja o [guia de reconhecimento](docs/piloto-0.8.0.md).
 
 Na **0.7.0**, abra **Ouvira Connect** para ouvir arquivos do PC no Android e na TV, transmitir a faixa atual pelo Google Cast no celular e trocar seleções com amigos. No Windows, escolha os arquivos em **Conectividade**. Na Web, as seleções funcionam sem conta e a reprodução remota depende do navegador. Veja o [guia de conexão](docs/piloto-0.7.0.md).
 
@@ -31,11 +35,9 @@ Na **0.5.0**, use **Gerenciar biblioteca** para corrigir os dados de uma música
 
 Na **0.4.0**, abra o Ouvira DJ para criar uma rádio a partir de uma música, descobrir por que uma faixa foi sugerida e ajustar o que quer ouvir. Monte playlists por regras para acompanhar as mudanças na biblioteca. Os cálculos são locais e o uso do histórico respeita as preferências de escuta.
 
-Na **0.3.0**, escolha uma playlist para manter offline, confira quantas faixas já estão prontas e prepare as restantes dentro do espaço disponível. No Android, abra **Mais opções → Downloads**. A versão mais recente do piloto é distribuída separadamente dos arquivos públicos abaixo.
+Na **0.3.0**, escolha uma playlist para manter offline, confira quantas faixas já estão prontas e prepare as restantes dentro do espaço disponível. No Android, abra **Mais opções → Downloads**.
 
-**[Baixar o APK 0.1.9 para Android](https://github.com/RafaelADSdev/Ouvira/releases/download/v0.1.9/Ouvira-0.1.9.apk)** · [Todos os arquivos e somas SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.1.9)
-
-O piloto **0.1.9** traz [novos atalhos para o Android Auto](#abrir-o-ouvira-no-android-auto). Ao alternar entre Início, Playlists, Biblioteca e Offline, o Ouvira reaproveita as páginas já carregadas enquanto o conteúdo continua igual. O app também mantém a correção que agrupa uma música do Drive e sua cópia offline.
+A versão **0.1.9** introduziu [novos atalhos para o Android Auto](#abrir-o-ouvira-no-android-auto). Ao alternar entre Início, Playlists, Biblioteca e Offline, o Ouvira reaproveita as páginas já carregadas enquanto o conteúdo continua igual. O app também mantém a correção que agrupa uma música do Drive e sua cópia offline.
 
 Instale o APK sobre a versão anterior para manter a biblioteca. A sincronização de pastas do Drive está em teste com contas convidadas. Qualquer pessoa pode usar músicas locais e escolher arquivos pelo seletor do Android.
 
@@ -242,7 +244,7 @@ Ouvira/
 
 A partir do piloto **0.1.7**, use a grade de apps da central para abrir o **Ouvira**. O cartão ao lado do Maps mostra os controles rápidos. O [Android Auto desenha a interface de mídia](https://developer.android.com/media/media3/session/serve-content) e controla o tamanho do cartão, os botões e a apresentação das abas.
 
-Na versão **0.1.9**, procure a pilha de cartões azuis para abrir **Playlists** e o símbolo de reprodução sobre fundo turquesa para abrir a **Fila**. Sem uma fila salva, **Offline** ocupa esse espaço. As abas usam símbolos monocromáticos que a central pode colorir.
+No Android Auto, procure a pilha de cartões azuis para abrir **Playlists** e o símbolo de reprodução sobre fundo turquesa para abrir a **Fila**. Sem uma fila salva, **Offline** ocupa esse espaço. As abas usam símbolos monocromáticos que a central pode colorir.
 
 <p align="center">
   <img src="docs/assets/android-auto.png" width="520" alt="Ícones do Ouvira para as abas, o acesso rápido e as oito opções da Biblioteca no Android Auto"/>
@@ -282,7 +284,7 @@ O cliente Android do piloto está configurado com público externo em modo de te
 2. Configure a tela de consentimento OAuth, o escopo de leitura e as contas de teste.
 3. Crie um **ID de cliente OAuth do tipo Android** com os dados da sua assinatura:
 
-| Campo | Valor no piloto (`0.1.9`) |
+| Campo | Valor no piloto (`0.8.0`) |
 | --- | --- |
 | **Pacote (`applicationId`)** | `app.ouvira` |
 | **SHA-1 do certificado piloto** | `A2:AC:B3:26:43:04:4F:B4:F2:E9:F0:F3:D8:D4:DE:91:B1:97:E2:14` |
@@ -330,6 +332,7 @@ O script executa testes, Lint, build release, validação do AAB (`bundletool`),
 
 | Verificação | Status | Detalhes |
 | --- | :---: | --- |
+| **Integração 0.8.0** | ✅ **Validada localmente** | Android com 463 testes aprovados e dois condicionais, Web e Connect com 93 aprovados e Windows com 52. Microfone físico e consultas externas reais ainda precisam de validação. |
 | **Testes automatizados (JUnit + Robolectric)** | ✅ **Validados no piloto** | Biblioteca, cópias offline, Drive com respostas simuladas, capas, equalizador, migração, estatísticas, Replay, UI Compose, catálogo e ícones automotivos |
 | **Persistência em escala** | ✅ **Aprovada** | Inserção e reabertura de **5.000 faixas** no Room preservando fila e playlists |
 | **Compilação Release (R8 minify + shrink)** | ✅ **Aprovada** | APK assinado com alinhamento de 16 KB conferido e AAB validado com a mesma assinatura |
@@ -337,7 +340,7 @@ O script executa testes, Lint, build release, validação do AAB (`bundletool`),
 | **Hardware real (áudio, fones, EQ, bateria)** | ⏳ **Em validação** | Pronto para teste no celular físico |
 | **Google Drive OAuth (subpastas reais)** | ⏳ **Em validação** | API ativada, cliente Android configurado e autorização por conta em teste. Falta confirmar a navegação com uma conta real no celular |
 | **Navegação automotiva em teste local** | ✅ **Aprovada** | Com 266 faixas e 147 disponíveis offline, 16 trocas entre abas já carregadas dispensaram novas consultas ao banco. Os testes também cobrem mudanças nas playlists, seleção, avanço e retomada da fila. |
-| **Android Auto (DHU / veículo real)** | ⏳ **Em validação** | Conferir na central o tempo de troca de abas, a aparência dos atalhos, o áudio e os comandos na versão 0.1.9. |
+| **Android Auto (DHU / veículo real)** | ⏳ **Em validação** | Conferir na central o tempo de troca de abas, a aparência dos atalhos, o áudio e os comandos na versão 0.8.0. |
 
 ---
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101016">
-  <title>Ouvira Web 0.7.0 · Player e biblioteca local</title>
+  <title>Ouvira Web 0.8.0 · Player e biblioteca local</title>
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles/ouvira.css">
@@ -40,7 +40,7 @@
         </div>
         <div>
           <div class="brand-name">Ouvira</div>
-          <div class="brand-sub">Web 0.7.0 · Local</div>
+          <div class="brand-sub">Web 0.8.0 · Local</div>
         </div>
       </div>
 
@@ -102,6 +102,10 @@
           <span class="nav-left">Integrações</span>
           <span class="nav-badge" id="badge-integrations">0</span>
         </button>
+        <button type="button" class="nav-btn" data-nav="recognition">
+          <span class="nav-left">Reconhecimento e busca</span>
+          <span class="nav-badge" id="badge-recognition">Local</span>
+        </button>
         <button type="button" class="nav-btn" data-nav="downloads">
           <span class="nav-left">Downloads e Modo Viagem</span>
           <span class="nav-badge" id="badge-downloads">0</span>
@@ -159,6 +163,7 @@
           <input id="import-backup-picker" type="file" accept=".json,application/json" hidden>
           <input id="library-backup-picker" type="file" accept=".json,application/json" hidden>
           <input id="friend-selection-picker" type="file" accept=".ouvira.json,.json,application/json" hidden>
+          <input id="recognition-sample-picker" type="file" accept="audio/*" hidden>
         </div>
       </header>
 
@@ -320,6 +325,7 @@
       </div>
       <div class="action-row">
         <button type="submit" class="btn btn-primary">Salvar metadados</button>
+        <button type="button" class="btn" data-suggest-filename>Sugerir pelo nome do arquivo</button>
         <button type="button" class="btn" data-reset-edit>Restaurar metadados originais</button>
       </div>
       <fieldset>

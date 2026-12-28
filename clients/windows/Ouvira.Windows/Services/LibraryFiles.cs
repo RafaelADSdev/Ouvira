@@ -84,6 +84,13 @@ internal static class LibraryFiles
     public static BitmapSource ReadCoverSelection(string path)
     {
         var bytes = ReadFile(path, MaxCoverBytes, "A capa deve ter até 5 MiB.");
+        return ReadCoverBytes(bytes);
+    }
+
+    public static BitmapSource ReadCoverBytes(byte[] bytes)
+    {
+        if (bytes.Length == 0 || bytes.Length > MaxCoverBytes)
+            throw new LibraryBackupException("A capa deve ter até 5 MiB.");
         using var input = new MemoryStream(bytes);
         var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.None);
         if (decoder is not (JpegBitmapDecoder or PngBitmapDecoder) || decoder.Frames.Count != 1)

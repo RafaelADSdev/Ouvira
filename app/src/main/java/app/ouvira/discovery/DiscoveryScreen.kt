@@ -78,6 +78,11 @@ import kotlinx.coroutines.*
                     item { OutlinedButton({vm.go("downloads")}){Text("Downloads")} }
                 }
             }
+            if(!restricted && tab==0)item {
+                if(query.isBlank()) ItemRow(I.Mic,"Reconhecer música","Ouça um trecho e compare com faixas deste aparelho"){vm.go("recognize")}
+                ItemRow(I.OpenInNew,"Buscar em outros serviços","Revise a busca antes de abrir o Spotify, YouTube Music e outros"){vm.musicServices(query)}
+                if(query.isBlank()) ItemRow(I.Album,"Dados e capas","Revise título, artista, álbum e capa"){vm.lookupMetadata()}
+            }
             if(error)item { Label("Não foi possível ler as listas deste perfil.",14,muted,modifier=Modifier.padding(20.dp)) }
             if(tab==2 || (data?.songs?.isEmpty()==true && tab==0))item {
                 ItemRow(I.Sync,if(syncing)"Atualizando fontes…" else "Atualizar biblioteca",

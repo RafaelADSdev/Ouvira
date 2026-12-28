@@ -31,7 +31,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(__dirname, '..', '..', 'web');
 
 test('0.2.6 versão e ausência total de rede no módulo playlist-integrations.mjs', async () => {
-  assert.equal(WEB_VERSION, '0.7.0');
+  assert.equal(WEB_VERSION, '0.8.0');
 
   // SHA-256 puro idêntico ao padrão FIPS 180-4 / Node crypto (compatível com Android ImportList.draft())
   for (const sample of ['', 'abc', 'Coração — Café 0.2.6']) {

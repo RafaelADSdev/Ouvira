@@ -7,9 +7,9 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>Ouvira.Windows</AssemblyName>
     <RootNamespace>Ouvira.Windows</RootNamespace>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <Product>Ouvira</Product>
-    <Description>Cliente Windows do Ouvira com Biblioteca do PC HTTPS LAN, seleção para amigos, Central de biblioteca, backup portátil, DJ local, modo viagem, Replay e sincronização opcional.</Description>
+    <Description>Cliente Windows do Ouvira com reconhecimento local por sinal, metadados e capas opcionais, links oficiais, Biblioteca do PC HTTPS LAN, seleção para amigos, Central de biblioteca, backup portátil, DJ local, modo viagem, Replay e sincronização opcional.</Description>
   </PropertyGroup>
 
   <ItemGroup>

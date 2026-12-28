@@ -1,4 +1,6 @@
-# Ouvira 0.7.0 — Clientes Web, Windows e Connect Local (`clients/`)
+# Ouvira 0.8.0 — Clientes Web, Windows e Connect Local (`clients/`)
+
+Para comparar um trecho com faixas locais, abra **Reconhecimento e busca** na Web ou **Reconhecimento e serviços** no Windows. O [guia de reconhecimento](../docs/piloto-0.8.0.md) explica como selecionar referências, revisar sugestões e controlar consultas externas.
 
 O [guia de conectividade](../docs/piloto-0.7.0.md) explica como parear o PC com o Android e a TV, transmitir pelo celular e compartilhar seleções. O endereço do servidor HTTPS de biblioteca do Windows é independente da ponte do controle remoto.
 

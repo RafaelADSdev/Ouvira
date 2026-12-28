@@ -190,6 +190,41 @@ class UiTest {
         }
     }
 
+    @Test fun recognitionOpensWithoutRequestingMicrophone() {
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Reconhecer música").performScrollTo().performClick()
+        compose.onNodeWithText("Só neste aparelho").assertIsDisplayed()
+        compose.onNodeWithText("Ouvir por 10 segundos").assertDoesNotExist()
+        Assert.assertNull(org.robolectric.Shadows.shadowOf(compose.activity).lastRequestedPermission)
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    fun recognitionFromTelevisionProfiles() {
+        compose.onNodeWithText("Perfis").performClick()
+        compose.onNodeWithText("Integrações e busca").performScrollTo().performClick()
+        compose.onNodeWithText("Reconhecer música").performScrollTo().performClick()
+        compose.onNodeWithText("Só neste aparelho").assertIsDisplayed()
+    }
+
+    @Test fun externalSearchShowsDestinationBeforeLeavingTheApp() {
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Integrações e busca").performScrollTo().performClick()
+        compose.onNodeWithText("Buscar em outros serviços").performScrollTo().performClick()
+        compose.onNodeWithText("Spotify").assertIsNotEnabled()
+        compose.onNodeWithText("Título, artista ou álbum").performTextInput("Faixa de teste")
+        compose.onNodeWithText("Spotify").performScrollTo().performClick()
+        compose.onNodeWithText("Destino: Spotify (open.spotify.com)").assertIsDisplayed()
+        compose.onNodeWithText("Editar termos").performClick()
+        compose.onNodeWithText("Revisar busca").assertDoesNotExist()
+    }
+
+    @Test fun metadataOpensWithoutAutomaticLookup() {
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Gerenciar biblioteca").performScrollTo().performClick()
+        compose.onNodeWithText("Dados e capas").performScrollTo().performClick()
+        compose.onNodeWithText("Buscar música, artista ou álbum").assertIsDisplayed()
+    }
+
     @Test fun mainMenuShowsLocalProfiles(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Perfis locais").performClick()

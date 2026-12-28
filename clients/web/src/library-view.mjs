@@ -1,6 +1,7 @@
 import { LIBRARY_BACKUP_BYTES, reviewLibraryDuplicates, writeLibraryBackup } from './library-backup.mjs';
 import { loadLibraryArtwork, readCoverFile, saveLibraryArtwork } from './library-artwork.mjs';
 import { filterTracks, millisText } from './logic.mjs';
+import { suggestMetadataFromTrack } from './metadata-services.mjs';
 
 const PAGE_SIZE = 24;
 const ISSUE_LABELS = {
@@ -27,6 +28,7 @@ export class LibraryView {
       event.preventDefault();
       this.saveEdit(false);
     });
+    this.editor.querySelector('[data-suggest-filename]')?.addEventListener('click', () => this.applyFilenameSuggestionToForm());
     this.editor.querySelector('[data-reset-edit]').addEventListener('click', () => this.saveEdit(true));
     this.editor.querySelector('[data-close-editor]').addEventListener('click', () => this.editor.close());
     this.editor.querySelector('[data-remove-cover]').addEventListener('click', () => this.changeCover(null));
@@ -113,6 +115,27 @@ export class LibraryView {
     this.editor.querySelector('[data-reset-edit]').disabled = !this.store.state.edits.has(track.recordingId);
     this.editor.querySelector('[data-edit-original]').textContent =
       `Dados originais: ${track.title} · ${track.artist || 'Sem artista'} · ${track.album || 'Sem álbum'}`;
+  }
+
+  applyFilenameSuggestionToForm() {
+    if (!this.editing) return;
+    const { token, id } = this.editing;
+    try {
+      const track = this.requireTrack(token, id);
+      const shown = this.store.displayTrack(track);
+      const res = suggestMetadataFromTrack(track, shown);
+      if (!res.ok || !res.suggestion) {
+        this.editorStatus.textContent = res.message || 'Nenhuma sugestão disponível para esta faixa.';
+        return;
+      }
+      for (const field of ['title', 'artist', 'album']) {
+        this.form.elements[field].value = res.suggestion[field] ?? '';
+      }
+      this.editorStatus.textContent = `${res.sourceNote} Revise os campos e clique em Salvar metadados se desejar aplicar.`;
+      this.form.elements.title.focus();
+    } catch (error) {
+      this.editorStatus.textContent = error.message;
+    }
   }
 
   saveEdit(reset) {

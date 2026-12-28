@@ -1,0 +1,300 @@
+<UserControl x:Class="Ouvira.Windows.RecognitionPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Language="pt-BR">
+  <UserControl.Resources>
+    <Style x:Key="RecCard" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Padding" Value="14"/>
+      <Setter Property="Margin" Value="0,0,0,10"/>
+    </Style>
+    <Style x:Key="RecHeading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+    </Style>
+    <Style x:Key="RecCaption" TargetType="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextDim}"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+      <Setter Property="FontSize" Value="12.5"/>
+    </Style>
+    <Style x:Key="RecBtn" TargetType="Button" BasedOn="{StaticResource OuviraButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+    <Style x:Key="RecPrimary" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+    <Style x:Key="RecDanger" TargetType="Button" BasedOn="{StaticResource DangerButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Border x:Name="TabBorder" Padding="12,8" BorderThickness="1" Margin="0,0,4,4" CornerRadius="8"
+                    BorderBrush="{DynamicResource BorderMuted}" Background="{DynamicResource BgSurface2}">
+              <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="TabBorder" Property="Background" Value="{DynamicResource BgTint}"/>
+                <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="TabBorder" Property="BorderBrush" Value="{DynamicResource TextMain}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+
+  <DockPanel>
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <DockPanel>
+        <CheckBox x:Name="ProtectedScopeCheck" DockPanel.Dock="Right"
+                  Content="Perfil protegido (bloquear reconhecimento e consultas externas)"
+                  Foreground="{DynamicResource TextMain}" FontWeight="SemiBold" VerticalAlignment="Center"
+                  AutomationProperties.Name="Marcar perfil atual como protegido"/>
+        <TextBlock x:Name="ScopeText" Style="{StaticResource RecCaption}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+      </DockPanel>
+    </StackPanel>
+
+    <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Style="{StaticResource RecCaption}"
+               AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0"/>
+
+    <TabControl x:Name="RecognitionTabs" Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}"
+                AutomationProperties.Name="Reconhecimento, metadados e serviços oficiais">
+      <!-- Aba 1: Reconhecimento local -->
+      <TabItem Header="Reconhecimento local">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8">
+          <StackPanel>
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="Reconhecimento local por sinal (somente neste PC)" Style="{StaticResource RecHeading}"/>
+                <TextBlock Text="Compare um trecho com os dois primeiros minutos das músicas escolhidas. O áudio fica no computador. Ao fechar o Ouvira, as referências são apagadas."
+                           Style="{StaticResource RecCaption}"/>
+                <TextBlock x:Name="ProtectedBanner" Visibility="Collapsed"
+                           Text="Perfil protegido ativo: reconhecimento local, microfone, MusicBrainz, capas e links externos estão bloqueados neste perfil."
+                           Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
+              </StackPanel>
+            </Border>
+
+            <!-- 1. Referências do escopo ativo -->
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="1. Músicas de referência escolhidas neste perfil" Style="{StaticResource RecHeading}"/>
+                <TextBlock Text="Selecione as faixas locais autorizadas que devem entrar no índice local de comparação (em memória por perfil). O resultado recusa correspondências ambíguas."
+                           Style="{StaticResource RecCaption}"/>
+                <WrapPanel>
+                  <Button x:Name="IndexSelectedRefBtn" Content="Indexar faixa selecionada" Style="{StaticResource RecBtn}"/>
+                  <Button x:Name="IndexAllRefsBtn" Content="Indexar biblioteca autorizada" Style="{StaticResource RecPrimary}"/>
+                  <Button x:Name="ClearRefsBtn" Content="Limpar referências" Style="{StaticResource RecDanger}"/>
+                </WrapPanel>
+                <ListBox x:Name="ReferenceCandidatesList" Height="115"
+                         Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}"
+                         Foreground="{DynamicResource TextMain}" Margin="0,0,0,6"
+                         AutomationProperties.Name="Faixas locais disponíveis para referência"/>
+                <TextBlock x:Name="ReferenceSummaryText" Text="0 referência(s) indexada(s) neste perfil." Style="{StaticResource RecCaption}" Margin="0"/>
+              </StackPanel>
+            </Border>
+
+            <!-- 2. Amostra de arquivo ou microfone -->
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="2. Identificar trecho local" Style="{StaticResource RecHeading}"/>
+                <TextBlock Text="Escolha um arquivo de áudio local ou autorize o microfone para ouvir um trecho."
+                           Style="{StaticResource RecCaption}"/>
+                <WrapPanel>
+                  <Button x:Name="IdentifyFileBtn" Content="Identificar amostra de arquivo..." Style="{StaticResource RecPrimary}"/>
+                </WrapPanel>
+
+                <Border Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,6,0,0">
+                  <StackPanel>
+                    <TextBlock Text="Microfone por 10 segundos" FontWeight="SemiBold" Foreground="{DynamicResource TextMain}" Margin="0,0,0,4"/>
+                    <CheckBox x:Name="MicConsentCheck"
+                              Content="Autorizo usar o microfone agora por até 10 segundos apenas para comparação local (sem gravação em disco nem envio à rede)."
+                              Foreground="{DynamicResource TextMain}" Margin="0,0,0,8"
+                              AutomationProperties.Name="Consentimento explícito para captura de microfone"/>
+                    <WrapPanel>
+                      <Button x:Name="StartMicBtn" Content="Gravar 10 s e identificar" Style="{StaticResource RecBtn}" IsEnabled="False"/>
+                      <Button x:Name="CancelCaptureBtn" Content="Cancelar" Style="{StaticResource RecDanger}" IsEnabled="False"/>
+                    </WrapPanel>
+                    <ProgressBar x:Name="CaptureProgressBar" Minimum="0" Maximum="10" Value="0" Height="8" Margin="0,2,0,4"
+                                 Foreground="{DynamicResource AccentPrimary}" Background="{DynamicResource BgSurface2}"/>
+                    <TextBlock x:Name="CaptureProgressText" Text="Microfone desligado." Style="{StaticResource RecCaption}" Margin="0"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+
+            <!-- 3. Resultado -->
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="3. Resultado da comparação" Style="{StaticResource RecHeading}"/>
+                <TextBlock x:Name="MatchResultTitleText" Text="Nenhuma comparação realizada." FontWeight="Bold" FontSize="14" Foreground="{DynamicResource TextMain}" Margin="0,0,0,4"/>
+                <TextBlock x:Name="MatchResultDetailText" Text="Indexe pelo menos uma referência e forneça uma amostra local." Style="{StaticResource RecCaption}"/>
+                <ListBox x:Name="MatchCandidatesList" Height="92"
+                         Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}"
+                         Foreground="{DynamicResource TextMain}" Margin="0,0,0,8"
+                         AutomationProperties.Name="Candidatos do reconhecimento local"/>
+                <WrapPanel>
+                  <Button x:Name="PlayMatchBtn" Content="Tocar faixa" Style="{StaticResource RecPrimary}" IsEnabled="False"/>
+                  <Button x:Name="SendMatchToMetadataBtn" Content="Sugerir tags e capa" Style="{StaticResource RecBtn}" IsEnabled="False"/>
+                  <Button x:Name="SendMatchToServicesBtn" Content="Buscar nos serviços oficiais" Style="{StaticResource RecBtn}" IsEnabled="False"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Aba 2: Metadados e capas -->
+      <TabItem Header="Metadados e capas">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8">
+          <StackPanel>
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="1. Editar metadados locais (reversível, sem alterar o arquivo original)" Style="{StaticResource RecHeading}"/>
+                <TextBlock Text="Escolha uma faixa da biblioteca para sugerir título, artista e álbum pelo nome do arquivo ou revisar sugestões opcionais do MusicBrainz."
+                           Style="{StaticResource RecCaption}"/>
+                <ComboBox x:Name="MetaTrackCombo" MinHeight="34" Margin="0,0,0,6"
+                          AutomationProperties.Name="Selecionar faixa para metadados"/>
+                <TextBlock x:Name="MetaOriginalText" Text="Original: —" Style="{StaticResource RecCaption}"/>
+
+                <TextBlock Text="Título" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextDim}"/>
+                <TextBox x:Name="MetaTitleBox" Style="{StaticResource OuviraInput}" Margin="0,2,0,6" AutomationProperties.Name="Título sugerido"/>
+                <TextBlock Text="Artista" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextDim}"/>
+                <TextBox x:Name="MetaArtistBox" Style="{StaticResource OuviraInput}" Margin="0,2,0,6" AutomationProperties.Name="Artista sugerido"/>
+                <TextBlock Text="Álbum" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextDim}"/>
+                <TextBox x:Name="MetaAlbumBox" Style="{StaticResource OuviraInput}" Margin="0,2,0,8" AutomationProperties.Name="Álbum sugerido"/>
+
+                <WrapPanel>
+                  <Button x:Name="SuggestFromFilenameBtn" Content="Sugerir pelo nome do arquivo" Style="{StaticResource RecBtn}"/>
+                  <Button x:Name="SaveMetaBtn" Content="Salvar metadados neste perfil" Style="{StaticResource RecPrimary}"/>
+                  <Button x:Name="ResetMetaBtn" Content="Voltar aos originais" Style="{StaticResource RecBtn}"/>
+                  <Button x:Name="OpenLibraryEditorBtn" Content="Abrir Central de biblioteca → Faixas" Style="{StaticResource RecBtn}"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="2. Consultar o MusicBrainz" Style="{StaticResource RecHeading}"/>
+                <TextBlock x:Name="MbDisclosureText"
+                           Text="Nenhuma consulta é feita automaticamente. Identificação: Ouvira/0.8.0 (https://github.com/RafaelADSdev/Ouvira). Erros não são repetidos automaticamente."
+                           Style="{StaticResource RecCaption}"/>
+                <TextBox x:Name="MbQueryBox" Style="{StaticResource OuviraInput}" Margin="0,0,0,6"
+                         AutomationProperties.Name="Termos públicos para MusicBrainz"/>
+                <TextBlock x:Name="MbPreviewText" Text="Prévia do que será enviado: —" Style="{StaticResource RecCaption}"/>
+                <CheckBox x:Name="MbConsentCheck"
+                          Content="Autorizo enviar somente os termos públicos acima para musicbrainz.org (HTTPS)."
+                          Foreground="{DynamicResource TextMain}" Margin="0,0,0,8"
+                          AutomationProperties.Name="Consentimento para consulta no MusicBrainz"/>
+                <WrapPanel>
+                  <Button x:Name="MbSearchBtn" Content="Buscar no MusicBrainz" Style="{StaticResource RecPrimary}" IsEnabled="False"/>
+                  <Button x:Name="MbCancelBtn" Content="Cancelar consulta" Style="{StaticResource RecDanger}" IsEnabled="False"/>
+                </WrapPanel>
+                <ListBox x:Name="MbResultsList" Height="130"
+                         Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}"
+                         Foreground="{DynamicResource TextMain}" Margin="0,0,0,8"
+                         AutomationProperties.Name="Sugestões retornadas pelo MusicBrainz"/>
+                <WrapPanel>
+                  <Button x:Name="MbApplySuggestionBtn" Content="Preencher campos com a sugestão" Style="{StaticResource RecBtn}" IsEnabled="False"/>
+                  <Button x:Name="FetchCoverBtn" Content="Buscar capa (Cover Art Archive)" Style="{StaticResource RecBtn}" IsEnabled="False"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="3. Prévia e aplicação de capa (via editor existente)" Style="{StaticResource RecHeading}"/>
+                <TextBlock x:Name="CoverStatusText" Text="Nenhuma capa externa baixada. Você também pode escolher arquivos locais em Central de biblioteca → Faixas."
+                           Style="{StaticResource RecCaption}"/>
+                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                  <Border Width="96" Height="96" CornerRadius="12" Background="{DynamicResource BgBase}"
+                          BorderBrush="{DynamicResource BorderMuted}" BorderThickness="1" Margin="0,0,12,0">
+                    <Image x:Name="ExternalCoverPreview" Stretch="Uniform" Visibility="Collapsed"
+                           AutomationProperties.Name="Prévia da capa encontrada"/>
+                  </Border>
+                  <StackPanel VerticalAlignment="Center">
+                    <Button x:Name="ApplyCoverBtn" Content="Aplicar capa neste perfil" Style="{StaticResource RecPrimary}" IsEnabled="False"/>
+                    <Button x:Name="DiscardCoverBtn" Content="Descartar prévia" Style="{StaticResource RecBtn}" IsEnabled="False"/>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Aba 3: Serviços oficiais -->
+      <TabItem Header="Serviços oficiais">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8">
+          <StackPanel>
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="Buscar em outros serviços" Style="{StaticResource RecHeading}"/>
+                <TextBlock Text="Escolha um serviço e revise o texto. Ao abrir o link no navegador, o site escolhido recebe a busca."
+                           Style="{StaticResource RecCaption}"/>
+                <Grid Margin="0,0,0,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="ServiceQueryBox" Grid.Column="0" Style="{StaticResource OuviraInput}" Margin="0,0,8,0"
+                           AutomationProperties.Name="Termo revisável para pesquisa oficial"/>
+                  <Button x:Name="UseSelectedTrackQueryBtn" Grid.Column="1" Content="Usar faixa atual/selecionada" Style="{StaticResource OuviraButton}"/>
+                </Grid>
+
+                <TextBlock Text="Escolha o serviço para gerar a prévia (nada abre antes da sua confirmação):" Style="{StaticResource RecCaption}"/>
+                <WrapPanel>
+                  <Button x:Name="SvcMusicBrainzBtn" Content="MusicBrainz" Style="{StaticResource RecBtn}" Tag="MusicBrainz"/>
+                  <Button x:Name="SvcSpotifyBtn" Content="Spotify" Style="{StaticResource RecBtn}" Tag="Spotify"/>
+                  <Button x:Name="SvcYouTubeMusicBtn" Content="YouTube Music" Style="{StaticResource RecBtn}" Tag="YouTubeMusic"/>
+                  <Button x:Name="SvcDeezerBtn" Content="Deezer" Style="{StaticResource RecBtn}" Tag="Deezer"/>
+                  <Button x:Name="SvcAppleMusicBtn" Content="Apple Music" Style="{StaticResource RecBtn}" Tag="AppleMusic"/>
+                  <Button x:Name="SvcBandcampBtn" Content="Bandcamp" Style="{StaticResource RecBtn}" Tag="Bandcamp"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="Prévia antes de abrir no navegador" Style="{StaticResource RecHeading}"/>
+                <TextBlock x:Name="ServiceDisclosureText" Text="Selecione um serviço acima para revisar exatamente o que será enviado e para qual domínio."
+                           Style="{StaticResource RecCaption}"/>
+                <TextBlock x:Name="ServiceWarningText" Visibility="Collapsed" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                <TextBox x:Name="ServicePreviewUrlBox" Style="{StaticResource OuviraInput}" IsReadOnly="True" Margin="0,0,0,8"
+                         AutomationProperties.Name="Prévia da URL oficial HTTPS"/>
+                <WrapPanel>
+                  <Button x:Name="OpenServiceLinkBtn" Content="Confirmar e abrir no navegador" Style="{StaticResource RecPrimary}" IsEnabled="False"/>
+                  <Button x:Name="CopyServiceLinkBtn" Content="Copiar link oficial" Style="{StaticResource RecBtn}" IsEnabled="False"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource RecCard}">
+              <StackPanel>
+                <TextBlock Text="Importações locais existentes" Style="{StaticResource RecHeading}"/>
+                <TextBlock Text="Para trazer playlists ou editar faixas e capas do seu computador, use os fluxos locais já existentes do Ouvira."
+                           Style="{StaticResource RecCaption}"/>
+                <WrapPanel>
+                  <Button x:Name="GoIntegrationsBtn" Content="Abrir Integrações e busca" Style="{StaticResource RecBtn}"/>
+                  <Button x:Name="GoLibraryCenterBtn" Content="Abrir Central de biblioteca" Style="{StaticResource RecBtn}"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</UserControl>

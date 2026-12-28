@@ -38,6 +38,8 @@ import java.io.File
                 ItemRow(I.ImportExport,"Backup e restauração","Leve playlists, sessões, favoritas e edições para outro aparelho"){
                     vm.go("libraryBackup")
                 }
+                if(!FamilyGate.isProtected(vm.app,vm.app.profiles.active.id))
+                    ItemRow(I.Album,"Dados e capas","Conferir sugestões de título, artista e álbum"){vm.lookupMetadata()}
                 ItemRow(I.ContentCopy,"Revisar duplicatas","Compare as cópias sem apagar arquivos"){
                     vm.go("duplicates")
                 }
@@ -130,6 +132,10 @@ internal suspend fun Ouvira.changeTags(owner:ProfileLibrary,expected:Song,tags:L
                             TextButton({reset="cover"}){Text("Restaurar capa")}
                     }
                 }
+                if(!FamilyGate.isProtected(vm.app,owner.id))
+                    OutlinedButton({vm.lookupMetadata(id)},Modifier.fillMaxWidth(),enabled=!saving && tags==song.tags()){
+                        Text("Buscar dados e capa")
+                    }
                 Label("Alterações só neste perfil. O arquivo de música permanece intacto.",14,muted,lines=3)
                 OutlinedTextField(title,{title=it},Modifier.fillMaxWidth(),label={Text("Título")},singleLine=true,
                     isError=title.isBlank() || title.length>200)

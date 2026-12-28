@@ -205,6 +205,12 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     fun show(name:String){panel=Panel(name)}
     internal var editingId by mutableStateOf("")
         private set
+    internal var lookupSongId:String?=null
+        private set
+    internal var serviceQuery=""
+        private set
+    internal fun lookupMetadata(songId:String?=null){ lookupSongId=songId;go("metadata") }
+    internal fun musicServices(query:String=""){ serviceQuery=query;go("services") }
     fun editTrack(id:String){ editingId=id;go("editTrack") }
     fun go(name:String){panel=null;full=false;if(stack.last()!=name)stack.add(name)}
     fun back(){
@@ -399,6 +405,9 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                             "friends"->FriendsScreen(vm,vm::back)
                                             "party"->LocalPartyScreen(vm)
                                             "discover"->DiscoveryScreen(vm)
+                                            "recognize"->RecognitionScreen(vm)
+                                            "metadata"->MetadataScreen(vm,vm.lookupSongId,vm::back)
+                                            "services"->MusicServicesScreen(vm,vm.serviceQuery,vm::back)
                                             "downloads"->DownloadCenter(vm,o)
                                             "travel"->TravelScreen(vm,vm::back)
                                             "imports"->{

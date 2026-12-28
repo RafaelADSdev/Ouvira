@@ -98,6 +98,7 @@ import { NamedQueues, captureNamedQueue, prepareNamedPlayback } from './named-qu
 import { NamedQueueView } from './named-queue-view.mjs';
 import { FriendSelectionView } from './friend-selection-view.mjs';
 import { RemotePlaybackController } from './remote-playback.mjs';
+import { RecognitionView } from './recognition-view.mjs';
 
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm']);
 const COVER_GRADIENTS = [
@@ -280,6 +281,7 @@ export class OuviraWebApp {
     this.libraryView = new LibraryView(this, escapeHtml);
     this.namedQueueView = new NamedQueueView(this, escapeHtml);
     this.friendSelectionView = new FriendSelectionView(this, escapeHtml);
+    this.recognitionView = new RecognitionView(this, escapeHtml);
     this.audioCenter = new AudioCenter({
       audio: this.audio, prefs: this.prefs, escape: escapeHtml,
       token: this.namedQueues.token, navigate: (view) => this.navigateTo(view),
@@ -363,6 +365,7 @@ export class OuviraWebApp {
         sync: q('badge-sync'),
         groups: q('badge-groups'),
         integrations: q('badge-integrations'),
+        recognition: q('badge-recognition'),
         downloads: q('badge-downloads'),
       },
     };
@@ -377,12 +380,14 @@ export class OuviraWebApp {
       this.cloudRemote?.handleVisibilityChange();
       if (document.hidden) {
         this.listening?.flush();
+        this.recognitionView?.handlePageHidden();
       }
     });
 
     window.addEventListener('pagehide', () => {
       this.persistCheckpoint(true);
       this.listening?.flush();
+      this.recognitionView?.dispose();
       this.offlineDownloads?.revokeAllObjectUrls();
       this.remotePlayback?.dispose();
     });
@@ -395,6 +400,7 @@ export class OuviraWebApp {
     });
     window.addEventListener('beforeunload', () => {
       this.listening?.flush();
+      this.recognitionView?.dispose();
       this.offlineDownloads?.revokeAllObjectUrls();
     });
 
@@ -1299,6 +1305,7 @@ export class OuviraWebApp {
     if (queueChanged || libraryChanged || djChanged) {
       this.friendSelectionView?.resetForScopeChange();
     }
+    this.recognitionView?.handleScopeChange(snap);
     if (queueChanged) {
       this.namedQueueView.close();
       this.savedCheckpoint = this.namedQueues.read().queues.find(({ id }) => id === this.namedQueues.activeId)?.checkpoint;
@@ -2039,6 +2046,9 @@ export class OuviraWebApp {
       const iSnap = this.integrations.getSnapshot();
       this.el.badges.integrations.textContent = String(iSnap.count);
     }
+    if (this.el.badges.recognition && this.recognitionView) {
+      this.el.badges.recognition.textContent = this.recognitionView.badgeText;
+    }
     if (this.el.badges.downloads) {
       const dSnap = this.offlineDownloads.getSnapshot();
       if (dSnap.batch && dSnap.batch.status === BatchStatus.RUNNING) {
@@ -2245,6 +2255,11 @@ export class OuviraWebApp {
 
     if (this.activeView === 'integrations') {
       this.renderIntegrationsView();
+      return;
+    }
+
+    if (this.activeView === 'recognition') {
+      this.recognitionView.render();
       return;
     }
 
@@ -3177,11 +3192,14 @@ export class OuviraWebApp {
     if (prev === 'connect' && view !== 'connect') {
       this.cloudRemote.stopControllerPolling();
     }
+    if (prev === 'recognition' && view !== 'recognition') {
+      this.recognitionView?.stopCapture('Microfone liberado ao sair da seção de reconhecimento.');
+    }
     document.querySelectorAll('[data-nav]').forEach((b) => {
       b.setAttribute('aria-current', b.dataset.nav === view ? 'page' : 'false');
     });
     this.renderView();
-    if (['library', 'queue', 'audio'].includes(view)) this.el.viewTitle.focus();
+    if (['library', 'queue', 'audio', 'recognition'].includes(view)) this.el.viewTitle.focus();
     if (view === 'connect' && this.syncClient.isLinked) {
       this.cloudRemote.refreshDevices().catch(() => {});
       if (this.cloudRemote.selectedTargetId) {
@@ -3219,7 +3237,7 @@ export class OuviraWebApp {
     }
     this.syncListeningScope();
     this.updateBadges();
-    if (['sync', 'listening', 'integrations', 'downloads', 'dj'].includes(this.activeView)) {
+    if (['sync', 'listening', 'integrations', 'recognition', 'downloads', 'dj'].includes(this.activeView)) {
       this.renderView();
     }
   }
@@ -3239,6 +3257,7 @@ export class OuviraWebApp {
       || this.activeView === 'groups'
       || this.activeView === 'listening'
       || this.activeView === 'integrations'
+      || this.activeView === 'recognition'
       || this.activeView === 'downloads'
       || this.activeView === 'dj'
     ) {
