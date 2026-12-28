@@ -3,6 +3,31 @@ import { millisText } from './logic.mjs';
 
 const STORAGE_KEY = 'ouvira.remote.pairing.v1';
 
+function safeSessionGet(key) {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionSet(key, value) {
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeSessionRemove(key) {
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(key);
+  } catch {
+    // Ignora se sessionStorage estiver bloqueado
+  }
+}
+
 function escapeHtml(text) {
   return String(text ?? '')
     .replace(/&/g, '&amp;')
@@ -84,7 +109,7 @@ class OuviraRemoteApp {
 
     this.el.btnDisconnect.addEventListener('click', async () => {
       await this.client?.revokeSelf();
-      sessionStorage.removeItem(STORAGE_KEY);
+      safeSessionRemove(STORAGE_KEY);
       this.showUnpaired('Pareamento desconectado e revogado.');
     });
 
@@ -118,7 +143,7 @@ class OuviraRemoteApp {
 
   async tryRestorePairing() {
     try {
-      const raw = sessionStorage.getItem(STORAGE_KEY);
+      const raw = safeSessionGet(STORAGE_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (!saved?.controlToken || !saved?.baseUrl) return;
@@ -127,7 +152,7 @@ class OuviraRemoteApp {
       await client.fetchSession();
       this.activateClient(client);
     } catch {
-      sessionStorage.removeItem(STORAGE_KEY);
+      safeSessionRemove(STORAGE_KEY);
     }
   }
 
@@ -151,7 +176,7 @@ class OuviraRemoteApp {
         controllerName,
         controllerPlatform: isAndroid ? 'android-browser' : 'web-remote',
       });
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
+      safeSessionSet(STORAGE_KEY, JSON.stringify({
         baseUrl,
         controlToken: res.controlToken,
         pairing: res.pairing,
@@ -191,7 +216,7 @@ class OuviraRemoteApp {
         }
       },
       onRevoked: (msg) => {
-        sessionStorage.removeItem(STORAGE_KEY);
+        safeSessionRemove(STORAGE_KEY);
         this.showUnpaired(msg);
       },
       onStatusChange: (ok) => {
@@ -240,7 +265,7 @@ class OuviraRemoteApp {
       item.message = err.message;
       this.renderCommandLog();
       if (err.code === 'PAIR_REVOKED' || err.code === 'PAIR_EXPIRED') {
-        sessionStorage.removeItem(STORAGE_KEY);
+        safeSessionRemove(STORAGE_KEY);
         this.showUnpaired(err.message);
       } else {
         this.toast(err.message);

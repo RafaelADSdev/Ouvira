@@ -49,7 +49,7 @@ function simulateRealPlay(manager, clock, track, durationMs, { startMs = 0, step
 }
 
 test('0.2.5 Minha escuta: opt-in desativado por padrão e zero gravação sem consentimento', () => {
-  assert.equal(WEB_VERSION, '0.9.0');
+  assert.equal(WEB_VERSION, '1.0.0');
   const storage = createMemoryListeningStorage();
   const clock = makeClock();
   const mgr = new ListeningInsightsManager({ storage, nowFn: clock.now });

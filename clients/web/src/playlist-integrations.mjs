@@ -1166,6 +1166,7 @@ export function createMemoryIntegrationsStorage() {
 function createBrowserIntegrationsStorage() {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.getItem('__ouvira_probe__');
       return {
         getItem: (k) => window.localStorage.getItem(k),
         setItem: (k, v) => window.localStorage.setItem(k, v),

@@ -94,13 +94,28 @@ export async function readCoverFile(file, decode = globalThis.createImageBitmap)
 
 function openArtworkDb() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('ouvira-web-library-artwork', 1);
-    request.onupgradeneeded = () => {
-      const covers = request.result.createObjectStore(STORE, { keyPath: ['scope', 'id'] });
-      covers.createIndex('scope', 'scope');
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    let idb;
+    try {
+      idb = typeof indexedDB !== 'undefined' ? indexedDB : null;
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    if (!idb || typeof idb.open !== 'function') {
+      reject(new Error('IndexedDB indisponível neste navegador.'));
+      return;
+    }
+    try {
+      const request = idb.open('ouvira-web-library-artwork', 1);
+      request.onupgradeneeded = () => {
+        const covers = request.result.createObjectStore(STORE, { keyPath: ['scope', 'id'] });
+        covers.createIndex('scope', 'scope');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    } catch (err) {
+      reject(err);
+    }
   });
 }
 

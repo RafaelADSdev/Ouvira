@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101016">
-  <title>Ouvira Web 0.9.0 · Player e biblioteca local</title>
+  <title>Ouvira Web 1.0.0 · Player e biblioteca local</title>
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles/ouvira.css">
@@ -42,14 +42,21 @@
           </div>
           <div>
             <div class="brand-name">Ouvira</div>
-            <div class="brand-sub">Web 0.9.0 · Local</div>
+            <div class="brand-sub">Web 1.0.0 · Local</div>
           </div>
         </div>
-        <button type="button" class="btn btn-sm mobile-nav-toggle" id="btn-nav-toggle"
-                aria-expanded="false" aria-controls="nav-panel" aria-label="Abrir ou recolher seções de navegação">
-          <span>Seções</span>
-          <span class="nav-badge" id="mobile-nav-current">Músicas</span>
-        </button>
+        <div class="sidebar-head-actions">
+          <button type="button" class="btn btn-sm about-trigger-pill" id="btn-brand-about"
+                  aria-haspopup="dialog" aria-controls="about-diagnostics-dialog"
+                  aria-label="Abrir versão 1.0.0, privacidade e diagnóstico local">
+            1.0.0
+          </button>
+          <button type="button" class="btn btn-sm mobile-nav-toggle" id="btn-nav-toggle"
+                  aria-expanded="false" aria-controls="nav-panel" aria-label="Abrir ou recolher seções de navegação">
+            <span>Seções</span>
+            <span class="nav-badge" id="mobile-nav-current">Músicas</span>
+          </button>
+        </div>
       </div>
 
       <div class="mobile-quick-nav" role="group" aria-label="Atalhos rápidos no celular">
@@ -201,6 +208,10 @@
             <button type="button" data-theme-pick="amoled" aria-pressed="false">AMOLED</button>
             <button type="button" data-theme-pick="claro" aria-pressed="false">Claro</button>
           </div>
+          <button type="button" class="btn btn-sm" id="btn-open-about"
+                  aria-haspopup="dialog" aria-controls="about-diagnostics-dialog">
+            Versão, privacidade e diagnóstico
+          </button>
           <a href="/remote" target="_blank" rel="noopener" class="btn btn-sm" style="text-decoration:none">
             Abrir controle remoto (/remote)
           </a>
@@ -420,6 +431,19 @@
       <p role="status" data-editor-status></p>
       <button type="button" class="btn" data-close-editor>Fechar editor</button>
     </form>
+  </dialog>
+
+  <dialog id="about-diagnostics-dialog" class="library-editor about-dialog" aria-labelledby="about-dialog-title">
+    <div class="about-dialog-shell">
+      <header class="about-dialog-head">
+        <div>
+          <div class="page-eyebrow">Ouvira Web · 100% local</div>
+          <h2 id="about-dialog-title">Versão, privacidade e diagnóstico local</h2>
+        </div>
+        <button type="button" class="btn btn-sm" id="btn-close-about">Fechar</button>
+      </header>
+      <div id="about-dialog-body" class="about-dialog-body"></div>
+    </div>
   </dialog>
 
   <script type="module" src="/src/app.mjs"></script>

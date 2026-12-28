@@ -6,9 +6,17 @@ const STORAGE_PREFIX = 'ouvira.web.dj.v1.';
 const isVote = (value) => value === 'more' || value === 'hide';
 const validId = (value) => typeof value === 'string' && /^[\w.-]{1,160}$/.test(value);
 
+function resolveDefaultStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export class DjStore {
-  constructor({ initialScope, storage = globalThis.localStorage } = {}) {
-    this.storage = storage;
+  constructor({ initialScope, storage = undefined } = {}) {
+    this.storage = storage === undefined ? resolveDefaultStorage() : storage;
     this.setScope(initialScope);
   }
 

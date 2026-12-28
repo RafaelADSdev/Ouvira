@@ -34,6 +34,7 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
 function createBrowserSessionAdapter() {
   try {
     if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.getItem('__ouvira_probe__');
       return {
         getItem: (k) => window.sessionStorage.getItem(k),
         setItem: (k, v) => window.sessionStorage.setItem(k, v),
@@ -349,7 +350,13 @@ export class OuviraSyncClient {
 
   _restoreFromSession() {
     if (!this.config.enabled) return;
-    const auth = safeJsonParse(this._store.getItem(AUTH_STORAGE_KEY), null);
+    let rawAuth = null;
+    try {
+      rawAuth = this._store.getItem(AUTH_STORAGE_KEY);
+    } catch {
+      return;
+    }
+    const auth = safeJsonParse(rawAuth, null);
     if (auth && auth.origin === this.config.supabaseUrl && typeof auth.accessToken === 'string' && auth.accessToken.length > 0) {
       this._auth = {
         accessToken: auth.accessToken,
@@ -360,7 +367,13 @@ export class OuviraSyncClient {
           email: typeof auth.user?.email === 'string' ? auth.user.email : '',
         },
       };
-      const st = safeJsonParse(this._store.getItem(STATE_STORAGE_KEY), null);
+      let rawState = null;
+      try {
+        rawState = this._store.getItem(STATE_STORAGE_KEY);
+      } catch {
+        rawState = null;
+      }
+      const st = safeJsonParse(rawState, null);
       if (st && st.owner === this._auth.user.id && st.origin === this.config.supabaseUrl) {
         this._state = {
           ...createEmptySyncState(),

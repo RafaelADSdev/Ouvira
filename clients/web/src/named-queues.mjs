@@ -15,9 +15,17 @@ export function captureNamedQueue(engine, positionMs = engine.positionMs) {
   return { ...checkpoint, positionMs };
 }
 
+function resolveDefaultStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export class NamedQueues {
-  constructor({ snapshot, legacy, storage = globalThis.localStorage } = {}) {
-    this.storage = storage;
+  constructor({ snapshot, legacy, storage = undefined } = {}) {
+    this.storage = storage === undefined ? resolveDefaultStorage() : storage;
     this.legacy = legacy;
     this.setScope(snapshot);
   }
@@ -37,7 +45,7 @@ export class NamedQueues {
   read() {
     let state;
     try {
-      state = JSON.parse(this.storage.getItem(this.token.key));
+      state = JSON.parse(this.storage?.getItem(this.token.key));
     } catch {
       // Se o armazenamento estiver bloqueado, o player continua em memória.
     }

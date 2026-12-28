@@ -255,12 +255,17 @@ export function createMemoryOfflineStorage(initial = {}) {
 }
 
 function getDefaultStorage() {
-  if (typeof localStorage !== 'undefined') {
-    return {
-      getItem: (k) => localStorage.getItem(k),
-      setItem: (k, v) => localStorage.setItem(k, v),
-      removeItem: (k) => localStorage.removeItem(k),
-    };
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage) {
+      localStorage.getItem('__ouvira_probe__');
+      return {
+        getItem: (k) => localStorage.getItem(k),
+        setItem: (k, v) => localStorage.setItem(k, v),
+        removeItem: (k) => localStorage.removeItem(k),
+      };
+    }
+  } catch {
+    // Fallback em memória se localStorage estiver bloqueado pelo navegador
   }
   return createMemoryOfflineStorage();
 }
@@ -313,7 +318,11 @@ export class IndexedDbOfflineVault {
   }
 
   isSupported() {
-    return typeof indexedDB !== 'undefined';
+    try {
+      return typeof indexedDB !== 'undefined' && indexedDB !== null && typeof indexedDB.open === 'function';
+    } catch {
+      return false;
+    }
   }
 
   async _open() {
@@ -322,7 +331,14 @@ export class IndexedDbOfflineVault {
     }
     if (this._dbPromise) return this._dbPromise;
     this._dbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(this.dbName, this.dbVersion);
+      let req;
+      try {
+        req = indexedDB.open(this.dbName, this.dbVersion);
+      } catch (err) {
+        this._dbPromise = null;
+        reject(err || new OfflineDownloadError('Não foi possível abrir o IndexedDB.', 'STORAGE_UNAVAILABLE'));
+        return;
+      }
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(this.storeName)) {
@@ -576,13 +592,19 @@ export class OfflineDownloadsManager {
   } = {}) {
     this.vault = vault || new IndexedDbOfflineVault();
     this.storage = storage || getDefaultStorage();
-    this.estimateStorage = estimateStorage || (
-      typeof this.vault.estimateStorage === 'function'
-        ? () => this.vault.estimateStorage()
-        : (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function'
-          ? () => navigator.storage.estimate()
-          : null)
-    );
+    let defaultEstimate = null;
+    if (typeof this.vault.estimateStorage === 'function') {
+      defaultEstimate = () => this.vault.estimateStorage();
+    } else {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
+          defaultEstimate = () => navigator.storage.estimate();
+        }
+      } catch {
+        defaultEstimate = null;
+      }
+    }
+    this.estimateStorage = estimateStorage || defaultEstimate;
     this.urlApi = urlApi || (typeof URL !== 'undefined' ? URL : null);
     this.safetyReserveBytes = Math.max(0, Number(safetyReserveBytes) || 0);
     this.maxSingleCopyBytes = Math.max(1024, Number(maxSingleCopyBytes) || OFFLINE_MAX_SINGLE_BYTES);

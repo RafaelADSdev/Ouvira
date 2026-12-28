@@ -4,9 +4,17 @@ import { planLibraryRestore, readLibraryBackup, validateLibraryEdit } from './li
 
 const PREFIX = 'ouvira.web.library.v1.';
 
+function resolveDefaultStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export class LibraryStore {
-  constructor({ snapshot, storage = globalThis.localStorage, legacyFavorites = loadFavorites } = {}) {
-    this.storage = storage;
+  constructor({ snapshot, storage = undefined, legacyFavorites = loadFavorites } = {}) {
+    this.storage = storage === undefined ? resolveDefaultStorage() : storage;
     this.legacyFavorites = legacyFavorites;
     this.setScope(snapshot);
   }
@@ -22,13 +30,27 @@ export class LibraryStore {
   }
 
   reload() {
-    const raw = this.storage.getItem(this.token.key);
-    const state = raw ? JSON.parse(raw) : {};
+    let state = {};
+    try {
+      const raw = this.storage?.getItem(this.token.key);
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) state = parsed;
+    } catch {
+      state = {};
+    }
+    let fallbackFavorites = [];
+    if (!state.favorites) {
+      try {
+        fallbackFavorites = this.legacyFavorites(this.scope.scopeId) ?? [];
+      } catch {
+        fallbackFavorites = [];
+      }
+    }
     this.state = {
-      favorites: new Set(state.favorites ?? this.legacyFavorites(this.scope.scopeId)),
-      edits: new Map(state.edits ?? []),
-      playlists: state.playlists ?? [],
-      sessions: state.sessions ?? [],
+      favorites: new Set(Array.isArray(state.favorites) ? state.favorites : fallbackFavorites),
+      edits: new Map(Array.isArray(state.edits) ? state.edits : []),
+      playlists: Array.isArray(state.playlists) ? state.playlists : [],
+      sessions: Array.isArray(state.sessions) ? state.sessions : [],
     };
   }
 
@@ -114,14 +136,23 @@ export class LibraryStore {
   }
 
   loadNativeSessions(legacyGuestSessions = []) {
-    const raw = this.storage.getItem(this.token.key + '.sessions');
-    return raw ? JSON.parse(raw) : (this.scope.kind === 'guest' ? legacyGuestSessions : []);
+    try {
+      const raw = this.storage?.getItem(this.token.key + '.sessions');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Mantém inicialização funcional quando o armazenamento está indisponível ou corrompido.
+    }
+    return this.scope.kind === 'guest' && Array.isArray(legacyGuestSessions) ? legacyGuestSessions : [];
   }
 
   saveNativeSessions(sessions) {
     const key = this.token.key + '.sessions';
     const raw = JSON.stringify(sessions);
     try {
+      if (!this.storage) return false;
       if (this.storage.getItem(key) !== raw) this.storage.setItem(key, raw);
       return true;
     } catch {

@@ -40,7 +40,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(__dirname, '..', '..', 'web');
 
 test('0.9.0 Navegação agrupada: cobre todas as 17 seções, localiza por palavras-chave sem acentos e suporta teclado', () => {
-  assert.equal(WEB_VERSION, '0.9.0');
+  assert.equal(WEB_VERSION, '1.0.0');
   assert.equal(NAV_GROUPS.length, 4);
 
   const ids = allNavIds();

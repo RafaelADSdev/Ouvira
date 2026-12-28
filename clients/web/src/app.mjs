@@ -114,6 +114,14 @@ import {
   pageForItemIndex,
   slicePage,
 } from './list-window.mjs';
+import {
+  buildAboutDiagnosticsModel,
+  buildFirstUseGuide,
+  isWelcomeDismissed,
+  probeLocalCapabilities,
+  setWelcomeDismissed,
+  shouldShowFirstUseGuide,
+} from './welcome-diagnostics.mjs';
 
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm']);
 const COVER_GRADIENTS = [
@@ -173,6 +181,9 @@ export class OuviraWebApp {
     this.playbackLoadSeq = 0;
     this._pendingAutoplay = false;
     this._lyricsCache = null;
+    this.localDiagnostics = null;
+    this._indexedDbFailed = false;
+    this._aboutReturnFocus = null;
     this.durationProbeQueue = new DurationProbeQueue({
       concurrency: 4,
       batchSize: 8,
@@ -344,6 +355,7 @@ export class OuviraWebApp {
     this.initOfflineDownloads();
     this.checkResumeBanner();
     this.renderAll();
+    void this.refreshLocalDiagnostics();
     this.initConnectHost();
     this.initSync();
   }
@@ -407,6 +419,11 @@ export class OuviraWebApp {
       miniPrev: q('mini-prev'),
       miniNext: q('mini-next'),
       sidebarConnectPill: q('sidebar-connect-pill'),
+      btnBrandAbout: q('btn-brand-about'),
+      btnOpenAbout: q('btn-open-about'),
+      btnCloseAbout: q('btn-close-about'),
+      aboutDialog: q('about-diagnostics-dialog'),
+      aboutDialogBody: q('about-dialog-body'),
       toast: q('toast'),
       badges: {
         songs: q('badge-songs'),
@@ -545,6 +562,18 @@ export class OuviraWebApp {
 
     document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
       btn.addEventListener('click', () => this.applyTheme(btn.dataset.themePick));
+    });
+
+    this.el.btnBrandAbout?.addEventListener('click', () => this.openAboutDialog(this.el.btnBrandAbout));
+    this.el.btnOpenAbout?.addEventListener('click', () => this.openAboutDialog(this.el.btnOpenAbout));
+    this.el.btnCloseAbout?.addEventListener('click', () => this.closeAboutDialog());
+    this.el.aboutDialog?.addEventListener('close', () => {
+      const target = this._aboutReturnFocus;
+      this._aboutReturnFocus = null;
+      if (target && target.isConnected) target.focus();
+    });
+    this.el.aboutDialog?.addEventListener('click', (e) => {
+      if (e.target === this.el.aboutDialog) this.closeAboutDialog();
     });
 
     document.querySelectorAll('[data-rail-tab]').forEach((btn) => {
@@ -712,14 +741,23 @@ export class OuviraWebApp {
     });
 
     // MediaSession do navegador / sistema operacional
-    if ('mediaSession' in navigator) {
-      navigator.mediaSession.setActionHandler('play', () => this.playCurrent());
-      navigator.mediaSession.setActionHandler('pause', () => this.pauseCurrent());
-      navigator.mediaSession.setActionHandler('nexttrack', () => this.nextTrack());
-      navigator.mediaSession.setActionHandler('previoustrack', () => this.previousTrack());
-      navigator.mediaSession.setActionHandler('seekto', (details) => {
-        if (details.seekTime != null) this.seekTo(details.seekTime * 1000);
-      });
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && navigator.mediaSession) {
+      const handlers = [
+        ['play', () => this.playCurrent()],
+        ['pause', () => this.pauseCurrent()],
+        ['nexttrack', () => this.nextTrack()],
+        ['previoustrack', () => this.previousTrack()],
+        ['seekto', (details) => {
+          if (details?.seekTime != null) this.seekTo(details.seekTime * 1000);
+        }],
+      ];
+      for (const [action, handler] of handlers) {
+        try {
+          navigator.mediaSession.setActionHandler(action, handler);
+        } catch {
+          // Alguns navegadores não expõem todos os handlers de MediaSession
+        }
+      }
     }
   }
 
@@ -731,6 +769,7 @@ export class OuviraWebApp {
     document.querySelectorAll('[data-theme-pick]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.themePick === valid));
     });
+    if (this.isAboutDialogOpen()) this.renderAboutDialog();
   }
 
   async loadSavedFolders() {
@@ -748,8 +787,12 @@ export class OuviraWebApp {
       try {
         const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
         const id = `dir_${folded(dirHandle.name)}_${Date.now().toString(36)}`;
-        await saveDirectoryHandle(id, dirHandle.name, dirHandle);
-        await this.loadSavedFolders();
+        try {
+          await saveDirectoryHandle(id, dirHandle.name, dirHandle);
+          await this.loadSavedFolders();
+        } catch {
+          // Continua lendo a pasta mesmo se o IndexedDB estiver indisponível
+        }
         const files = await this.readDirectoryRecursive(dirHandle, dirHandle.name);
         await this.ingestFiles(files, token);
         return;
@@ -1567,6 +1610,8 @@ export class OuviraWebApp {
       this.renderNowPlaying();
     } catch {
       // Permanece funcional mesmo sem IndexedDB
+      this._indexedDbFailed = true;
+      void this.refreshLocalDiagnostics();
     }
   }
 
@@ -1840,7 +1885,7 @@ export class OuviraWebApp {
     if (this.hostClient) {
       this.hostClient.stopListening();
     }
-    const baseUrl = customBaseUrl || this.prefs.connectBaseUrl || window.location.origin;
+    const baseUrl = customBaseUrl || this.prefs.connectBaseUrl || (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null' ? window.location.origin : '');
     if (!baseUrl.startsWith('http')) {
       this.updateConnectBadge(false, 'Arquivo local');
       return;
@@ -2170,6 +2215,7 @@ export class OuviraWebApp {
     this.renderNowPlaying();
     this.renderRemotePlayback();
     this.renderView();
+    if (this.isAboutDialogOpen()) this.renderAboutDialog();
   }
 
   renderRemotePlayback() {
@@ -2528,6 +2574,268 @@ export class OuviraWebApp {
         else if (action === 'demo') this.loadLocalDemoTracks();
         else if (action === 'clear-search') this.clearLibrarySearch({ focusInput: true });
         else if (action === 'go-songs') this.navigateTo('songs');
+        else if (action === 'go-downloads') this.navigateTo('downloads');
+        else if (action === 'go-audio') this.navigateTo('audio');
+        else if (action === 'go-library') this.navigateTo('library');
+        else if (action === 'go-sync') this.navigateTo('sync');
+        else if (action === 'open-about') this.openAboutDialog(btn);
+        else if (action === 'dismiss-welcome') this.setCurrentScopeWelcomeDismissed(true);
+      });
+    });
+  }
+
+  getActiveScopeMeta() {
+    const scope = this.listening?.scope || this.offlineDownloads?.getScope?.() || { scopeId: 'guest', label: 'Visitante local' };
+    return {
+      scopeId: scope.scopeId || 'guest',
+      label: scope.label || 'Visitante local',
+    };
+  }
+
+  isCurrentScopeWelcomeDismissed() {
+    return isWelcomeDismissed(this.prefs, this.getActiveScopeMeta().scopeId);
+  }
+
+  setCurrentScopeWelcomeDismissed(dismissed, { announce = true } = {}) {
+    const { scopeId } = this.getActiveScopeMeta();
+    this.prefs.welcomeDismissedByScope = setWelcomeDismissed(this.prefs, scopeId, dismissed);
+    savePrefs(this.prefs);
+    if (this.activeView === 'songs') this.renderView();
+    if (this.isAboutDialogOpen()) this.renderAboutDialog();
+    if (announce) {
+      this.toast(dismissed
+        ? 'Guia de primeiro uso ocultado. Reabra quando quiser em Versão, privacidade e diagnóstico.'
+        : 'Guia de primeiro uso reativado para a biblioteca vazia.');
+    }
+  }
+
+  buildFirstUseHtml(guide) {
+    return `
+      <section class="first-use-hero" id="first-use-guide" aria-labelledby="first-use-title">
+        <div class="first-use-head">
+          <div class="first-use-heading-wrap">
+            <span class="empty-state-badge">${escapeHtml(guide.eyebrow)}</span>
+            <h2 class="first-use-title" id="first-use-title">${escapeHtml(guide.title)}</h2>
+            <p class="first-use-subtitle">${escapeHtml(guide.subtitle)}</p>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-dismiss-welcome" data-empty-action="dismiss-welcome">
+            ${escapeHtml(guide.dismissLabel)}
+          </button>
+        </div>
+        ${guide.storageNotice ? `<div class="first-use-notice" role="status">${escapeHtml(guide.storageNotice)}</div>` : ''}
+        <div class="first-use-grid">
+          ${guide.cards.map((card) => `
+            <article class="first-use-card" data-first-use-card="${escapeHtml(card.id)}">
+              <div class="first-use-card-top">
+                <span class="first-use-step" aria-hidden="true">${escapeHtml(card.step)}</span>
+                <h4>${escapeHtml(card.title)}</h4>
+                <p>${escapeHtml(card.body)}</p>
+              </div>
+              <div class="action-row">
+                ${card.actions.map((action) => `
+                  <button type="button" class="btn btn-sm ${action.primary ? 'btn-primary' : ''}" data-empty-action="${escapeHtml(action.id)}">
+                    ${escapeHtml(action.label)}
+                  </button>
+                `).join('')}
+              </div>
+            </article>
+          `).join('')}
+        </div>
+        <div class="first-use-footer">
+          <span>Zero telemetria · Zero upload silencioso · Reprodução 100% local</span>
+          <button type="button" class="btn btn-sm" data-empty-action="open-about">
+            Sobre, privacidade e diagnóstico (${escapeHtml(guide.version)})
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
+  isAboutDialogOpen() {
+    return Boolean(this.el?.aboutDialog && (this.el.aboutDialog.open || this.el.aboutDialog.hasAttribute('open')));
+  }
+
+  async refreshLocalDiagnostics() {
+    try {
+      const remoteSnap = this.remotePlayback?.getSnapshot?.();
+      this.localDiagnostics = await probeLocalCapabilities({
+        indexedDbFailed: this._indexedDbFailed,
+        supportsWebAudio: this.audio?.supportsWebAudio,
+        supportsOutputSelection: this.audio?.supportsOutputSelection,
+        supportsRemotePlayback: Boolean(remoteSnap?.supported),
+      });
+    } catch {
+      this.localDiagnostics = null;
+    }
+    if (this.isAboutDialogOpen()) {
+      this.renderAboutDialog();
+    } else if (this.activeView === 'songs' && this.library.length === 0 && !this.searchQuery && !this.isCurrentScopeWelcomeDismissed()) {
+      this.renderView();
+    }
+    return this.localDiagnostics;
+  }
+
+  openAboutDialog(triggerEl = null) {
+    const dialog = this.el?.aboutDialog;
+    if (!dialog) return;
+    this._aboutReturnFocus = triggerEl || document.activeElement;
+    this.setMobileNavOpen(false);
+    this.renderAboutDialog();
+    if (!this.isAboutDialogOpen()) {
+      if (typeof dialog.showModal === 'function') {
+        try {
+          dialog.showModal();
+        } catch {
+          dialog.setAttribute('open', '');
+        }
+      } else {
+        dialog.setAttribute('open', '');
+      }
+    }
+    void this.refreshLocalDiagnostics();
+  }
+
+  closeAboutDialog() {
+    const dialog = this.el?.aboutDialog;
+    if (!dialog || !this.isAboutDialogOpen()) return;
+    if (typeof dialog.close === 'function') {
+      try {
+        dialog.close();
+      } catch {
+        dialog.removeAttribute('open');
+      }
+    } else {
+      dialog.removeAttribute('open');
+    }
+  }
+
+  renderAboutDialog() {
+    const body = this.el?.aboutDialogBody;
+    if (!body) return;
+    const scope = this.getActiveScopeMeta();
+    const model = buildAboutDiagnosticsModel({
+      diagnostics: this.localDiagnostics,
+      scopeLabel: scope.label,
+      libraryCount: this.library.length,
+      offlineCount: this.offlineDownloads?.listManagedCopies?.().length || 0,
+      welcomeDismissed: this.isCurrentScopeWelcomeDismissed(),
+      theme: this.prefs.theme,
+    });
+    const diag = model.diagnostics;
+    body.innerHTML = `
+      <section class="about-section" aria-labelledby="about-version-heading">
+        <div class="about-section-head">
+          <h3 id="about-version-heading">${escapeHtml(model.appName)} ${escapeHtml(model.version)}</h3>
+          <span class="empty-state-badge">100% local · Sem telemetria</span>
+        </div>
+        <div class="about-summary-grid">
+          <div class="about-kpi">
+            <span class="about-kpi-label">Versão Web</span>
+            <span class="about-kpi-value">${escapeHtml(model.version)}</span>
+          </div>
+          <div class="about-kpi">
+            <span class="about-kpi-label">Escopo ativo</span>
+            <span class="about-kpi-value">${escapeHtml(model.scopeLabel)}</span>
+          </div>
+          <div class="about-kpi">
+            <span class="about-kpi-label">Biblioteca na aba</span>
+            <span class="about-kpi-value">${model.libraryCount} ${model.libraryCount === 1 ? 'faixa' : 'faixas'}</span>
+          </div>
+          <div class="about-kpi">
+            <span class="about-kpi-label">Cópias offline</span>
+            <span class="about-kpi-value">${model.offlineCount} ${model.offlineCount === 1 ? 'cópia' : 'cópias'}</span>
+          </div>
+        </div>
+        ${diag?.storageDegraded ? `
+          <div class="first-use-notice" role="status">
+            Armazenamento local parcialmente indisponível neste navegador. A reprodução de arquivos segue ativa em memória durante esta sessão.
+          </div>
+        ` : ''}
+      </section>
+
+      <section class="about-section" aria-labelledby="about-privacy-heading">
+        <h3 id="about-privacy-heading">Privacidade e transparência</h3>
+        <ul class="privacy-list">
+          ${model.privacy.map((item) => `
+            <li class="privacy-item">
+              <strong>${escapeHtml(item.title)}</strong>
+              <span>${escapeHtml(item.detail)}</span>
+            </li>
+          `).join('')}
+        </ul>
+      </section>
+
+      <section class="about-section" aria-labelledby="about-diag-heading">
+        <div class="about-section-head">
+          <div>
+            <h3 id="about-diag-heading">Diagnóstico local de recursos</h3>
+            <p class="sync-note" style="margin:2px 0 0">
+              ${diag
+                ? `${diag.summary.availableCount} disponíveis · ${diag.summary.fallbackCount} com alternativa · ${diag.summary.unavailableCount} indisponíveis (sem rede, sem dados pessoais).`
+                : 'Verificando recursos locais neste navegador…'}
+            </p>
+          </div>
+          <button type="button" class="btn btn-sm" id="btn-about-rerun-diag">Reexecutar diagnóstico local</button>
+        </div>
+        ${diag ? `
+          <ul class="diag-list">
+            ${diag.items.map((item) => `
+              <li class="diag-item" data-diag-id="${escapeHtml(item.id)}">
+                <div class="diag-item-head">
+                  <span class="diag-item-title">${escapeHtml(item.label)}</span>
+                  <span class="diag-badge is-${escapeHtml(item.status)}">${escapeHtml(item.statusLabel)}</span>
+                </div>
+                <span class="diag-item-detail">${escapeHtml(item.detail)}</span>
+              </li>
+            `).join('')}
+          </ul>
+        ` : ''}
+      </section>
+
+      <section class="about-section" aria-labelledby="about-actions-heading">
+        <h3 id="about-actions-heading">Ações rápidas (arquivos, offline e configurações)</h3>
+        <div class="action-row">
+          ${model.quickActions.map((action) => `
+            <button type="button" class="btn btn-sm ${action.primary ? 'btn-primary' : ''}" data-about-action="${escapeHtml(action.id)}">
+              ${escapeHtml(action.label)}
+            </button>
+          `).join('')}
+          <button type="button" class="btn btn-sm" id="btn-about-toggle-welcome">
+            ${model.welcomeDismissed ? 'Mostrar guia de primeiro uso' : 'Ocultar guia de primeiro uso'}
+          </button>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--line)">
+          <span style="font-size:12.5px;font-weight:750;color:var(--dim)">Tema visual</span>
+          <div class="theme-pills" role="group" aria-label="Escolher tema no painel de configurações" style="min-width:210px">
+            <button type="button" data-about-theme="escuro" aria-pressed="${model.theme === 'escuro'}">Escuro</button>
+            <button type="button" data-about-theme="amoled" aria-pressed="${model.theme === 'amoled'}">AMOLED</button>
+            <button type="button" data-about-theme="claro" aria-pressed="${model.theme === 'claro'}">Claro</button>
+          </div>
+        </div>
+      </section>
+    `;
+
+    body.querySelector('#btn-about-rerun-diag')?.addEventListener('click', async () => {
+      await this.refreshLocalDiagnostics();
+      this.toast('Diagnóstico local atualizado (sem uso de rede).');
+    });
+    body.querySelector('#btn-about-toggle-welcome')?.addEventListener('click', () => {
+      this.setCurrentScopeWelcomeDismissed(!this.isCurrentScopeWelcomeDismissed());
+    });
+    body.querySelectorAll('[data-about-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => this.applyTheme(btn.dataset.aboutTheme));
+    });
+    body.querySelectorAll('[data-about-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.aboutAction;
+        this.closeAboutDialog();
+        if (action === 'files') this.el.filePicker.click();
+        else if (action === 'folder') this.pickFolder();
+        else if (action === 'demo') this.loadLocalDemoTracks();
+        else if (action === 'go-downloads') this.navigateTo('downloads');
+        else if (action === 'go-audio') this.navigateTo('audio');
+        else if (action === 'go-library') this.navigateTo('library');
+        else if (action === 'go-sync') this.navigateTo('sync');
       });
     });
   }
@@ -2567,6 +2875,20 @@ export class OuviraWebApp {
 
   renderTrackList(tracks, { emptyKind = 'songs', emptyTitle = '', groupLabel = '', headerExtra = '' } = {}) {
     if (!tracks.length) {
+      if (emptyKind === 'songs' && shouldShowFirstUseGuide({
+        libraryCount: this.library.length,
+        searchQuery: this.searchQuery,
+        activeView: this.activeView,
+        dismissed: this.isCurrentScopeWelcomeDismissed(),
+      })) {
+        const guide = buildFirstUseGuide({
+          scopeLabel: this.getActiveScopeMeta().label,
+          storageDegraded: Boolean(this.localDiagnostics?.storageDegraded),
+        });
+        this.el.viewContent.innerHTML = `${headerExtra}${this.buildFirstUseHtml(guide)}`;
+        this.bindEmptyStateActions(this.el.viewContent);
+        return;
+      }
       const spec = describeEmptyState(emptyKind, {
         query: this.searchQuery,
         libraryCount: this.library.length,
