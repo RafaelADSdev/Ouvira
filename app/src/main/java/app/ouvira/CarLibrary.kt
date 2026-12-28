@@ -84,7 +84,7 @@ internal class CarLibrary(private val app:Ouvira,val index:LibraryIndex,private 
     private val ordered by lazy { rows.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER,Song::title)) }
     private val recent by lazy { ordered.filter { it.played>0 }.sortedByDescending { it.played } }
     private val newest by lazy { ordered.sortedByDescending { it.added }.take(100) }
-    private fun songs(ids:List<String>)=index.ids(ids).mapNotNull(byId::get)
+    private fun songs(ids:List<String>)=index.playlistIds(ids).mapNotNull(byId::get)
     private val shown=ConcurrentHashMap<String,Song>()
     private fun picked(key:String)=shown[key] ?: byId.entries.find { shortId(it.key)==key }?.value
     private fun count(n:Int)=if(n==1) "1 música" else "$n músicas"
@@ -211,7 +211,17 @@ internal class CarLibrary(private val app:Ouvira,val index:LibraryIndex,private 
                 val songs=tracks(id)
                 buildList {
                     if(!split && songs.size>1) add(playAll(id,songs.size))
-                    addAll(block(id,songs,offset,Song::title) { track(it,id) })
+                    // Distinguish repeated entries even when the playlist spans several pages.
+                    val seen=mutableMapOf<String,Int>()
+                    if(id.startsWith("list/")) for(i in 0 until minOf(offset ?: 0,songs.size)) {
+                        val key=songs[i].id
+                        seen[key]=(seen[key] ?: 0)+1
+                    }
+                    addAll(block(id,songs,offset,Song::title) { song->
+                        val n=seen[song.id] ?: 0
+                        seen[song.id]=n+1
+                        track(song,if(n==0) id else "occ/$n/$id")
+                    })
                 }
             }
         }
@@ -256,7 +266,10 @@ internal class CarLibrary(private val app:Ouvira,val index:LibraryIndex,private 
         if(id.startsWith("play/")) return Selection(tracks(id.substringAfter('/')))
         if(!id.startsWith("pick/")) return Selection(listOfNotNull(byId[id]))
         val key=id.substringAfter('/').substringBefore('/')
-        val parent=id.substringAfter('/').substringAfter('/')
+        val ref=id.substringAfter('/').substringAfter('/')
+        val occurrence=if(ref.startsWith("occ/")) ref.substringAfter('/').substringBefore('/').toIntOrNull()
+            ?.takeIf { it>0 } ?: return Selection(emptyList()) else 0
+        val parent=if(occurrence>0) ref.substringAfter('/').substringAfter('/') else ref
         val selected=picked(key) ?: return Selection(emptyList())
         if(!expand || parent=="single") return Selection(listOf(selected))
         if(parent=="resume") {
@@ -266,7 +279,8 @@ internal class CarLibrary(private val app:Ouvira,val index:LibraryIndex,private 
             return index.resume(saved)
         }
         val queue=tracks(parent)
-        val position=queue.indexOfFirst { it.id==selected.id }
+        var remaining=occurrence
+        val position=queue.indexOfFirst { it.id==selected.id && remaining--==0 }
         return if(position<0) Selection(emptyList()) else Selection(queue,position)
     }
 }

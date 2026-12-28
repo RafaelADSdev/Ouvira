@@ -21,7 +21,9 @@
 
 </div>
 
-**Piloto privado** · [DJ, rádio e playlists por regras 0.4.0](docs/piloto-0.4.0.md) · [Downloads e Modo Viagem 2.0 na versão 0.3.0](docs/piloto-0.3.0.md) · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
+**Piloto privado** · [Biblioteca portátil 0.5.0](docs/piloto-0.5.0.md) · [DJ, rádio e playlists por regras 0.4.0](docs/piloto-0.4.0.md) · [Downloads e Modo Viagem 2.0 na versão 0.3.0](docs/piloto-0.3.0.md) · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
+
+Na **0.5.0**, use **Gerenciar biblioteca** para corrigir os dados de uma música, restaurar uma capa e comparar possíveis duplicatas. O [backup portátil](docs/contrato-0.5.0.md) permite levar favoritas, edições, playlists e sessões entre aparelhos que já tenham acesso às faixas.
 
 Na **0.4.0**, abra o Ouvira DJ para criar uma rádio a partir de uma música, descobrir por que uma faixa foi sugerida e ajustar o que quer ouvir. Monte playlists por regras para acompanhar as mudanças na biblioteca. Os cálculos são locais e o uso do histórico respeita as preferências de escuta.
 

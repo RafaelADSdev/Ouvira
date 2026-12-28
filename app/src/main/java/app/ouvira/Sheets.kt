@@ -56,6 +56,7 @@ import androidx.media3.common.MediaItem
                         ItemRow(I.Devices,"Ouvira Connect"){vm.go("connect")}
                         ItemRow(I.Bookmarks,"Sessões salvas"){vm.go("sessions")}
                         ItemRow(I.FolderOpen,"Pastas e contas"){vm.go("sources")}
+                        ItemRow(I.LibraryMusic,"Gerenciar biblioteca","Backup, edições e duplicatas"){vm.go("manageLibrary")}
                         ItemRow(I.Storage,"Armazenamento e nuvens"){vm.go("storage")}
                         ItemRow(I.Download,"Downloads"){vm.go("downloads")}
                         ItemRow(I.Sync,"Atualizar biblioteca"){close();vm.task {app.files.sync();vm.message("Biblioteca atualizada.")}}
@@ -137,7 +138,8 @@ import androidx.media3.common.MediaItem
     }
     ItemRow(I.Radio,"Rádio da faixa"){vm.openRadio(s.id)}
     ItemRow(I.PlaylistAdd,"Adicionar à playlist"){ vm.panel=Panel("list",s.id) }
-    ItemRow(I.Image,if(s.art.isBlank()) "Escolher capa" else "Trocar capa"){close();actions.cover(s.id)}
+    ItemRow(I.Edit,"Editar informações"){vm.editTrack(s.id)}
+    if(!FamilyGate.isProtected(vm.app,vm.app.profiles.active.id)) ItemRow(I.Image,if(s.art.isBlank()) "Escolher capa" else "Trocar capa"){close();actions.cover(s.id)}
     val name=vm.selection
     val mixes by vm.lists.collectAsStateWithLifecycle()
     if(vm.tab==Section.LISTS && name!=null && mixes.any {it.name==name}){

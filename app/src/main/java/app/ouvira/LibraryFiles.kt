@@ -48,7 +48,9 @@ fun ContentResolver.label(uri:Uri):String = query(uri,arrayOf(OpenableColumns.DI
 
 class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
     private val cr=app.contentResolver
-    private val dao=app.dao
+    private val owner=app.profiles.active
+    private val dao=owner.db.dao()
+    private val covers get()=owner.coverDirectory.apply { mkdirs() }
     val status=MutableStateFlow("")
     private val lock=Mutex()
     private val coverSlots=Semaphore(2)
@@ -231,8 +233,8 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
         while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>1024) opts.inSampleSize*=2
         opts.inJustDecodeBounds=false
         val image=decode(opts) ?: return null
-        val dest=File(app.covers,"$name.jpg")
-        val temp=File(app.covers,"${UUID.randomUUID()}.tmp")
+        val dest=File(covers,"$name.jpg")
+        val temp=File(covers,"${UUID.randomUUID()}.tmp")
         return try {
             val ok=temp.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG,88,it) }
             if(ok && temp.renameTo(dest)) dest.absolutePath else null
@@ -241,7 +243,7 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
 
     private fun embeddedCover(s:Song,data:ByteArray):String? {
         val name=shortId(s.id+s.revision)
-        val existing=File(app.covers,"$name.jpg")
+        val existing=File(covers,"$name.jpg")
         if(existing.length()>0) return existing.absolutePath
         return writeCover(name) { BitmapFactory.decodeByteArray(data,0,data.size,it) }
     }
@@ -313,13 +315,43 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
     }
 
     suspend fun chooseCover(id:String,uri:Uri)=withContext(Dispatchers.IO) {
-        val old=dao.find(id) ?: return@withContext
+        val old=editable(id)
         val path=writeCover("custom-${UUID.randomUUID()}") { opts->
             cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it,null,opts) }
         } ?: throw IOException("Não foi possível ler essa imagem. Escolha outra capa.")
-        dao.setCover(id,path)
+        if(!commitCover(old,path)) {
+            File(path).delete()
+            throw IOException("A faixa mudou. Selecione a capa novamente.")
+        }
+    }
+
+    private suspend fun editable(id:String):Song {
+        val row=dao.find(id)
+        if(row==null || row.hidden || row.trashed || owner!==app.profiles.active || !app.permits(row))
+            throw IOException("Faixa indisponível neste perfil.")
+        return row
+    }
+
+    private suspend fun commitCover(old:Song,path:String):Boolean {
+        if(owner!==app.profiles.active || !app.permits(old) ||
+            dao.replaceCover(old.id,old.art,old.revision,path)!=1) return false
         val previous=File(old.art)
-        if(previous.parentFile==app.covers && previous.name.startsWith("custom-")) previous.delete()
+        if(previous.parentFile==covers && previous.name.startsWith("custom-")) previous.delete()
+        return true
+    }
+
+    internal suspend fun restoreCover(id:String,expected:String)=withContext(Dispatchers.IO) {
+        val old=editable(id)
+        if(old.art!=expected || !File(expected).name.startsWith("custom-")) return@withContext false
+        val embedded=File(covers,shortId(id+old.revision)+".jpg")
+        val path=when {
+            embedded.length()>0 -> embedded.absolutePath
+            old.fresh -> runCatching { metadata(old.copy(art="")).art }.getOrDefault("")
+            else -> ""
+        }
+        if(!commitCover(old,path)) return@withContext false
+        coverRetryAt.remove(id to old.revision)
+        true
     }
 
     internal suspend fun playbackMetadata(id:String, tags:MediaMetadata) {

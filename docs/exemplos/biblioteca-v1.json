@@ -1,0 +1,47 @@
+{
+  "format": "ouvira-library",
+  "version": 1,
+  "tracks": [
+    {
+      "title": "Céu de manhã",
+      "artist": "Lia",
+      "album": "Dia",
+      "durationMs": 128000,
+      "favorite": true,
+      "edit": {
+        "title": "Céu de manhã",
+        "artist": "Lia Luz",
+        "album": "Dia"
+      }
+    },
+    {
+      "title": "Outra faixa",
+      "artist": "Bruno",
+      "album": "Noite",
+      "durationMs": 110000,
+      "favorite": false
+    }
+  ],
+  "playlists": [
+    {
+      "name": "Passeio",
+      "items": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "name": "Estrada",
+      "items": [
+        0,
+        1,
+        0
+      ],
+      "current": 2,
+      "positionMs": 4500
+    }
+  ]
+}

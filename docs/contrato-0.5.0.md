@@ -1,0 +1,12 @@
+# Biblioteca portátil do Ouvira 0.5.0
+
+Formato JSON UTF-8 independente dos backups de importação 0.2.6. O exemplo mostra todos os campos. Índices começam em zero. O [arquivo de exemplo](exemplos/biblioteca-v1.json) repete a primeira faixa na terceira posição e retoma essa segunda ocorrência aos 4,5 segundos.
+
+```json
+{"format":"ouvira-library","version":1,"tracks":[{"title":"Aurora","artist":"Lia","album":"Dia","durationMs":120000,"favorite":true,"edit":{"title":"Aurora azul","artist":"Lia","album":"Dia"}}],"playlists":[{"name":"Viagem","items":[0,0]}],"sessions":[{"name":"Estrada","items":[0,0],"current":1,"positionMs":4000}]}
+```
+
+- As cinco chaves da raiz são obrigatórias. Cada faixa contém os dados originais usados na busca, mais favorite (booleano) e edit (objeto opcional com os três textos corrigidos). Título e nomes obrigatórios após trim. Artista e álbum podem ser vazios. As edições são locais ao perfil. Listas e sessões materializadas referenciam posições de tracks. A ordem e cada ocorrência importam. Quando o cliente não tiver playlist convencional deve materializar como playlist importada ou coleção própria utilizável.
+- Limites de 8 MiB, 20.000 faixas, 200 listas e 100 sessões. Cada lista e sessão deve ter de 1 a 5.000 posições válidas. Até 50.000 posições somadas. Textos até 200 unidades UTF-16, nomes até 80. Durações e posições inteiras de 0 a 604800000 ms. current deve apontar para uma ocorrência válida. Campos desconhecidos e tipos incorretos invalidam o arquivo. Nunca truncar silenciosamente.
+- Só metadados. Sem áudio, arte binária, histórico, credenciais, contas, e-mails, URLs, caminhos, IDs internos ou permissões. Evitar controles e tokens. Não incluir faixas ocultas ou proibidas. Nenhum pedido de rede. Tratar o arquivo como dado não confiável. Exportação manual pelo usuário.
+- Prévia antes de restaurar. Compare título, artista, álbum normalizados (caixa, acentos e espaços) e duração com tolerância de 3000 ms quando ambas conhecidas. Exija correspondência única, sem troca de versão. Nunca adivinhe com título sozinho. Informe ausentes, ambiguidades e conflitos. Revalide o perfil e as correspondências ao confirmar. Mesclar apenas dados seguros, preservar edições locais, favoritas existentes e fila atual. Não criar listas ou sessões incompletas. Use sufixo em colisões genuínas e evite cópias repetidas ao reimportar o mesmo backup. Não escrever nos arquivos originais. A migração não concede acesso à mídia.

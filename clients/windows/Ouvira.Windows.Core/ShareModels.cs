@@ -403,9 +403,9 @@ public static partial class ShareBodyCodec
             var albumF = TextLogic.Folded(item.Album);
 
             var exactMatches = available.Where(t =>
-                TextLogic.Folded(t.Title) == titleF &&
-                TextLogic.Folded(t.Artist) == artistF &&
-                TextLogic.Folded(t.Album) == albumF).ToList();
+                TextLogic.Folded(t.OriginalMetadata.Title) == titleF &&
+                TextLogic.Folded(t.OriginalMetadata.Artist) == artistF &&
+                TextLogic.Folded(t.OriginalMetadata.Album) == albumF).ToList();
 
             if (exactMatches.Count == 1)
             {
@@ -444,8 +444,8 @@ public static partial class ShareBodyCodec
             var artistMatches = string.IsNullOrEmpty(artistF)
                 ? []
                 : available.Where(t =>
-                    TextLogic.Folded(t.Title) == titleF &&
-                    TextLogic.Folded(t.Artist) == artistF).ToList();
+                    TextLogic.Folded(t.OriginalMetadata.Title) == titleF &&
+                    TextLogic.Folded(t.OriginalMetadata.Artist) == artistF).ToList();
 
             if (artistMatches.Count == 1)
             {
@@ -472,8 +472,8 @@ public static partial class ShareBodyCodec
 
             var cloudOnly = library.Any(t =>
                 string.Equals(t.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase) &&
-                TextLogic.Folded(t.Title) == titleF &&
-                TextLogic.Folded(t.Artist) == artistF);
+                TextLogic.Folded(t.OriginalMetadata.Title) == titleF &&
+                TextLogic.Folded(t.OriginalMetadata.Artist) == artistF);
             unavailable++;
             results.Add(new SharedSelectionMatchItem(
                 item,

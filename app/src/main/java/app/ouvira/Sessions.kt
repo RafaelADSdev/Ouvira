@@ -176,6 +176,7 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
                 ItemRow(I.History,"Minha escuta","Estatísticas e Replay"){vm.go("listening")}
                 ItemRow(I.GraphicEq,"Ouvira DJ","Mix, rádio e redescobertas"){vm.go("dj")}
                 ItemRow(I.Tune,"Playlists por regras"){vm.go("smartlists")}
+                ItemRow(I.LibraryMusic,"Gerenciar biblioteca","Backup, edições e duplicatas"){vm.go("manageLibrary")}
                 ItemRow(I.Download,"Downloads","Fila e Modo Viagem 2.0"){vm.go("downloads")}
             }
             item { ItemRow(I.CloudSync,"Conta Ouvira","Acesso separado do Google Drive"){vm.go("account")} }

@@ -205,7 +205,7 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
                     Icon(I.ChevronRight,null,tint=muted)
                 }
             }
-            itemsIndexed(tracks,key={_,s->s.id},contentType={_,_->"song"}){i,s->
+            itemsIndexed(tracks,key={i,s->if(vm.tab==Section.LISTS) "$i:${s.id}" else s.id},contentType={_,_->"song"}){i,s->
                 SongRow(s,vm.isCurrent(s.id),vm.playing,{vm.panel=Panel("song",s.id)}){vm.play(tracks,i)}
             }
             if(tracks.isEmpty() && content.groups.isEmpty())item {

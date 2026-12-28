@@ -18,7 +18,8 @@ data class Song(
     val bytes:Long = -1, val added:Long = System.currentTimeMillis(),
     val favorite:Boolean = false, val count:Int = 0, val played:Long = 0,
     val savedRevision:String = "", val trashed:Boolean = false, val managed:Boolean = false,
-    val hidden:Boolean = false, val checksum:Long = -1
+    val hidden:Boolean = false, val checksum:Long = -1,
+    val originalTitle:String? = null, val originalArtist:String? = null, val originalAlbum:String? = null
 ) {
     val cloud get() = remote.isNotBlank()
     val offline get() = local.isNotEmpty()
@@ -59,6 +60,7 @@ interface LibraryDao {
         for(row in rows) if(insertTime(row)==-1L) addTime(row.song,row.day,row.hour,row.ms)
     }
     @Query("SELECT * FROM songs WHERE hidden=0 ORDER BY title COLLATE NOCASE") fun watchRows():Flow<List<Song>>
+    @Query("SELECT * FROM songs WHERE id=:id AND hidden=0 AND trashed=0") fun observeTrack(id:String):Flow<Song?>
     @Query("SELECT * FROM songs WHERE id=:id") suspend fun find(id:String):Song?
     @Query("SELECT * FROM songs WHERE source=:source") suspend fun from(source:String):List<Song>
     @Query("SELECT * FROM songs WHERE hidden=0") suspend fun visibleRows():List<Song>
@@ -114,11 +116,24 @@ interface LibraryDao {
             index.byId.filterValues { it.id==song.id }.keys.chunked(900).forEach { setFavorite(it,false) }
         } else setFavorite(listOf(song.id),true)
     }
-    @Query("UPDATE songs SET art=:path WHERE id=:id") suspend fun setCover(id:String,path:String)
+    @Query("""UPDATE songs SET art=:path WHERE id=:id AND art=:expected AND revision=:revision
+        AND hidden=0 AND trashed=0""")
+    suspend fun replaceCover(id:String,expected:String,revision:String,path:String):Int
+
+    @Query("""UPDATE songs SET originalTitle=coalesce(originalTitle,title),
+        originalArtist=coalesce(originalArtist,artist),originalAlbum=coalesce(originalAlbum,album),
+        title=:title,artist=:artist,album=:album WHERE id=:id AND hidden=0 AND trashed=0""")
+    suspend fun editTags(id:String,title:String,artist:String,album:String):Int
+    @Query("""UPDATE songs SET title=originalTitle,artist=originalArtist,album=originalAlbum,
+        originalTitle=NULL,originalArtist=NULL,originalAlbum=NULL
+        WHERE id=:id AND hidden=0 AND trashed=0 AND originalTitle IS NOT NULL""")
+    suspend fun resetTags(id:String):Int
     @Query("""UPDATE songs SET art=:path
         WHERE id=:id AND revision=:revision AND art='' AND hidden=0""")
     suspend fun fillCover(id:String,revision:String,path:String)
-    @Query("""UPDATE songs SET title=:title,artist=:artist,album=:album,art=:art
+    @Query("""UPDATE songs SET title=CASE WHEN originalTitle IS NULL THEN :title ELSE title END,
+        artist=CASE WHEN originalTitle IS NULL THEN :artist ELSE artist END,
+        album=CASE WHEN originalTitle IS NULL THEN :album ELSE album END,art=:art
         WHERE id=:id AND revision=:revision AND art=:previous""")
     suspend fun updateTags(id:String,revision:String,previous:String,title:String,artist:String,album:String,art:String)
     @Query("UPDATE songs SET local=:uri,savedRevision=:version,managed=:owned,checksum=:checksum WHERE id=:id")
@@ -130,11 +145,22 @@ interface LibraryDao {
     @Transaction suspend fun forget(source:String) { remove(source); hide(source); clearJobs(source) }
     @Transaction suspend fun merge(s:Song) {
         val old = find(s.id)
-        if (old == null) save(s) else save(s.copy(
+        if (old == null) { save(s); return }
+        // Keep profile edits through scans. A new source revision also renews the reset target.
+        val edited=old.originalTitle!=null
+        val refresh=edited && s.revision!=old.revision && s.originalTitle==null
+        save(s.copy(
+            title=if(edited) old.title else s.originalTitle ?: s.title,
+            artist=if(edited) old.artist else s.originalArtist ?: s.artist,
+            album=if(edited) old.album else s.originalAlbum ?: s.album,
+            originalTitle=if(refresh) s.title else old.originalTitle,
+            originalArtist=if(refresh) s.artist else old.originalArtist,
+            originalAlbum=if(refresh) s.album else old.originalAlbum,
             favorite=old.favorite, count=old.count, played=old.played, added=old.added,
             local=if(s.cloud) old.local else s.local, managed=old.managed,
             checksum=old.checksum,savedRevision=old.savedRevision,
-            art=if(File(old.art).name.startsWith("custom-")) old.art else s.art.ifEmpty { old.art },
+            art=if(File(old.art).name.startsWith("custom-") || File(s.art).name.startsWith("custom-"))
+                old.art else s.art.ifEmpty { old.art },
             duration=s.duration.takeIf { it>0 } ?: old.duration
         ))
     }
@@ -145,7 +171,7 @@ interface LibraryDao {
 }
 
 @Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class, SavedSession::class],
-    version=4,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3),AutoMigration(from=3,to=4)],exportSchema=true)
+    version=5,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3),AutoMigration(from=3,to=4),AutoMigration(from=4,to=5)],exportSchema=true)
 @TypeConverters(IdConverter::class)
 abstract class LibraryDb: RoomDatabase() { abstract fun dao():LibraryDao }
 

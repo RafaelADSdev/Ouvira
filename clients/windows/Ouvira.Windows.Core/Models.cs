@@ -25,11 +25,21 @@ public sealed record LyricLine(long TimeMs, string Text);
 
 public sealed class LocalTrack
 {
+    private string _title = "Faixa sem título";
+    private string _artist = "Artista desconhecido";
+    private string _album = "Álbum desconhecido";
+
     public string RecordingId { get; set; } = string.Empty;
     public string SourceRefId { get; set; } = string.Empty;
-    public string Title { get; set; } = "Faixa sem título";
-    public string Artist { get; set; } = "Artista desconhecido";
-    public string Album { get; set; } = "Álbum desconhecido";
+    public string Title { get => MetadataEdit?.Title ?? _title; set => _title = value; }
+    public string Artist { get => MetadataEdit?.Artist ?? _artist; set => _artist = value; }
+    public string Album { get => MetadataEdit?.Album ?? _album; set => _album = value; }
+
+    [JsonIgnore]
+    public LibraryMetadata OriginalMetadata => new(_title, _artist, _album);
+
+    [JsonIgnore]
+    public LibraryMetadata? MetadataEdit { get; set; }
     public string Folder { get; set; } = "Pastas locais";
     public long DurationMs { get; set; }
     public bool HasLyrics { get; set; }

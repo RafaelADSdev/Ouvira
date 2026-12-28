@@ -115,6 +115,27 @@ class LibraryIndexTest {
         assertEquals(3,dao.from(cloud.source).size)
     }
 
+    @Test fun androidAutoSelectsSecondOccurrenceOfRestoredSong()=runBlocking(Dispatchers.IO) {
+        val b=cloud.copy(id="b",title="Outra",remote="b",revision="b".repeat(32))
+        app.dao.save(cloud)
+        app.dao.save(b)
+        app.dao.save(Mix("Estrada",listOf(cloud.id,b.id,cloud.id)))
+        val car=CarLibrary(app,app.dao.library())
+        val picks=car.children("list/"+shortId("Estrada")).filter { it.mediaId.startsWith("pick/") }
+        assertEquals(3,picks.map { it.mediaId }.distinct().size)
+        assertEquals(2,car.select(car.item(picks.last().mediaId)!!,true).index)
+    }
+
+    @Test fun restoredPlaylistsKeepRepeatedOccurrencesAndDeduplicateSourceAliases() {
+        val index=LibraryIndex(listOf(cloud,downloaded))
+        val stored=listOf(cloud.id,downloaded.id,"other",cloud.id)
+        assertEquals(listOf(downloaded.id,"other",downloaded.id),index.playlistIds(stored))
+        assertEquals(stored+"added",index.edit(stored){it+"added"})
+        assertEquals(stored,index.edit(stored){it+cloud.id})
+        assertEquals(listOf("added"),index.edit(emptyList()){listOf("added","added")})
+        assertEquals(listOf(downloaded.id,downloaded.id),index.playlistIds(index.edit(stored){it-"other"}))
+    }
+
     @Test fun sameIdAddedTwiceIntentionallyCanStillRepeat() {
         val q=Checkpoint(ids=listOf("gone",cloud.id,downloaded.id,cloud.id),current=3,
             position=13000,shuffle=false,repeat=0)

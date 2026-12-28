@@ -51,6 +51,51 @@ class CoverTest {
         assertNotNull(BitmapFactory.decodeFile(path))
     }
 
+    @Test fun restoreReusesEmbeddedArtworkAndNeverDeletesChosenOriginal()=runBlocking(Dispatchers.IO) {
+        app.dao.save(song)
+        app.files.playbackMetadata(song.id,MediaMetadata.Builder().setArtworkData(picture(),3).build())
+        val embedded=app.dao.find(song.id)!!.art
+        val file=java.io.File(app.cacheDir,"picked.png").apply { writeBytes(picture()) }
+        app.files.chooseCover(song.id,android.net.Uri.fromFile(file))
+        val custom=app.dao.find(song.id)!!
+        assertFalse(app.files.restoreCover(song.id,"wrong"))
+        assertTrue(app.files.restoreCover(song.id,custom.art))
+        assertEquals(embedded,app.dao.find(song.id)!!.art)
+        assertTrue(file.isFile)
+        assertFalse(java.io.File(custom.art).exists())
+        app.dao.merge(custom)
+        assertEquals(embedded,app.dao.find(song.id)!!.art)
+    }
+
+    @Test fun editedTagsSurviveScansAndPlaybackAndRejectStaleChanges()=runBlocking(Dispatchers.IO) {
+        app.dao.save(song)
+        val owner=app.profiles.active
+        val tags=LocalTags("  Na estrada ","Lia","Dia")
+        assertFalse(app.changeTags(owner,song,tags.copy(title=" ")))
+        assertFalse(app.changeTags(owner,song,tags.copy(album="a".repeat(201))))
+        assertTrue(app.changeTags(owner,song,tags))
+        assertFalse(app.changeTags(owner,song,tags.copy(artist="Outra")))
+        app.dao.merge(song.copy(lyrics="letra"))
+        app.dao.updateTags(song.id,song.revision,"","Show","Drive","Disco","embedded.jpg")
+        val after=app.dao.find(song.id)!!
+        assertEquals("Na estrada",after.title)
+        assertEquals("Lia",after.artist)
+        assertEquals("Dia",after.album)
+        assertEquals("embedded.jpg",after.art)
+        assertEquals(song.title,after.originalTitle)
+        assertTrue(app.changeTags(owner,after,tags.copy(title="Caminho")))
+        app.dao.merge(song.copy(title="Outra versão",revision="2"))
+        val changed=app.dao.find(song.id)!!
+        assertEquals("Caminho",changed.title)
+        assertTrue(app.changeTags(owner,changed,null))
+        val restored=app.dao.find(song.id)!!
+        assertEquals("Outra versão",restored.title)
+        assertNull(restored.originalTitle)
+        assertTrue(restored.favorite)
+        app.dao.save(restored.copy(hidden=true))
+        assertFalse(app.changeTags(owner,restored,tags))
+    }
+
     @Test fun missingOrInvalidPictureLeavesFallback()=runBlocking(Dispatchers.IO) {
         app.dao.save(song)
         app.files.playbackMetadata(song.id,MediaMetadata.EMPTY)

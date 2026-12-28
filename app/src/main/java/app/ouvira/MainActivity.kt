@@ -85,7 +85,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     internal var party by mutableStateOf(LocalParty(app.profiles.active.id))
     internal val library=app.library
     val lists=combine(library,dao.lists()) { index,mixes ->
-        mixes.map { it.copy(ids=index.ids(it.ids)) }
+        mixes.map { it.copy(ids=index.playlistIds(it.ids)) }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
     val jobs=dao.transfers().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
     val sources=dao.sources().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
@@ -202,6 +202,9 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         Content(filtered,if(f.selection==null) grouped.map { Group(it.key,it.value) } else emptyList())
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope,SharingStarted.Eagerly,Content())
     fun show(name:String){panel=Panel(name)}
+    internal var editingId by mutableStateOf("")
+        private set
+    fun editTrack(id:String){ editingId=id;go("editTrack") }
     fun go(name:String){panel=null;full=false;if(stack.last()!=name)stack.add(name)}
     fun back(){
         if(stack.last()=="drive"){
@@ -277,9 +280,14 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
     val context=LocalContext.current
     var lyricId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var coverId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var coverOwner by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val cover=rememberLauncherForActivityResult(OpenDocument()){ uri->
         val id=coverId
-        if(uri!=null) vm.task { app.files.chooseCover(id,uri) }
+        val profile=app.profiles.active
+        if(uri!=null && coverOwner==profile.id && vm.dao===profile.db.dao()) vm.task {
+            profile.files.chooseCover(id,uri)
+        }
+        coverOwner="";coverId=""
     }
     val dir=rememberLauncherForActivityResult(OpenDocumentTree()){ u-> u?.let { vm.task { app.files.addTree(it) } } }
     val docs=rememberLauncherForActivityResult(OpenMultipleDocuments()){ list-> if(list.isNotEmpty())vm.task {app.files.addDocs(list)} }
@@ -311,7 +319,7 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
             if(result.hasResolution()) auth.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
             else { app.drive.connect(result.accessToken);vm.browse() }
         }
-    },{id->lyricId=id;lrc.launch(arrayOf("*/*"))},{id->coverId=id;cover.launch(arrayOf("image/*"))})
+    },{id->lyricId=id;lrc.launch(arrayOf("*/*"))},{id->coverOwner=app.profiles.active.id;coverId=id;cover.launch(arrayOf("image/*"))})
 }
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
@@ -377,6 +385,10 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                             "trackRadio"->TrackRadioScreen(vm)
                                             "djPreferences"->DjPreferencesScreen(vm)
                                             "smartlists"->SmartListsScreen(vm,vm::back)
+                                            "manageLibrary"->LibraryCenter(vm)
+                                            "editTrack"->ParentArea(vm) { TrackEditor(vm) }
+                                            "libraryBackup"->ParentArea(vm) { LibraryBackupScreen(vm,vm::back) }
+                                            "duplicates"->DuplicatesScreen(vm,vm::back)
                                             "groups"->ParentArea(vm) { AccessScreen(vm::back) }
                                             "connect"->ConnectScreen(vm)
                                             "party"->LocalPartyScreen(vm)

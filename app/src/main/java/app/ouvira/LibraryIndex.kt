@@ -77,11 +77,28 @@ internal class LibraryIndex(rows:List<Song>) {
     private fun canonical(id:String)=byId[id]?.id ?: id
     fun ids(ids:List<String>)=ids.map(::canonical).distinct()
 
-    // Preserve the original references when an edit only changes other tracks.
-    // Removing a displayed item, however, should remove all of its aliases.
+    // Coalesce source aliases at the same occurrence, keeping intentional repeats (A-B-A).
+    private fun occurrences(stored:List<String>):Map<Pair<String,Int>,List<String>> {
+        val counts=mutableMapOf<String,Int>()
+        return stored.groupBy { id->
+            val n=counts[id] ?: 0
+            counts[id]=n+1
+            canonical(id) to n
+        }
+    }
+
+    fun playlistIds(stored:List<String>)=occurrences(stored).keys.map { it.first }
+
     fun edit(stored:List<String>,change:(List<String>)->List<String>):List<String> {
-        val original=stored.distinct().groupBy(::canonical)
-        return ids(change(original.keys.toList())).flatMap { original[it] ?: listOf(it) }
+        val original=occurrences(stored)
+        val counts=mutableMapOf<String,Int>()
+        return change(original.keys.map { it.first }).flatMap { id->
+            val key=canonical(id)
+            val n=counts[key] ?: 0
+            counts[key]=n+1
+            // A normal edit can add a recording once. It must not erase repeats from a backup.
+            original[key to n] ?: if(n==0) listOf(id) else emptyList()
+        }
     }
 
     fun annualTop(times:List<TrackTime>):List<String> {

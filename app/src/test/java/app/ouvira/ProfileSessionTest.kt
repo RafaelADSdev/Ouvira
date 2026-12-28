@@ -21,6 +21,8 @@ class ProfileSessionTest {
     @Test fun upgradeFromPilotRetainsQueuePlaylistsAndHistory() = verifyUpgrade(2)
     @Test fun upgradeFrom026KeepsSessionsAndSupportsOfflineQueues() = verifyUpgrade(3)
 
+    @Test fun upgradeFrom040KeepsSessionsAndOriginalTags() = verifyUpgrade(4)
+
     private fun verifyUpgrade(version:Int)=runBlocking(Dispatchers.IO) {
         val name="profile-migration.db"
         app.deleteDatabase(name)
@@ -36,18 +38,29 @@ class ProfileSessionTest {
                 entity.optJSONArray("indices")?.let { indices->repeat(indices.length()){create(indices.getJSONObject(it))} }
             }
             old.execSQL("INSERT INTO mix VALUES ('Viagem',?)",arrayOf("a\nb\na"))
-            old.execSQL("INSERT INTO checkpoint VALUES (1,?,2,135000,1,1)",arrayOf("a\nb\na"))
+            old.execSQL("INSERT INTO checkpoint (key,ids,current,position,shuffle,repeat) VALUES (1,?,2,135000,1,1)",arrayOf("a\nb\na"))
             old.execSQL("INSERT INTO listening VALUES ('a',1,20,12345)")
-            if(version==3)old.execSQL("INSERT INTO saved_sessions VALUES ('saved','Anterior',1,1,?,2,135000,1,1)",arrayOf("a\nb\na"))
+            if(version>=3)old.execSQL("INSERT INTO saved_sessions (id,name,savedAt,key,ids,current,position,shuffle,repeat) VALUES ('saved','Anterior',1,1,?,2,135000,1,1)",arrayOf("a\nb\na"))
+            if(version==4) old.execSQL("""INSERT INTO songs VALUES
+                ('a','manual','Sol','Lia','Dia','','Sol.mp3','audio/mpeg',3000,'','','','','',-1,1,1,7,1,'',0,0,0,-1)""")
             old.version=version
         }
         val db=Room.databaseBuilder(app,LibraryDb::class.java,name).build()
         try {
             val dao=db.dao()
             assertEquals(queue,dao.checkpoint())
+            if(version==4) {
+                val before=dao.find("a")!!
+                assertTrue(before.favorite)
+                assertNull(before.originalTitle)
+                assertEquals(1,dao.editTags("a","Luz","Lia","Dia"))
+                assertEquals("Sol",dao.find("a")!!.originalTitle)
+                assertEquals(1,dao.resetTags("a"))
+                assertEquals(before,dao.find("a"))
+            }
             assertEquals(queue.ids,dao.mix("Viagem")!!.ids)
             assertEquals(12345L,dao.listening().first().single().ms)
-            if(version==3) {
+            if(version>=3) {
                 assertEquals(queue,dao.sessions().first().single().queue)
                 dao.forgetSession("saved")
                 val travel=queue.copy(localOnlyIds=listOf("a"))

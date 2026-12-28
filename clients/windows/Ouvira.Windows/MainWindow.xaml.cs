@@ -77,7 +77,6 @@ public partial class MainWindow : Window
 
     private readonly List<LocalTrack> _library = [];
     private readonly Dictionary<string, LocalTrack> _byRecId = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _favorites = new(StringComparer.Ordinal);
     private readonly HashSet<string> _knownPaths = new(StringComparer.OrdinalIgnoreCase);
 
     private string _activeSection = "songs";
@@ -114,6 +113,7 @@ public partial class MainWindow : Window
         _offline.ProgressChanged += snap => Dispatcher.BeginInvoke(() => OnOfflineProgress(snap));
         InitializeDj();
         InitializeSmartPlaylists();
+        InitializeLibraryCenter();
 
         _audio.MediaEnded += () => Dispatcher.Invoke(() => NextTrack(automatic: true));
         _audio.MediaOpened += durMs => Dispatcher.Invoke(() => OnMediaOpened(durMs));
@@ -159,6 +159,7 @@ public partial class MainWindow : Window
     private void RestorePreviousState()
     {
         var cp = StatePersistence.Load();
+        LoadLibraryScope(_activeReplayScope.ScopeKey, cp);
         if (cp is null) return;
 
         _currentTheme = cp.Theme;
@@ -167,7 +168,6 @@ public partial class MainWindow : Window
         VolumeSlider.Value = Math.Round(cp.Volume * 100);
         VolumeLabel.Text = $"{Math.Round(cp.Volume * 100)}%";
 
-        foreach (var fav in cp.FavoriteIds) _favorites.Add(fav);
         foreach (var path in cp.KnownPaths)
         {
             if (File.Exists(path) || Directory.Exists(path))
@@ -182,6 +182,7 @@ public partial class MainWindow : Window
         }
 
         _queue.RestoreCheckpoint(cp);
+        _queue.SetSavedSessions(_libraryState.SavedSessions);
         RefreshOfflineLibraryOverlay();
         if (_queue.Current is { } current && _byRecId.TryGetValue(current.RecordingId, out var curTrack))
         {
@@ -202,7 +203,15 @@ public partial class MainWindow : Window
         _lastCheckpointSave = now;
 
         _queue.PositionMs = _audio.LoadedPath is not null ? _audio.PositionMs : _queue.PositionMs;
-        var cp = _queue.ExportCheckpoint(_audio.Volume, _currentTheme, "Ouvira Windows", _favorites, _knownPaths);
+        PersistLibrarySessions(_activeReplayScope.ScopeKey);
+        var cp = _queue.ExportCheckpoint(_audio.Volume, _currentTheme, "Ouvira Windows", [], _knownPaths);
+        cp.SavedSessions.Clear();
+        if (_unsavedLibraryScopes.Contains(ReplayScope.GuestScopeKey) &&
+            _libraryStates.TryGetValue(ReplayScope.GuestScopeKey, out var guest))
+        {
+            cp.FavoriteIds = [.. guest.Favorites];
+            cp.SavedSessions = [.. guest.SavedSessions];
+        }
         StatePersistence.Save(cp);
     }
 
@@ -210,7 +219,17 @@ public partial class MainWindow : Window
     {
         foreach (var t in tracks)
         {
-            if (_byRecId.ContainsKey(t.RecordingId)) continue;
+            if (_byRecId.TryGetValue(t.RecordingId, out var existing))
+            {
+                if (!existing.IsOfflineOnlyEntry)
+                {
+                    if (t.FilePath is { } path && !string.Equals(path, existing.FilePath, StringComparison.OrdinalIgnoreCase))
+                        _duplicateSources[path] = t;
+                    continue;
+                }
+                _library.Remove(existing);
+            }
+            t.MetadataEdit = _libraryState.Edits.GetValueOrDefault(t.RecordingId);
             _library.Add(t);
             _byRecId[t.RecordingId] = t;
         }
@@ -647,6 +666,7 @@ public partial class MainWindow : Window
         RefreshSyncUi();
         RefreshNowPlayingUi();
         RefreshSelectionsUi();
+        RefreshLibraryCenter();
     }
 
     private void RefreshLibraryUi()
@@ -694,8 +714,8 @@ public partial class MainWindow : Window
         {
             RecordingId = q.RecordingId,
             OccurrenceId = q.OccurrenceId,
-            DisplayTitle = $"{(q.OccurrenceId == curOcc ? "▶ " : $"{i + 1}. ")}{q.Title}",
-            Subtitle = $"{q.Artist} · ocorrência {q.OccurrenceId[..Math.Min(14, q.OccurrenceId.Length)]}",
+            DisplayTitle = $"{(q.OccurrenceId == curOcc ? "▶ " : $"{i + 1}. ")}{_byRecId.GetValueOrDefault(q.RecordingId)?.MetadataEdit?.Title ?? q.Title}",
+            Subtitle = $"{_byRecId.GetValueOrDefault(q.RecordingId)?.MetadataEdit?.Artist ?? q.Artist} · ocorrência {q.OccurrenceId[..Math.Min(14, q.OccurrenceId.Length)]}",
             DurationLabel = TextLogic.MillisText(q.DurationMs),
         }).ToList();
     }
@@ -726,8 +746,13 @@ public partial class MainWindow : Window
     private void RefreshNowPlayingUi()
     {
         var cur = _queue.Current;
-        NowTitle.Text = cur?.Title ?? "Escolha uma música";
-        NowArtist.Text = cur is not null ? $"{cur.Artist} · {cur.Album}" : "Abra uma pasta ou gere faixas locais";
+        var track = cur is null ? null : _byRecId.GetValueOrDefault(cur.RecordingId);
+        var edits = track?.MetadataEdit;
+        NowTitle.Text = edits?.Title ?? cur?.Title ?? "Escolha uma música";
+        NowArtist.Text = cur is not null ? $"{edits?.Artist ?? cur.Artist} · {edits?.Album ?? cur.Album}" : "Abra uma pasta ou gere faixas locais";
+        NowCover.Source = GetLibraryCover(track?.RecordingId);
+        NowCover.Visibility = NowCover.Source is null ? Visibility.Collapsed : Visibility.Visible;
+        NowCoverPlaceholder.Visibility = NowCover.Source is null ? Visibility.Visible : Visibility.Collapsed;
         BtnPlayPause.Content = _audio.IsPlaying ? "⏸" : "▶";
         BtnShuffle.Opacity = _queue.Shuffle ? 1.0 : 0.6;
         BtnRepeat.Content = _queue.Repeat == "one" ? "🔂" : "🔁";
@@ -778,7 +803,7 @@ public partial class MainWindow : Window
         if (sender is not Button btn || btn.Tag is not string section) return;
         _activeSection = section;
 
-        var navButtons = new[] { NavSongs, NavFavorites, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavSessions, NavReplay, NavIntegrations, NavConnect, NavSync };
+        var navButtons = new[] { NavSongs, NavFavorites, NavLibraryCenter, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavSessions, NavReplay, NavIntegrations, NavConnect, NavSync };
         foreach (var b in navButtons)
         {
             b.Style = (Style)FindResource(b == btn ? "PrimaryButton" : "OuviraButton");
@@ -796,11 +821,13 @@ public partial class MainWindow : Window
         SyncPanel.Visibility = section == "sync" ? Visibility.Visible : Visibility.Collapsed;
         DjView.Visibility = section == "dj" ? Visibility.Visible : Visibility.Collapsed;
         SmartView.Visibility = section == "smart" ? Visibility.Visible : Visibility.Collapsed;
-        LibraryActions.Visibility = section is "dj" or "smart" ? Visibility.Collapsed : Visibility.Visible;
+        LibraryCenterView.Visibility = section == "library-center" ? Visibility.Visible : Visibility.Collapsed;
+        LibraryActions.Visibility = section is "dj" or "smart" or "library-center" ? Visibility.Collapsed : Visibility.Visible;
         HeaderSubtitle.Text = section switch
         {
             "dj" => "Sugestões da sua biblioteca local",
             "smart" => "Listas que acompanham sua biblioteca",
+            "library-center" => "Gerencie as faixas e leve sua biblioteca para outro dispositivo",
             _ => "Biblioteca local independente · arraste arquivos ou pastas para cá",
         };
 
@@ -817,6 +844,7 @@ public partial class MainWindow : Window
             "sync" => "Conta e sincronização",
             "dj" => "Ouvira DJ",
             "smart" => "Playlists por regras",
+            "library-center" => "Central de biblioteca",
             _ => "Músicas",
         };
         RefreshAllUi();
@@ -907,6 +935,9 @@ public partial class MainWindow : Window
         if (!_knownPaths.Remove(path)) return;
 
         var prefix = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        foreach (var duplicatePath in _duplicateSources.Keys.Where(p =>
+                     p.Equals(path, StringComparison.OrdinalIgnoreCase) || p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray())
+            _duplicateSources.Remove(duplicatePath);
         var toRemove = _library
             .Where(t => !string.IsNullOrEmpty(t.FilePath) &&
                 (string.Equals(t.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
@@ -1022,8 +1053,13 @@ public partial class MainWindow : Window
     private void BtnToggleFavoriteSelected_Click(object sender, RoutedEventArgs e)
     {
         if (LibraryList.SelectedItem is not TrackListRow row) return;
-        if (!_favorites.Add(row.RecordingId)) _favorites.Remove(row.RecordingId);
-        PersistState(force: true);
+        var next = _libraryState.Copy();
+        if (!next.Favorites.Add(row.RecordingId)) next.Favorites.Remove(row.RecordingId);
+        if (!SaveLibraryChange(CaptureLibraryScope(), next))
+        {
+            SetStatus("Não foi possível salvar as favoritas deste perfil.");
+            return;
+        }
         RefreshLibraryUi();
     }
 
@@ -2232,9 +2268,11 @@ public partial class MainWindow : Window
 
         // Flush pendente no escopo anterior antes de isolar para o novo escopo.
         PersistReplay(force: true);
+        PersistLibrarySessions(_activeReplayScope.ScopeKey);
         CancelOfflineWorker();
         ReleaseManagedAudio();
         _activeReplayScope = next;
+        ChangeLibraryScope(next.ScopeKey);
         _replayTracker.SetScope(next.ScopeKey);
         ClearPendingImportUi();
         _selectedImportPlaylistId = null;
@@ -2242,6 +2280,11 @@ public partial class MainWindow : Window
         RefreshOfflineLibraryOverlay();
         ResetDjPanel();
         ResetSmartPlaylists();
+        RefreshLibraryUi();
+        RefreshQueueUi();
+        RefreshSessionsUi();
+        RefreshNowPlayingUi();
+        RefreshLibraryCenter();
         if (_audio.IsPlaying && _queue.Current is not null)
         {
             var dur = _audio.DurationMs > 0 ? _audio.DurationMs : _queue.Current.DurationMs;
@@ -3024,6 +3067,7 @@ public partial class MainWindow : Window
         var fallbacks = _offline.BuildOfflineFallbackTracks(scopeKey, existingIds);
         foreach (var fb in fallbacks)
         {
+            fb.MetadataEdit = _libraryState.Edits.GetValueOrDefault(fb.RecordingId);
             _library.Add(fb);
             _byRecId[fb.RecordingId] = fb;
         }
@@ -3106,6 +3150,7 @@ public partial class MainWindow : Window
                     RefreshDownloadsUi();
                     RefreshImportsUi();
                     RefreshSelectionsUi();
+                    RefreshLibraryCenter();
                 });
             }
         });

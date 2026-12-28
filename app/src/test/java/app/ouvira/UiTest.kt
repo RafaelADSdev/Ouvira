@@ -63,6 +63,37 @@ class UiTest {
         compose.onNodeWithText("Criar playlist dinâmica").assertIsDisplayed().assertIsFocused()
     }
 
+    @Test fun libraryCenterEditsAndRestoresTags() {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val row=Song("tags","manual","Chuva","Lia","Dia","Teste","chuva.mp3","audio/mpeg")
+        runBlocking(Dispatchers.IO) { app.dao.save(row) }
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Gerenciar biblioteca").performScrollTo().performClick()
+        fun awaitText(text:String)=compose.waitUntil(15000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        awaitText("Só editadas")
+        compose.onNodeWithText("Chuva").performScrollTo().performClick()
+        awaitText("Salvar alterações")
+        compose.onNodeWithText("Título").performTextReplacement("Chuva azul")
+        compose.onNodeWithText("Salvar alterações").performScrollTo().performClick()
+        awaitText("Restaurar informações originais")
+        Assert.assertEquals("Chuva azul",runBlocking(Dispatchers.IO){app.dao.find(row.id)!!.title})
+        compose.onNodeWithText("Restaurar informações originais").performScrollTo().performClick()
+        compose.onNodeWithText("Restaurar").performClick()
+        awaitText("Chuva")
+        Assert.assertEquals(row,runBlocking(Dispatchers.IO){app.dao.find(row.id)})
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    fun televisionOpensLibraryCenter() {
+        compose.onNodeWithText("Perfis").performClick()
+        compose.onNodeWithText("Gerenciar biblioteca").performScrollTo().performClick()
+        compose.onNodeWithText("Backup e restauração").assertIsDisplayed()
+        compose.onNodeWithText("Revisar duplicatas").assertIsDisplayed()
+    }
+
     @Test fun downloadCenterOpensTravelAndImport(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Downloads").performScrollTo().performClick()
@@ -287,12 +318,20 @@ class UiTest {
                 app.options.value.car==tabs
             }
         }
-        compose.onNodeWithText("Offline").performScrollTo().performClick()
-        waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.LIBRARY))
-        compose.onNodeWithText("Músicas").performScrollTo().performClick()
-        waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.LIBRARY,Shortcut.SONGS))
-        compose.onNodeWithContentDescription("Mover Músicas para cima").performScrollTo().performClick()
-        waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.SONGS,Shortcut.LIBRARY))
+        // DataStore can outlive this activity in a shared Robolectric worker.
+        val original=runBlocking(Dispatchers.IO){app.readOptions().car}
+        try {
+            compose.onNodeWithText("Offline").performScrollTo().performClick()
+            waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.LIBRARY))
+            compose.onNodeWithText("Músicas").performScrollTo().performClick()
+            waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.LIBRARY,Shortcut.SONGS))
+            compose.onNodeWithContentDescription("Mover Músicas para cima").performScrollTo().performClick()
+            waitForTabs(listOf(Shortcut.HOME,Shortcut.LISTS,Shortcut.SONGS,Shortcut.LIBRARY))
+        } finally {
+            val reset=app.change { it.copy(car=original) }
+            waitForTabs(original)
+            compose.waitUntil(10000){reset.isCompleted}
+        }
     }
     @Test
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)

@@ -34,9 +34,9 @@ public sealed class PlayerQueueEngine
         OccurrenceId = $"occ_{counter}_{track.RecordingId}_{Guid.NewGuid().ToString("N")[..6]}",
         RecordingId = track.RecordingId,
         SourceRefId = string.IsNullOrWhiteSpace(track.SourceRefId) ? $"win-local:{track.RecordingId}" : track.SourceRefId,
-        Title = track.Title,
-        Artist = track.Artist,
-        Album = track.Album,
+        Title = track.OriginalMetadata.Title,
+        Artist = track.OriginalMetadata.Artist,
+        Album = track.OriginalMetadata.Album,
         DurationMs = track.DurationMs,
         Available = track.Available,
         HasLyrics = track.HasLyrics,
@@ -260,6 +260,12 @@ public sealed class PlayerQueueEngine
         return snap;
     }
 
+    public void SetSavedSessions(IEnumerable<SessionSnapshot> sessions)
+    {
+        _savedSessions.Clear();
+        _savedSessions.AddRange(sessions);
+    }
+
     public SessionSnapshot? RestoreSnapshot(string? snapshotId = null)
     {
         if (_savedSessions.Count == 0) return null;
@@ -293,8 +299,7 @@ public sealed class PlayerQueueEngine
         _shuffleOrder.AddRange(cp.ShuffleOrder);
         Repeat = cp.Repeat is "off" or "all" or "one" ? cp.Repeat : "off";
         QueueVersion = Math.Max(1, cp.QueueVersion);
-        _savedSessions.Clear();
-        _savedSessions.AddRange(cp.SavedSessions);
+        SetSavedSessions(cp.SavedSessions);
     }
 
     /// <summary>
@@ -344,9 +349,9 @@ public sealed class PlayerQueueEngine
                 OccurrenceId = match.Item.Id.ToString("D"),
                 RecordingId = track.RecordingId,
                 SourceRefId = string.IsNullOrWhiteSpace(track.SourceRefId) ? $"win-local:{track.RecordingId}" : track.SourceRefId,
-                Title = track.Title,
-                Artist = track.Artist,
-                Album = track.Album,
+                Title = track.OriginalMetadata.Title,
+                Artist = track.OriginalMetadata.Artist,
+                Album = track.OriginalMetadata.Album,
                 DurationMs = track.DurationMs > 0 ? track.DurationMs : match.Item.DurationMs,
                 Available = track.Available,
                 HasLyrics = track.HasLyrics,

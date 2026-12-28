@@ -1325,10 +1325,11 @@ public sealed partial class ImportMatcher
     private readonly Dictionary<string, List<LocalTrack>> _byBaseTitle;
     private readonly Dictionary<LocalTrack, string> _fileNames;
 
-    public ImportMatcher(IReadOnlyList<LocalTrack> library)
+    public ImportMatcher(IReadOnlyList<LocalTrack> library, Func<LocalTrack, bool>? isAvailable = null)
     {
+        isAvailable ??= t => t.Available && !string.Equals(t.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase);
         _available = library
-            .Where(t => t.Available && !string.Equals(t.AvailabilityStatus, "cloud_only", StringComparison.OrdinalIgnoreCase))
+            .Where(isAvailable)
             .ToList();
 
         _byId = new Dictionary<string, LocalTrack>(StringComparer.Ordinal);
@@ -1343,7 +1344,7 @@ public sealed partial class ImportMatcher
             if (!_byId.ContainsKey(track.RecordingId)) _byId[track.RecordingId] = track;
             _recordings[track] = ToRecording(track);
 
-            var titleKey = MatchKey(track.Title);
+            var titleKey = MatchKey(track.OriginalMetadata.Title);
             AddToGroup(_byTitle, titleKey, track);
             AddToGroup(_byBaseTitle, BaseTitle(titleKey), track);
 
@@ -1505,14 +1506,15 @@ public sealed partial class ImportMatcher
 
     private static ImportTrack ToRecording(LocalTrack track)
     {
-        var artist = track.Artist is "Artista desconhecido" or "Google Drive"
+        var metadata = track.OriginalMetadata;
+        var artist = metadata.Artist is "Artista desconhecido" or "Google Drive"
             ? string.Empty
-            : PlaylistImportParser.SanitizeText(track.Artist);
-        var album = track.Album is "Sem álbum" or "Álbum desconhecido"
+            : PlaylistImportParser.SanitizeText(metadata.Artist);
+        var album = metadata.Album is "Sem álbum" or "Álbum desconhecido"
             ? string.Empty
-            : PlaylistImportParser.SanitizeText(track.Album);
+            : PlaylistImportParser.SanitizeText(metadata.Album);
         return new ImportTrack(
-            Title: PlaylistImportParser.SanitizeText(track.Title),
+            Title: PlaylistImportParser.SanitizeText(metadata.Title),
             Artist: artist,
             Album: album,
             Duration: Math.Max(0, track.DurationMs));

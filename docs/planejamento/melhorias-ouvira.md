@@ -2,7 +2,7 @@
 
 O Ouvira vai começar a expansão por Android, Windows, Web e Android TV, incluindo aparelhos com Google TV. A pessoa poderá escolher onde ouvir e controlar a reprodução a partir de outro aparelho. A evolução será por etapas, preservando a biblioteca local, o Google Drive, a escuta sem sinal e o Android Auto do piloto.
 
-## Situação do piloto privado até a 0.4.0
+## Situação do piloto privado até a 0.5.0
 
 | Marco | Disponível para validação |
 | --- | --- |
@@ -15,8 +15,9 @@ O Ouvira vai começar a expansão por Android, Windows, Web e Android TV, inclui
 | [0.2.6](../piloto-0.2.6.md) | Integrações por arquivo, busca de pendências e portabilidade de playlists |
 | [0.3.0](../piloto-0.3.0.md) | Central de downloads autorizados, playlists sempre offline e Modo Viagem 2.0 |
 | [0.4.0](../piloto-0.4.0.md) | DJ local, rádio da faixa, preferências e playlists por regras |
+| [0.5.0](../piloto-0.5.0.md) | Biblioteca portátil, restauração com prévia, edições locais, capas e revisão de duplicatas |
 
-O próximo marco é a **0.5.0**, dedicado à biblioteca. O escopo inclui ampliar o backup e a restauração, editar informações e revisar duplicatas.
+O próximo marco é a **0.6.0**, dedicado ao áudio. O escopo inclui volume uniforme, equalizador por dispositivo e múltiplas filas.
 
 O escopo restante inclui aplicar regras familiares entre dispositivos, ampliar os relatórios coletivos com consentimento, validar aparelhos físicos e medir a capacidade antes de convidar mais pessoas. A classificação atual usa decisões manuais e metadados. Os conectores de pastas dependem do provedor instalado. Os itens de visão de produto abaixo seguem como objetivos de longo prazo.
 
