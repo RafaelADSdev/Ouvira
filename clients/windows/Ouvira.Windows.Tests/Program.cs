@@ -1947,6 +1947,7 @@ await RunTest("OfflineDownloads 0.3.0: reinício preserva pendências, isola per
 
 await SelectionTests.RunAsync(RunTest, Assert);
 await LibraryBackupTests.RunAsync(RunTest, Assert);
+await AudioQueueTests.RunAsync(RunTest, Assert);
 
 Console.WriteLine($"Resultado: {passed} passou, {failed} falhou.");
 return failed == 0 ? 0 : 1;

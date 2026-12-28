@@ -106,6 +106,7 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
                     if(saving==null)vm.message("Sua fila está vazia.")
                 }
             }
+            item { ItemRow(I.QueueMusic,"Minhas filas","Alterne entre filas e continue do ponto em que parou"){vm.go("multiQueue")} }
             item { ItemRow(I.CloudSync,"Sincronizar filas","Escolha o que enviar ou recuperar"){if(vm.stack.getOrNull(vm.stack.size-2)=="sync")vm.back() else vm.go("sync")} }
             items(records,key={it.id}) { row->
                 val song=row.queue.ids.getOrNull(row.queue.current)?.let(index.byId::get)
@@ -178,6 +179,9 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
                 ItemRow(I.Tune,"Playlists por regras"){vm.go("smartlists")}
                 ItemRow(I.LibraryMusic,"Gerenciar biblioteca","Backup, edições e duplicatas"){vm.go("manageLibrary")}
                 ItemRow(I.Download,"Downloads","Fila e Modo Viagem 2.0"){vm.go("downloads")}
+            }
+            if(isTv)item {
+                ItemRow(I.Speaker,"Áudio e filas"){vm.go("sound")}
             }
             item { ItemRow(I.CloudSync,"Conta Ouvira","Acesso separado do Google Drive"){vm.go("account")} }
         }

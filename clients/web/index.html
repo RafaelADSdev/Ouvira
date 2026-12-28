@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101016">
-  <title>Ouvira Web 0.5.0 · Player e biblioteca local</title>
+  <title>Ouvira Web 0.6.0 · Player e biblioteca local</title>
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles/ouvira.css">
@@ -39,7 +39,7 @@
         </div>
         <div>
           <div class="brand-name">Ouvira</div>
-          <div class="brand-sub">Web 0.5.0 · Local</div>
+          <div class="brand-sub">Web 0.6.0 · Local</div>
         </div>
       </div>
 
@@ -75,8 +75,11 @@
           <span class="nav-badge" id="badge-listening">Desativada</span>
         </button>
         <button type="button" class="nav-btn" data-nav="queue">
-          <span class="nav-left">Fila atual</span>
+          <span class="nav-left">Filas de reprodução</span>
           <span class="nav-badge" id="badge-queue">0</span>
+        </button>
+        <button type="button" class="nav-btn" data-nav="audio">
+          <span class="nav-left">Central de áudio</span>
         </button>
         <button type="button" class="nav-btn" data-nav="sessions">
           <span class="nav-left">Sessões e retomada</span>
@@ -248,6 +251,7 @@
         <div id="rail-eq" hidden style="margin-top:10px;display:flex;flex-direction:column;gap:10px">
           <select id="eq-preset" class="select-input" aria-label="Estilo do equalizador"></select>
           <div class="eq-grid" id="eq-sliders"></div>
+          <button type="button" class="btn btn-sm" data-nav="audio">Abrir central de áudio</button>
         </div>
 
         <div id="rail-stats" hidden style="margin-top:10px">
@@ -269,6 +273,22 @@
   </div>
 
   <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+  <dialog id="named-queue-dialog" class="library-editor" aria-labelledby="named-queue-dialog-title">
+    <form class="audio-card">
+      <h2 id="named-queue-dialog-title">Fila nomeada</h2>
+      <p class="sync-note"></p>
+      <div class="audio-field">
+        <label for="named-queue-name">Nome da fila</label>
+        <input id="named-queue-name" class="text-input" type="text" maxlength="64" required>
+      </div>
+      <div role="alert" class="sync-note"></div>
+      <div class="action-row">
+        <button type="button" class="btn" data-cancel>Cancelar</button>
+        <button type="submit" class="btn btn-primary">Salvar fila</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="library-track-editor" class="library-editor" aria-labelledby="library-editor-title">
     <form>

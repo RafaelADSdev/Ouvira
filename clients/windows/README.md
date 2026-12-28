@@ -1,4 +1,12 @@
-# Ouvira Windows (0.5.0)
+# Ouvira Windows (0.6.0)
+
+Em **Áudio e filas**, cada visitante, conta sem perfil e perfil pessoal tem seus próprios ajustes de som e filas locais.
+
+- **Volume uniforme.** Vem desligado. Quando ligado, o Ouvira analisa até os primeiros 45 segundos de áudio decodificado, desconsidera blocos quase silenciosos e aplica ao player a atenuação necessária para aproximar a faixa de −18 dBFS RMS. Na primeira abertura, o início aguarda a análise por até seis segundos. O resultado fica em memória e é reutilizado enquanto o arquivo corresponder à versão analisada. Faixas mais baixas mantêm o volume escolhido no aplicativo. O recurso não altera o volume do Windows nem os arquivos.
+- **Equalizador por saída.** Crie um perfil de som e ajuste graves, médios e agudos entre −9 e +9 dB. Use **Vincular à saída atual** para ativar o perfil automaticamente naquela saída padrão de multimídia do Windows. Em **Seleção do perfil**, escolha **Manual** para manter o perfil quando a saída mudar ou quando o Windows não conseguir identificá-la.
+- **Reprodução com EQ.** A Media Foundation decodifica o áudio e o Ouvira aplica os filtros ao PCM antes de enviá-lo ao WASAPI em modo compartilhado, com margem de sinal para os reforços. O equalizador trabalha com fontes mono e estéreo. Se o formato, o decodificador ou a saída não aceitar esse caminho, o Ouvira retoma a posição pelo player padrão do WPF, sem EQ, e informa a condição na central. O volume uniforme continua disponível quando a análise do arquivo funciona.
+- **Filas salvas.** Salve a fila atual com um nome ou crie uma fila vazia para montar outra. Ao abrir uma fila salva, o Ouvira registra o ponto da fila anterior e abre a escolhida em pausa. Ordem, ocorrências repetidas como `A, B, A`, posição, repetição, ordem aleatória e exigência de cópias offline são preservadas. A restauração confere todas as faixas e o escopo antes da troca. Renomear mantém o conteúdo. Excluir uma fila ativa mantém a reprodução na fila sem nome.
+- **Dados locais.** As filas e os ajustes ficam em `%LOCALAPPDATA%\Ouvira\queues-*.json` e `%LOCALAPPDATA%\Ouvira\audio-*.json`. A fila anterior de `windows-state.json` passa para o visitante. As sessões e o backup portátil da Central de biblioteca continuam disponíveis.
 
 - **Central de biblioteca → Faixas.** Busque uma música e corrija título, artista e álbum ou volte aos valores originais. Escolha uma capa PNG ou JPEG de até 5 MiB e 4096 × 4096 pixels, ou remova a capa personalizada. As imagens são redimensionadas e copiadas para os dados locais do Ouvira. O editor preserva os arquivos de áudio e imagem selecionados.
 - **Central de biblioteca → Backup.** Exporte manualmente um JSON portátil com os metadados, as favoritas, as edições, as playlists materializadas e as sessões salvas. O formato segue o [contrato da biblioteca 0.5.0](../../docs/contrato-0.5.0.md). A prévia mostra ausências, ambiguidades, conflitos e coleções incompletas. Ao confirmar, o app confere novamente o perfil e as correspondências, mantém as edições e favoritas existentes e preserva a fila atual. Se uma coleção for restaurada, abra-a na aba **Coleções**. Sessões guardam a ocorrência e o ponto de retomada. Arquivos de áudio, capas, caminhos e dados de conta ficam fora do JSON. O backup anterior de playlists continua em **Integrações e busca**.
@@ -39,7 +47,7 @@ Aplicativo desktop nativo para Windows (WPF / `.NET 10`, zero dependências NuGe
 
 ```powershell
 # Compilar solução completa (Core + App WPF + Testes)
-dotnet build clients/windows/Ouvira.Windows.sln -c Release --no-restore
+dotnet build clients/windows/Ouvira.Windows.sln -c Release --no-restore -m:1
 
 # Rodar suíte de testes automatizados (Core + HTTP local)
 dotnet run --project clients/windows/Ouvira.Windows.Tests -c Release --no-build

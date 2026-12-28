@@ -54,6 +54,7 @@ import androidx.media3.common.MediaItem
                         ItemRow(I.PlaylistAdd,"Importar playlists"){vm.go("imports")}
                         ItemRow(I.Celebration,"Festa local"){vm.go("party")}
                         ItemRow(I.Devices,"Ouvira Connect"){vm.go("connect")}
+                        ItemRow(I.Speaker,"Áudio e filas"){vm.go("sound")}
                         ItemRow(I.Bookmarks,"Sessões salvas"){vm.go("sessions")}
                         ItemRow(I.FolderOpen,"Pastas e contas"){vm.go("sources")}
                         ItemRow(I.LibraryMusic,"Gerenciar biblioteca","Backup, edições e duplicatas"){vm.go("manageLibrary")}
@@ -179,10 +180,19 @@ import androidx.media3.common.MediaItem
         }
     }
 }
-@Composable private fun EqualizerPanel(vm:LibraryModel,o:Options){
+@Composable private fun EqualizerPanel(vm:LibraryModel,base:Options){
+    val owner=remember(vm){vm.app.profiles.active}
+    val selection by owner.sound.state.collectAsStateWithLifecycle()
+    val expected=selection
+    val o=expected.options(base)
+    fun update(change:(Options)->Options) {
+        if(owner===vm.app.profiles.active) owner.sound.equalize(expected,base,change) { vm.app.change(it) }
+    }
     val bands by vm.app.playback.bands.collectAsStateWithLifecycle()
     val range by vm.app.playback.range.collectAsStateWithLifecycle()
     SheetTitle("Equalizador")
+    if(expected.tuning!=null) Label(expected.target?.label.orEmpty(),14,lilac,
+        modifier=Modifier.padding(horizontal=20.dp),lines=2)
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=6.dp)) {
         OutlinedButton(onClick={expanded=true},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)) {
@@ -195,7 +205,7 @@ import androidx.media3.common.MediaItem
                 if(preset==EqPreset.ROCK) HorizontalDivider()
                 DropdownMenuItem(text={Text(preset.label)},onClick={
                     expanded=false
-                    vm.app.change { it.copy(eqPreset=preset) }
+                    update { it.copy(eqPreset=preset) }
                 },trailingIcon={if(preset==o.eqPreset) Icon(I.Check,null,tint=lilac)})
             }
         }
@@ -210,12 +220,13 @@ import androidx.media3.common.MediaItem
             Slider(value,{value=it},Modifier.weight(1f).semantics { contentDescription="$freq Hz" },
                 valueRange=range.first.toFloat()..range.last.toFloat(),onValueChangeFinished={
                     val gain=value.toInt()
-                    vm.app.change { old->old.adjustBand(bands,range,i,gain) }
+                    update { old->old.adjustBand(bands,range,i,gain) }
                 })
             Label("%.1f dB".format(value/100f),12,lilac,modifier=Modifier.width(66.dp),align=TextAlign.End)
         }
     }
-    TextButton({vm.app.change { it.copy(eqPreset=EqPreset.FLAT) }},Modifier.padding(start=15.dp)){Text("Restaurar padrão")}
+    TextButton({update { it.copy(eqPreset=EqPreset.FLAT) }},Modifier.padding(start=15.dp)){Text("Restaurar padrão")}
+    if(vm.stack.lastOrNull()!="sound")ItemRow(I.Speaker,"Áudio e filas","Configurar por saída"){vm.go("sound")}
 }
 @Composable private fun Lyrics(vm:LibraryModel,s:Song){
     val actions=LocalActions.current

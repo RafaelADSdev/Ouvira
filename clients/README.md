@@ -1,4 +1,6 @@
-# Ouvira 0.5.0 — Clientes Web, Windows e Connect Local (`clients/`)
+# Ouvira 0.6.0 — Clientes Web, Windows e Connect Local (`clients/`)
+
+Veja [Áudio e filas](../docs/piloto-0.6.0.md) para configurar o som e retomar uma fila pelo nome.
 
 Consulte o [guia da biblioteca portátil](../docs/piloto-0.5.0.md) para transferir playlists, favoritas, sessões e correções entre perfis e aparelhos. O JSON não inclui arquivos de música nem imagens.
 

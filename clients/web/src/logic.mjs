@@ -113,6 +113,7 @@ export class QueueEngine {
     this.shuffle = Boolean(initial.shuffle);
     this.shuffleOrder = Array.isArray(initial.shuffleOrder) ? [...initial.shuffleOrder] : [];
     this.repeat = ['off', 'all', 'one'].includes(initial.repeat) ? initial.repeat : 'off';
+    this.offlineOnly = initial.offlineOnly === true;
     this.savedSessions = Array.isArray(initial.savedSessions) ? [...initial.savedSessions] : [];
     this.temporaryPlayback = null;
     this._occCounter = this.queue.length;
@@ -123,11 +124,12 @@ export class QueueEngine {
     return this.queue[this.currentIndex];
   }
 
-  setQueue(tracks, startIndex = 0, { saveCurrentLabel = null } = {}) {
+  setQueue(tracks, startIndex = 0, { saveCurrentLabel = null, offlineOnly = false } = {}) {
     if (saveCurrentLabel && this.queue.length > 0) {
       this.saveSnapshot(saveCurrentLabel);
     }
     this.temporaryPlayback = null;
+    this.offlineOnly = offlineOnly;
     this.queue = tracks.map((t) => {
       this._occCounter += 1;
       return {
@@ -318,6 +320,7 @@ export class QueueEngine {
       shuffle: this.shuffle,
       shuffleOrder: [...this.shuffleOrder],
       repeat: this.repeat,
+      offlineOnly: this.offlineOnly,
     };
     this.savedSessions.unshift(snapshot);
     if (this.savedSessions.length > 12) this.savedSessions.length = 12;
@@ -337,6 +340,7 @@ export class QueueEngine {
     this.shuffle = Boolean(snap.shuffle);
     this.shuffleOrder = Array.isArray(snap.shuffleOrder) ? [...snap.shuffleOrder] : [];
     this.repeat = snap.repeat || 'off';
+    this.offlineOnly = snap.offlineOnly === true;
     this.queueVersion += 1;
     return snap;
   }
@@ -358,6 +362,7 @@ export class QueueEngine {
       shuffle: this.shuffle,
       shuffleOrder: [...this.shuffleOrder],
       repeat: this.repeat,
+      offlineOnly: this.offlineOnly,
       savedSessions: this.savedSessions.slice(0, 8),
       savedAt: Date.now(),
     };

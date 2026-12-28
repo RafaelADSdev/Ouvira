@@ -767,6 +767,88 @@ svg {
   accent-color: var(--primary);
 }
 
+.audio-center {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  max-width: 680px;
+}
+
+.audio-card,
+.audio-field,
+.named-queues {
+  display: grid;
+  gap: 10px;
+}
+
+.audio-card h2,
+.named-queues h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.audio-field > label {
+  font-weight: 750;
+}
+
+.audio-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+
+.audio-check input {
+  accent-color: var(--primary);
+}
+
+.audio-card :is(p, [role="alert"]):empty {
+  display: none;
+}
+
+.audio-field .select-input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.named-queues {
+  margin-bottom: 16px;
+}
+
+.named-queue-head,
+.named-queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.named-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.named-queue-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.queue-track-select {
+  padding: 4px 0;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.queue-track-select span {
+  display: block;
+}
+
 /* ===== Connect ===== */
 .connect-grid {
   display: grid;

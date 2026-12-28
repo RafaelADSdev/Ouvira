@@ -24,6 +24,7 @@ class ProfileLibrary(private val app:Ouvira,val id:String) {
     }
     val options by lazy { app.settings(prefix).stateIn(owner,SharingStarted.Eagerly,Options()) }
     val playback=PlaybackState()
+    internal val sound by lazy { OutputSettings(app,id) }
     internal val privacy by lazy { ListeningPrivacy(this,app) }
     var finalWrites:Job?=null
     internal fun startTravel() = app.watchTravel(this,owner)

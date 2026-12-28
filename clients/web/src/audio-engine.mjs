@@ -6,6 +6,8 @@
  * - Gerador local de WAV PCM sintetizado (zero áudio de terceiros) para validação imediata sem MP3 externos.
  */
 
+import { TrackLeveler } from './track-level.mjs';
+
 export const EQ_BANDS = [60, 230, 910, 3600, 14000];
 
 export const EQ_PRESETS = Object.freeze({
@@ -67,7 +69,7 @@ export function synthesizeDemoWavBlob({ frequencies = [261.63, 329.63, 392.0, 52
 }
 
 export class AudioEngine {
-  constructor({ onTimeUpdate, onEnded, onPlayState, onMetadata, onError, onSeeking, onSeeked, onBuffering } = {}) {
+  constructor({ onTimeUpdate, onEnded, onPlayState, onMetadata, onError, onSeeking, onSeeked, onBuffering, onLevel } = {}) {
     this.audio = new Audio();
     this.audio.preload = 'metadata';
     this.audio.crossOrigin = 'anonymous';
@@ -76,6 +78,8 @@ export class AudioEngine {
     this.filters = [];
     this.eqGains = [0, 0, 0, 0, 0];
     this.awaitingInteraction = false;
+    this.leveler = new TrackLeveler(onLevel);
+    this.outputId = '';
 
     this.callbacks = { onTimeUpdate, onEnded, onPlayState, onMetadata, onError, onSeeking, onSeeked, onBuffering };
 
@@ -141,27 +145,48 @@ export class AudioEngine {
     if (this.audioCtx || typeof window === 'undefined') return;
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
+    let context;
     try {
-      this.audioCtx = new Ctx();
-      const source = this.audioCtx.createMediaElementSource(this.audio);
-      this.filters = EQ_BANDS.map((freq, idx) => {
-        const biquad = this.audioCtx.createBiquadFilter();
+      context = new Ctx();
+      const level = context.createGain();
+      const filters = EQ_BANDS.map((freq, idx) => {
+        const biquad = context.createBiquadFilter();
         biquad.type = idx === 0 ? 'lowshelf' : (idx === EQ_BANDS.length - 1 ? 'highshelf' : 'peaking');
         biquad.frequency.value = freq;
         biquad.Q.value = 1.1;
         biquad.gain.value = this.eqGains[idx] || 0;
         return biquad;
       });
-      let node = source;
-      for (const filter of this.filters) {
+      let node = level;
+      for (const filter of filters) {
         node.connect(filter);
         node = filter;
       }
-      node.connect(this.audioCtx.destination);
+      node.connect(context.destination);
+      context.createMediaElementSource(this.audio).connect(level);
+      this.audioCtx = context;
+      this.filters = filters;
+      this.leveler.connect(context, level);
     } catch {
-      this.audioCtx = null;
-      this.filters = [];
+      if (!this.audioCtx) context?.close().catch(() => {});
     }
+  }
+
+  get supportsWebAudio() {
+    return Boolean(globalThis.window?.AudioContext || globalThis.window?.webkitAudioContext);
+  }
+
+  get supportsOutputSelection() {
+    const Ctx = globalThis.window?.AudioContext || globalThis.window?.webkitAudioContext;
+    return typeof (this.audioCtx ?? Ctx?.prototype)?.setSinkId === 'function';
+  }
+
+  async setOutput(id) {
+    if (id === this.outputId) return;
+    this._ensureEqGraph();
+    if (!this.supportsOutputSelection || !this.audioCtx) throw new Error('O navegador não permite escolher a saída de áudio.');
+    await this.audioCtx.setSinkId(id);
+    this.outputId = id;
   }
 
   setEqGains(gains) {
@@ -171,8 +196,13 @@ export class AudioEngine {
     }
   }
 
+  setVolumeUniform(enabled) {
+    this.leveler.setEnabled(enabled);
+  }
+
   async loadBlobOrFile(blobOrFile, startPositionMs = 0) {
     this.cancelPendingSeek?.();
+    this.leveler.setSource(blobOrFile);
     if (this.currentUrl) {
       URL.revokeObjectURL(this.currentUrl);
       this.currentUrl = null;
@@ -207,6 +237,7 @@ export class AudioEngine {
   async play(canPlay = () => true) {
     if (!canPlay()) return { ok: false, status: 'aborted' };
     this._ensureEqGraph();
+    if (!this.audioCtx && this.leveler?.enabled) this.leveler.apply('unsupported', 1);
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       try {
         await this.audioCtx.resume();
@@ -250,6 +281,7 @@ export class AudioEngine {
    */
   clear() {
     this.cancelPendingSeek?.();
+    this.leveler.setSource(null);
     this.awaitingInteraction = false;
     try {
       this.audio.pause();

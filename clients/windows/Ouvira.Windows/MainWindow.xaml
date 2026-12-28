@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Ouvira.Windows"
-        Title="Ouvira · Windows 0.5.0"
+        Title="Ouvira · Windows 0.6.0"
         Width="1240" Height="780"
         MinWidth="960" MinHeight="640"
         WindowStartupLocation="CenterScreen"
@@ -32,7 +32,7 @@
           </Border>
           <StackPanel Margin="12,1,0,0" VerticalAlignment="Center">
             <TextBlock Text="Ouvira" FontSize="22" FontWeight="ExtraBold" Foreground="{DynamicResource TextMain}"/>
-            <TextBlock Text="Windows 0.5.0 · Local" FontSize="11.5" Foreground="{DynamicResource TextDim}"/>
+            <TextBlock Text="Windows 0.6.0 · Local" FontSize="11.5" Foreground="{DynamicResource TextDim}"/>
           </StackPanel>
         </StackPanel>
 
@@ -59,6 +59,7 @@
             <Button x:Name="NavFavorites" Content="Favoritas" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="favorites"/>
             <Button x:Name="NavLibraryCenter" Content="Central de biblioteca" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="library-center"/>
             <Button x:Name="NavDj" Content="Ouvira DJ" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="dj"/>
+            <Button x:Name="NavAudioQueues" Content="Áudio e filas" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="audio-queues"/>
             <Button x:Name="NavSmart" Content="Playlists por regras" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="smart"/>
             <Button x:Name="NavSources" Content="Fontes e nuvem" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="sources"/>
             <Button x:Name="NavDownloads" Content="Downloads e viagem" Style="{StaticResource OuviraButton}" HorizontalContentAlignment="Left" Margin="0,0,0,6" Click="Nav_Click" Tag="downloads"/>
@@ -792,7 +793,8 @@
       <local:DjPanel x:Name="DjView" Grid.Row="2" Visibility="Collapsed"/>
       <local:SmartPlaylistsPanel x:Name="SmartView" Grid.Row="2" Visibility="Collapsed"/>
       <local:LibraryCenterPanel x:Name="LibraryCenterView" Grid.Row="2" Visibility="Collapsed"/>
-      <TextBlock Grid.Row="3" x:Name="StatusFooter" Text="Pronto · Ouvira Windows 0.5.0" FontSize="12" Foreground="{DynamicResource TextDim}" Margin="4,10,0,0"/>
+      <local:AudioQueueCenterPanel x:Name="AudioQueueCenterView" Grid.Row="2" Visibility="Collapsed"/>
+      <TextBlock Grid.Row="3" x:Name="StatusFooter" Text="Pronto · Ouvira Windows 0.6.0" FontSize="12" Foreground="{DynamicResource TextDim}" Margin="4,10,0,0"/>
     </Grid>
 
     <!-- Painel Direito: Agora Tocando + Letras -->

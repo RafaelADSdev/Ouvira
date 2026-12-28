@@ -26,6 +26,7 @@ export function loadPrefs() {
     volume: 0.85,
     eqPreset: 'Padrão',
     eqGains: [0, 0, 0, 0, 0],
+    volumeUniform: false,
     crossfadeSec: 0,
     deviceName: 'Ouvira Web',
     connectBaseUrl: window.location.origin,

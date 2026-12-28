@@ -302,6 +302,30 @@ public sealed class PlayerQueueEngine
         SetSavedSessions(cp.SavedSessions);
     }
 
+    public QueueContents CaptureContents() => new(
+        _queue.Select(item => item.Clone()).ToArray(), CurrentIndex, PositionMs, Shuffle, _shuffleOrder.ToArray(), Repeat);
+
+    public void RestoreContents(QueueContents contents)
+    {
+        _queue.Clear();
+        _queue.AddRange(contents.Items.Select(item => item.Clone()));
+        _occCounter = Math.Max(_occCounter, _queue.Count);
+        CurrentIndex = _queue.Count == 0 ? -1 : Math.Clamp(contents.CurrentIndex, 0, _queue.Count - 1);
+        PositionMs = CurrentIndex < 0 ? 0 : Math.Max(0, contents.PositionMs);
+        Repeat = contents.Repeat is "off" or "all" or "one" ? contents.Repeat : "off";
+        Shuffle = contents.Shuffle;
+        _shuffleOrder.Clear();
+        if (Shuffle)
+        {
+            var ids = _queue.Select(item => item.OccurrenceId).ToHashSet(StringComparer.Ordinal);
+            if (contents.ShuffleOrder.Count == ids.Count && ids.SetEquals(contents.ShuffleOrder))
+                _shuffleOrder.AddRange(contents.ShuffleOrder);
+            else
+                RebuildShuffleOrder(Current?.OccurrenceId);
+        }
+        QueueVersion++;
+    }
+
     /// <summary>
     /// Restaura uma fila sincronizada somente com confirmação explícita e correspondência local completa.
     /// Dúvidas, ambiguidades ou itens indisponíveis nunca sobrescrevem nem apagam a fila atual.

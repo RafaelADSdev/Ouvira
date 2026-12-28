@@ -10,8 +10,6 @@ import {
 } from './logic.mjs';
 import {
   AudioEngine,
-  EQ_BANDS,
-  EQ_PRESETS,
   synthesizeDemoWavBlob,
 } from './audio-engine.mjs';
 import {
@@ -20,7 +18,6 @@ import {
   loadHostSessionMeta,
   loadPrefs,
   removeDirectoryHandle,
-  saveCheckpoint,
   saveDirectoryHandle,
   saveHostSessionMeta,
   savePrefs,
@@ -96,6 +93,9 @@ import { DjView } from './dj-view.mjs';
 import { applyDjPlayback, DjAudio, prepareDjPlayback, restoreBeforeDj } from './dj-playback.mjs';
 import { LibraryStore } from './library-store.mjs';
 import { LibraryView } from './library-view.mjs';
+import { AudioCenter } from './audio-center.mjs';
+import { NamedQueues, captureNamedQueue, prepareNamedPlayback } from './named-queues.mjs';
+import { NamedQueueView } from './named-queue-view.mjs';
 
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm']);
 const COVER_GRADIENTS = [
@@ -168,6 +168,8 @@ export class OuviraWebApp {
     });
     this.libraryStore = new LibraryStore({ snapshot: this.syncClient.getPublicSnapshot() });
     const savedSessions = this.libraryStore.loadNativeSessions(this.savedCheckpoint?.savedSessions);
+    this.namedQueues = new NamedQueues({ snapshot: this.syncClient.getPublicSnapshot(), legacy: this.savedCheckpoint });
+    this.savedCheckpoint = this.namedQueues.read().queues.find(({ id }) => id === this.namedQueues.activeId)?.checkpoint;
     this.queue = new QueueEngine({ ...this.savedCheckpoint, savedSessions });
     if (savedSessions.length) this.libraryStore.saveNativeSessions(savedSessions);
     this.syncBusy = false;
@@ -265,12 +267,18 @@ export class OuviraWebApp {
       onSeeking: (posMs) => this.listening.onSeekStart(posMs),
       onSeeked: (posMs) => this.listening.onSeekEnd(posMs),
       onBuffering: (isBuffering, posMs) => this.listening.onBuffering(isBuffering, posMs),
+      onLevel: () => this.audioCenter?.updateLevel(),
     });
 
     this.bindDom();
     this.libraryView = new LibraryView(this, escapeHtml);
+    this.namedQueueView = new NamedQueueView(this, escapeHtml);
+    this.audioCenter = new AudioCenter({
+      audio: this.audio, prefs: this.prefs, escape: escapeHtml,
+      token: this.namedQueues.token, navigate: (view) => this.navigateTo(view),
+      railPreset: this.el.eqPreset, railSliders: this.el.eqSliders,
+    });
     this.applyTheme(this.prefs.theme);
-    this.initEqUi();
     this.audio.setVolume(this.prefs.volume);
     this.el.volumeBar.value = String(Math.round(this.prefs.volume * 100));
     this.el.volumeLabel.textContent = `${Math.round(this.prefs.volume * 100)}%`;
@@ -360,6 +368,7 @@ export class OuviraWebApp {
     });
 
     window.addEventListener('pagehide', () => {
+      this.persistCheckpoint(true);
       this.listening?.flush();
       this.offlineDownloads?.revokeAllObjectUrls();
     });
@@ -368,6 +377,7 @@ export class OuviraWebApp {
         this.libraryStore.reload();
         this.refreshLibraryPresentation();
       }
+      if (event.key === this.namedQueues.token.key && this.activeView === 'queue') this.renderView();
     });
     window.addEventListener('beforeunload', () => {
       this.listening?.flush();
@@ -542,51 +552,6 @@ export class OuviraWebApp {
     document.documentElement.setAttribute('data-theme', valid);
     document.querySelectorAll('[data-theme-pick]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.themePick === valid));
-    });
-  }
-
-  initEqUi() {
-    this.el.eqPreset.innerHTML = Object.keys(EQ_PRESETS)
-      .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
-      .join('');
-    this.el.eqPreset.value = EQ_PRESETS[this.prefs.eqPreset] ? this.prefs.eqPreset : 'Padrão';
-    this.audio.setEqGains(this.prefs.eqGains);
-
-    this.el.eqPreset.addEventListener('change', () => {
-      const preset = this.el.eqPreset.value;
-      this.prefs.eqPreset = preset;
-      if (preset !== 'Personalizado' && EQ_PRESETS[preset]) {
-        this.prefs.eqGains = [...EQ_PRESETS[preset]];
-      }
-      this.audio.setEqGains(this.prefs.eqGains);
-      savePrefs(this.prefs);
-      this.renderEqSliders();
-    });
-    this.renderEqSliders();
-  }
-
-  renderEqSliders() {
-    const labels = ['60 Hz', '230 Hz', '910 Hz', '3,6 kHz', '14 kHz'];
-    this.el.eqSliders.innerHTML = EQ_BANDS.map((_, i) => {
-      const val = this.prefs.eqGains[i] || 0;
-      return `
-        <label class="eq-col">
-          <span>${val > 0 ? `+${val}` : val} dB</span>
-          <input type="range" min="-12" max="12" step="1" value="${val}" data-eq-idx="${i}">
-          <span>${labels[i]}</span>
-        </label>
-      `;
-    }).join('');
-    this.el.eqSliders.querySelectorAll('[data-eq-idx]').forEach((input) => {
-      input.addEventListener('input', () => {
-        const idx = Number(input.dataset.eqIdx);
-        this.prefs.eqGains[idx] = Number(input.value);
-        this.prefs.eqPreset = 'Personalizado';
-        this.el.eqPreset.value = 'Personalizado';
-        this.audio.setEqGains(this.prefs.eqGains);
-        savePrefs(this.prefs);
-        input.previousElementSibling.textContent = `${this.prefs.eqGains[idx] > 0 ? `+${this.prefs.eqGains[idx]}` : this.prefs.eqGains[idx]} dB`;
-      });
     });
   }
 
@@ -922,6 +887,7 @@ export class OuviraWebApp {
 
   checkResumeBanner() {
     const cp = this.savedCheckpoint;
+    this.el.resumeBanner.hidden = true;
     if (!cp || !cp.queue?.length) return;
     const item = cp.queue[cp.currentIndex] || cp.queue[0];
     if (!item) return;
@@ -1011,9 +977,10 @@ export class OuviraWebApp {
     if (silentIfMissing && this.queue.temporaryPlayback) return;
     const cp = this.savedCheckpoint;
     if (!cp?.queue?.length) return;
+    const token = this.namedQueues.token;
     const targetItem = cp.queue[cp.currentIndex] || cp.queue[0];
-    const hasFile = targetItem && (
-      this.byRecordingId.has(targetItem.recordingId)
+    const hasFile = targetItem && this.offlineDownloads.getScope().scopeId === token.scopeId && (
+      (!cp.offlineOnly && isLocalAuthorizedAudioSource(this.byRecordingId.get(targetItem.recordingId)))
       || this.offlineDownloads?.hasCopy(targetItem.recordingId)
     );
     if (!hasFile) {
@@ -1024,21 +991,101 @@ export class OuviraWebApp {
     }
     this.queue = new QueueEngine({ ...cp, savedSessions: this.queue.savedSessions });
     this.el.resumeBanner.hidden = true;
-    await this.loadCurrentTrack({ autoplay: false, startPositionMs: cp.positionMs || 0 });
+    const resumed = await this.loadCurrentTrack({ autoplay: false, startPositionMs: cp.positionMs || 0 });
+    if (!resumed.ok || token !== this.namedQueues.token) return;
     this.renderAll();
     this.toast(`Retomado em "${targetItem.title}" (${millisText(cp.positionMs || 0)}).`);
     this.pushConnectState(true);
   }
 
-  async loadCurrentTrack({ autoplay = false, startPositionMs = 0, djSource = null } = {}) {
+  async resolveNamedQueueSource(id, token, offlineOnly) {
+    const track = this.byRecordingId.get(id);
+    const file = track?.file;
+    if (!offlineOnly && file && isLocalAuthorizedAudioSource(track)) {
+      try {
+        await file.slice(0, 1).arrayBuffer();
+        return { blob: file, fromOffline: false };
+      } catch {
+        // Se o original saiu do disco, tenta a cópia gerenciada.
+      }
+    }
+    if (!this.offlineDownloads.hasCopy(id)) return null;
+    try {
+      const copy = await this.offlineDownloads.getPlayableBlob(id, { expectedScopeId: token.scopeId });
+      if (copy?.meta?.scopeId === token.scopeId && copy.meta.recordingId === id
+          && copy.meta.managed && isLocalAuthorizedAudioSource({ file: copy.blob })) {
+        return { blob: copy.blob, fromOffline: true };
+      }
+    } catch {
+      // A troca valida o escopo novamente antes de aplicar qualquer alteração.
+    }
+    return null;
+  }
+
+  captureActiveQueue() {
+    const position = this.audio.currentUrl && this.playbackOccurrence === this.queue.current
+      ? this.audio.positionMs : this.queue.positionMs;
+    return captureNamedQueue(this.queue, position);
+  }
+
+  resetQueuePlayback(nextQueue) {
+    this.listening.onPause(this.audio.positionMs);
+    this.playbackOccurrence = null;
+    this.queue = nextQueue;
+    this.currentPlaybackFromOffline = false;
+    this.currentPlaybackScopeId = null;
+    this.djLoadedOccurrence = null;
+    this.audio.clear();
+    if (navigator.mediaSession) navigator.mediaSession.metadata = null;
+  }
+
+  async switchNamedQueue(plan) {
+    const { token, target } = plan;
+    const queue = this.queue;
+    if (queue.temporaryPlayback) throw new Error('Volte à fila anterior antes de trocar as filas nomeadas.');
+    const isCurrent = () => this.namedQueues.token === token && this.queue === queue
+      && !queue.temporaryPlayback && this.activeView === 'queue'
+      && this.offlineDownloads.getScope().scopeId === token.scopeId;
+    const source = await prepareNamedPlayback(target.checkpoint, {
+      isCurrent,
+      resolve: (id) => this.resolveNamedQueueSource(id, token, target.checkpoint?.offlineOnly),
+      stillAvailable: (id, resolved) => {
+        if (!resolved) return false;
+        if (resolved.fromOffline) return this.offlineDownloads.hasCopy(id);
+        const track = this.byRecordingId.get(id);
+        return track?.file === resolved.blob && isLocalAuthorizedAudioSource(track);
+      },
+    });
+    if (!isCurrent()) throw new Error('A conta, o perfil ou a fila mudou durante a troca.');
+    const outgoing = this.captureActiveQueue();
+    const destination = this.namedQueues.commit(plan, outgoing);
+    this.savedCheckpoint = destination.checkpoint;
+    this.resetQueuePlayback(new QueueEngine({
+      ...destination.checkpoint,
+      queueVersion: queue.queueVersion + 1,
+      savedSessions: queue.savedSessions,
+    }));
+    this.el.resumeBanner.hidden = true;
+    if (source) {
+      await this.loadCurrentTrack({ startPositionMs: this.queue.positionMs, namedSource: source });
+    } else {
+      this.renderAll();
+    }
+    if (this.namedQueues.token === token && this.namedQueues.activeId === destination.id) this.pushConnectState(true);
+  }
+
+  async loadCurrentTrack({ autoplay = false, startPositionMs = 0, djSource = null, namedSource = null } = {}) {
+    const expectedQueue = this.queue;
+    const expectedScope = this.namedQueues?.token;
     const cur = this.queue.current;
+    const isCurrent = () => this.queue === expectedQueue && cur === this.queue.current && expectedScope === this.namedQueues?.token;
     if (!cur) {
       this.playbackStatus = 'idle';
       this.renderNowPlaying();
       return { ok: false, status: 'idle', message: 'Fila vazia.' };
     }
     const track = this.byRecordingId.get(cur.recordingId);
-    let playableBlob = track?.file || null;
+    let playableBlob = this.queue.offlineOnly ? null : (track?.file || null);
     let fromOffline = false;
     const expectedScopeId = this.offlineDownloads.getScope().scopeId;
     const dj = this.queue.temporaryPlayback;
@@ -1052,10 +1099,13 @@ export class OuviraWebApp {
       playableBlob = resolved?.blob;
       fromOffline = Boolean(resolved?.fromOffline);
       if (fromOffline && !this.offlineDownloads.hasCopy(cur.recordingId)) playableBlob = null;
+    } else if (namedSource) {
+      playableBlob = namedSource.blob;
+      fromOffline = namedSource.fromOffline;
     } else if (!playableBlob && this.offlineDownloads.hasCopy(cur.recordingId)) {
       try {
         const loaded = await this.offlineDownloads.getPlayableBlob(cur.recordingId, { expectedScopeId });
-        if (this.offlineDownloads.getScope().scopeId !== expectedScopeId || this.queue.current?.occurrenceId !== cur.occurrenceId) {
+        if (this.offlineDownloads.getScope().scopeId !== expectedScopeId || !isCurrent()) {
           return { ok: false, status: 'aborted', message: 'A faixa ou o escopo mudou durante o carregamento offline.' };
         }
         if (loaded?.blob) {
@@ -1067,7 +1117,9 @@ export class OuviraWebApp {
       }
     }
 
+    if (!isCurrent()) return { ok: false, status: 'aborted', message: 'A faixa ou o perfil mudou.' };
     if (!playableBlob) {
+      this.playbackOccurrence = null;
       this.audio.clear();
       this.currentPlaybackFromOffline = false;
       this.currentPlaybackScopeId = null;
@@ -1084,10 +1136,11 @@ export class OuviraWebApp {
     this.currentPlaybackFromOffline = fromOffline;
     this.currentPlaybackScopeId = fromOffline ? expectedScopeId : null;
     this.djLoadedOccurrence = dj ? cur : null;
+    this.playbackOccurrence = cur;
     const loading = this.audio.loadBlobOrFile(playableBlob, startPositionMs);
     const source = this.audio.currentUrl;
     await loading;
-    if (source !== this.audio.currentUrl || cur.occurrenceId !== this.queue.current?.occurrenceId ||
+    if (source !== this.audio.currentUrl || !isCurrent() ||
         (dj && (this.queue.temporaryPlayback !== dj || !this.djAudio.canAccess(dj.token))) ||
         (fromOffline && this.offlineDownloads.getScope().scopeId !== expectedScopeId)) {
       return { ok: false, status: 'aborted', message: 'A reprodução foi substituída.' };
@@ -1108,6 +1161,8 @@ export class OuviraWebApp {
   }
 
   async playCurrent() {
+    const expectedQueue = this.queue;
+    const expectedScope = this.namedQueues?.token;
     const cur = this.queue.current;
     if (!cur) {
       if (!this.queue.temporaryPlayback && this.library.length > 0) {
@@ -1117,15 +1172,16 @@ export class OuviraWebApp {
       return { ok: false, status: 'idle', message: 'Adicione músicas locais antes de reproduzir.' };
     }
     const dj = this.queue.temporaryPlayback;
-    if (!this.audio.currentUrl || (dj && this.djLoadedOccurrence !== cur)) {
+    if (!this.audio.currentUrl || this.playbackOccurrence !== cur || (dj && this.djLoadedOccurrence !== cur)) {
       return this.loadCurrentTrack({ autoplay: true, startPositionMs: this.queue.positionMs });
     }
     const expectedUrl = this.audio.currentUrl;
-    const djAudioIsCurrent = () => this.queue.temporaryPlayback === dj && this.queue.current === cur
-      && this.audio.currentUrl === expectedUrl && this.djAudio.canAccess(dj.token)
+    const isCurrent = () => this.queue === expectedQueue && this.queue.current === cur
+      && this.audio.currentUrl === expectedUrl && this.namedQueues?.token === expectedScope
+      && (!dj || (this.queue.temporaryPlayback === dj && this.djAudio.canAccess(dj.token)))
       && (!this.currentPlaybackFromOffline || this.offlineDownloads.hasCopy(cur.recordingId));
-    const res = await this.audio.play(dj ? djAudioIsCurrent : undefined);
-    if (dj && !djAudioIsCurrent()) return { ok: false, status: 'aborted' };
+    const res = await this.audio.play(isCurrent);
+    if (!isCurrent()) return { ok: false, status: 'aborted' };
     this.el.autoplayBanner.hidden = res.status !== 'awaiting_interaction';
     this.playbackStatus = res.status;
     this.renderNowPlaying();
@@ -1212,12 +1268,28 @@ export class OuviraWebApp {
 
   syncListeningScope() {
     const snap = this.syncClient.getPublicSnapshot();
+    const queueChanged = this.namedQueues.setScope(snap, () => this.persistCheckpoint(true));
     const djChanged = this.djStore.setScope(snap);
     const libraryChanged = this.libraryStore.setScope(snap);
+    const savedSessions = libraryChanged
+      ? this.libraryStore.loadNativeSessions(this.namedQueues.legacy?.savedSessions)
+      : this.queue.savedSessions;
     if (libraryChanged) this.libraryView.changeScope();
-    if ((djChanged || libraryChanged) && this.queue.temporaryPlayback) this.restoreDjQueue({ load: false });
+    if (queueChanged) {
+      this.namedQueueView.close();
+      this.savedCheckpoint = this.namedQueues.read().queues.find(({ id }) => id === this.namedQueues.activeId)?.checkpoint;
+      this.resetQueuePlayback(new QueueEngine({
+        ...this.savedCheckpoint,
+        queueVersion: this.queue.queueVersion + 1,
+        savedSessions,
+      }));
+      this.audioCenter.setScope(this.namedQueues.token);
+      this.checkResumeBanner();
+    } else if ((djChanged || libraryChanged) && this.queue.temporaryPlayback) {
+      this.restoreDjQueue({ load: false });
+    }
     if (libraryChanged) {
-      this.queue.savedSessions = this.libraryStore.loadNativeSessions(this.savedCheckpoint?.savedSessions);
+      this.queue.savedSessions = savedSessions;
       this.selectedGroup = null;
       if (this.activeView === 'library') {
         this.searchQuery = '';
@@ -1411,6 +1483,7 @@ export class OuviraWebApp {
   }
 
   handleTimeUpdate(posMs, durMs) {
+    if (!this.audio.currentUrl || !this.playbackOccurrence || this.queue.current !== this.playbackOccurrence) return;
     this.queue.positionMs = posMs;
     if (durMs > 0 && this.queue.current && !this.queue.current.durationMs) {
       this.queue.current.durationMs = durMs;
@@ -1428,7 +1501,7 @@ export class OuviraWebApp {
   }
 
   handleMetadata(durMs) {
-    if (durMs > 0 && this.queue.current) {
+    if (durMs > 0 && this.playbackOccurrence && this.queue.current === this.playbackOccurrence) {
       this.queue.current.durationMs = durMs;
       const track = this.byRecordingId.get(this.queue.current.recordingId);
       if (track) track.durationMs = durMs;
@@ -1470,12 +1543,14 @@ export class OuviraWebApp {
     const now = Date.now();
     if (!force && now - this.lastCheckpointSave < 1800) return;
     this.lastCheckpointSave = now;
-    const sessionsSaved = this.libraryStore.saveNativeSessions(this.queue.savedSessions);
-    if (this.queue.queue.length > 0) {
-      const cp = this.queue.toCheckpoint();
-      if (sessionsSaved || this.libraryStore.scope.kind !== 'guest') delete cp.savedSessions;
-      this.savedCheckpoint = cp;
-      saveCheckpoint(cp);
+    this.libraryStore.saveNativeSessions(this.queue.savedSessions);
+    this.savedCheckpoint = this.captureActiveQueue();
+    try {
+      if (!this.namedQueues.capture(this.savedCheckpoint)) throw new Error('A fila ativa foi excluída em outra aba.');
+      this.queueStorageFailed = false;
+    } catch (error) {
+      if (!this.queueStorageFailed) this.toast(error.message);
+      this.queueStorageFailed = true;
     }
   }
 
@@ -2079,6 +2154,13 @@ export class OuviraWebApp {
       return;
     }
 
+    if (this.activeView === 'audio') {
+      this.el.viewTitle.textContent = 'Central de áudio';
+      this.el.viewMeta.textContent = 'Ajustes de reprodução neste navegador';
+      this.audioCenter.render(this.el.viewContent);
+      return;
+    }
+
     if (this.activeView === 'sessions') {
       this.renderSessionsView();
       return;
@@ -2311,12 +2393,13 @@ export class OuviraWebApp {
   }
 
   renderQueueView() {
-    this.el.viewTitle.textContent = 'Fila atual';
+    this.el.viewTitle.textContent = 'Filas de reprodução';
     this.el.viewMeta.textContent = this.queue.temporaryPlayback
       ? `${this.queue.temporaryPlayback.label} · ${this.queue.queue.length} faixa(s) · Ouvira DJ`
-      : `${this.queue.queue.length} ocorrência(s) · versão v${this.queue.queueVersion} · suporta repetições A, B, A`;
+      : `${this.queue.queue.length} faixa(s) na fila atual`;
 
     const controls = `
+      ${this.namedQueueView.markup()}
       <div class="action-row" style="margin-bottom:12px">
         ${this.queue.temporaryPlayback
           ? '<button type="button" class="btn btn-sm btn-primary" id="btn-restore-dj-queue">Voltar à fila anterior</button>'
@@ -2338,15 +2421,15 @@ export class OuviraWebApp {
             ${this.queue.queue.map((item, idx) => `
               <li class="track-row ${item.occurrenceId === curOcc ? 'current' : ''}">
                 <span style="min-width:24px;color:var(--dim);font-variant-numeric:tabular-nums;font-weight:700">${idx + 1}</span>
-                <div class="track-info" data-sel-occ="${escapeHtml(item.occurrenceId)}">
-                  <div class="track-title">${escapeHtml(this.displayLibraryTrack(item).title)}</div>
-                  <div class="track-sub">${escapeHtml(this.displayLibraryTrack(item).artist)} · ID ocorrência: ${escapeHtml(item.occurrenceId.slice(0, 14))}</div>
-                </div>
+                <button type="button" class="track-info queue-track-select" data-sel-occ="${escapeHtml(item.occurrenceId)}" ${item.occurrenceId === curOcc ? 'aria-current="true"' : ''}>
+                  <span class="track-title">${escapeHtml(this.displayLibraryTrack(item).title)}</span>
+                  <span class="track-sub">${escapeHtml(this.displayLibraryTrack(item).artist)}</span>
+                </button>
                 <span class="track-time">${millisText(item.durationMs)}</span>
                 <div class="track-actions">
-                  <button type="button" class="btn btn-sm" data-move-up="${escapeHtml(item.occurrenceId)}" ${idx === 0 ? 'disabled' : ''}>↑</button>
-                  <button type="button" class="btn btn-sm" data-move-down="${escapeHtml(item.occurrenceId)}" ${idx === this.queue.queue.length - 1 ? 'disabled' : ''}>↓</button>
-                  <button type="button" class="btn btn-sm btn-danger" data-rem-occ="${escapeHtml(item.occurrenceId)}">Remover</button>
+                  <button type="button" class="btn btn-sm" data-move-up="${escapeHtml(item.occurrenceId)}" aria-label="Subir a faixa ${idx + 1}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                  <button type="button" class="btn btn-sm" data-move-down="${escapeHtml(item.occurrenceId)}" aria-label="Descer a faixa ${idx + 1}" ${idx === this.queue.queue.length - 1 ? 'disabled' : ''}>↓</button>
+                  <button type="button" class="btn btn-sm btn-danger" data-rem-occ="${escapeHtml(item.occurrenceId)}" aria-label="Remover a faixa ${idx + 1}">Remover</button>
                 </div>
               </li>
             `).join('')}
@@ -2355,6 +2438,7 @@ export class OuviraWebApp {
       `;
     }
 
+    this.namedQueueView.bind(this.el.viewContent);
     document.getElementById('btn-restore-dj-queue')?.addEventListener('click', () => this.restoreDjQueue());
     document.getElementById('btn-save-session')?.addEventListener('click', () => {
       if (!this.queue.queue.length) return this.toast('Fila vazia.');
@@ -2374,8 +2458,8 @@ export class OuviraWebApp {
       this.navigateTo('groups');
     });
     document.getElementById('btn-clear-queue')?.addEventListener('click', () => {
-      this.pauseCurrent();
       this.queue.setQueue([], -1);
+      this.resetQueuePlayback(this.queue);
       this.persistCheckpoint(true);
       this.renderAll();
       this.pushConnectState(true);
@@ -2405,8 +2489,14 @@ export class OuviraWebApp {
       });
     });
     this.el.viewContent.querySelectorAll('[data-rem-occ]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        const wasCurrent = this.queue.current?.occurrenceId === btn.dataset.remOcc;
+        const autoplay = this.playbackStatus === 'playing';
         this.queue.removeOccurrence(btn.dataset.remOcc);
+        if (wasCurrent) {
+          this.resetQueuePlayback(this.queue);
+          if (this.queue.current) await this.loadCurrentTrack({ autoplay });
+        }
         this.persistCheckpoint(true);
         this.renderAll();
         this.pushConnectState(true);
@@ -3022,7 +3112,7 @@ export class OuviraWebApp {
       b.setAttribute('aria-current', b.dataset.nav === view ? 'page' : 'false');
     });
     this.renderView();
-    if (view === 'library') this.el.viewTitle.focus();
+    if (['library', 'queue', 'audio'].includes(view)) this.el.viewTitle.focus();
     if (view === 'connect' && this.syncClient.isLinked) {
       this.cloudRemote.refreshDevices().catch(() => {});
       if (this.cloudRemote.selectedTargetId) {
@@ -6200,6 +6290,7 @@ export class OuviraWebApp {
         if (!track) return;
         this.queue.setQueue([this.trackToQueueItem(track)], 0, {
           saveCurrentLabel: this.queue.queue.length > 0 ? 'Antes de tocar cópia offline' : null,
+          offlineOnly: true,
         });
         await this.loadCurrentTrack({ autoplay: true });
         this.persistCheckpoint(true);

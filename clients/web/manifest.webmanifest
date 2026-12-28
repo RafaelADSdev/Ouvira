@@ -1,7 +1,7 @@
 {
   "name": "Ouvira Web",
   "short_name": "Ouvira",
-  "description": "Ouvira Web 0.5.0 com Central de biblioteca, Ouvira DJ e reprodução local",
+  "description": "Ouvira Web 0.6.0 com central de áudio, filas nomeadas, Central de biblioteca e Ouvira DJ",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#101016",

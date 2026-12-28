@@ -1,0 +1,124 @@
+<UserControl x:Class="Ouvira.Windows.AudioQueueCenterPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Language="pt-BR">
+  <UserControl.Resources>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Padding" Value="14"/>
+      <Setter Property="Margin" Value="0,0,0,10"/>
+    </Style>
+    <Style x:Key="Heading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+      <Setter Property="Margin" Value="0,0,0,8"/>
+    </Style>
+    <Style x:Key="Caption" TargetType="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextDim}"/>
+      <Setter Property="Margin" Value="0,0,0,8"/>
+    </Style>
+    <Style x:Key="CenterAction" TargetType="Button" BasedOn="{StaticResource OuviraButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+    <Style x:Key="CenterPrimary" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+    <Style x:Key="CenterDanger" TargetType="Button" BasedOn="{StaticResource DangerButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+    <Style x:Key="Band" TargetType="Slider">
+      <Setter Property="Minimum" Value="-9"/>
+      <Setter Property="Maximum" Value="9"/>
+      <Setter Property="TickFrequency" Value="1"/>
+      <Setter Property="IsSnapToTickEnabled" Value="True"/>
+      <Setter Property="SmallChange" Value="1"/>
+      <Setter Property="LargeChange" Value="3"/>
+      <Setter Property="Margin" Value="0,4,0,10"/>
+    </Style>
+  </UserControl.Resources>
+  <DockPanel>
+    <TextBlock x:Name="ScopeText" DockPanel.Dock="Top" Style="{StaticResource Caption}"/>
+    <TextBlock x:Name="Status" DockPanel.Dock="Bottom" Style="{StaticResource Caption}"
+               AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0"/>
+    <TabControl Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}">
+      <TabItem Header="Som">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8">
+          <StackPanel>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="Reprodução" Style="{StaticResource Heading}"/>
+                <TextBlock x:Name="OutputText" Style="{StaticResource Caption}"/>
+                <CheckBox x:Name="UniformVolume" Content="Volume uniforme"
+                          Foreground="{DynamicResource TextMain}" Margin="0,0,0,6"
+                          AutomationProperties.HelpText="Reduz faixas mais altas para aproximar o volume das músicas."/>
+                <TextBlock Text="Reduz o volume das faixas mais altas usando análise local." Style="{StaticResource Caption}"/>
+                <TextBlock Text="Seleção do perfil" Style="{StaticResource Caption}"/>
+                <ComboBox x:Name="ProfileMode" DisplayMemberPath="Label" MinHeight="30"
+                          Margin="0,0,0,8" AutomationProperties.Name="Seleção do perfil de som"/>
+                <TextBlock x:Name="ProcessingText" Style="{StaticResource Caption}"
+                           AutomationProperties.LiveSetting="Polite"/>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="Perfis de som" Style="{StaticResource Heading}"/>
+                <ComboBox x:Name="Profiles" DisplayMemberPath="Name" MinHeight="30"
+                          Margin="0,0,0,8" AutomationProperties.Name="Perfil de som para editar"/>
+                <TextBlock Text="Nome do perfil" Style="{StaticResource Caption}"/>
+                <TextBox x:Name="ProfileName" Style="{StaticResource OuviraInput}" MaxLength="80"
+                         Margin="0,0,0,10" AutomationProperties.Name="Nome do perfil de som"/>
+                <TextBlock Text="{Binding Value, ElementName=Bass, StringFormat='Graves · {0:+0;-0;0} dB'}" Foreground="{DynamicResource TextMain}"/>
+                <Slider x:Name="Bass" Style="{StaticResource Band}" AutomationProperties.Name="Graves, ganho em decibéis"/>
+                <TextBlock Text="{Binding Value, ElementName=Mid, StringFormat='Médios · {0:+0;-0;0} dB'}" Foreground="{DynamicResource TextMain}"/>
+                <Slider x:Name="Mid" Style="{StaticResource Band}" AutomationProperties.Name="Médios, ganho em decibéis"/>
+                <TextBlock Text="{Binding Value, ElementName=Treble, StringFormat='Agudos · {0:+0;-0;0} dB'}" Foreground="{DynamicResource TextMain}"/>
+                <Slider x:Name="Treble" Style="{StaticResource Band}" AutomationProperties.Name="Agudos, ganho em decibéis"/>
+                <WrapPanel>
+                  <Button x:Name="SaveProfile" Content="Salvar perfil" Style="{StaticResource CenterPrimary}"/>
+                  <Button x:Name="NewProfile" Content="Novo perfil" Style="{StaticResource CenterAction}"/>
+                  <Button x:Name="DeleteProfile" Content="Excluir perfil" Style="{StaticResource CenterDanger}"/>
+                </WrapPanel>
+                <WrapPanel>
+                  <Button x:Name="BindOutput" Content="Vincular à saída atual" Style="{StaticResource CenterAction}"/>
+                  <Button x:Name="UnbindOutput" Content="Remover vínculo" Style="{StaticResource CenterAction}"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+      <TabItem Header="Filas salvas">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8">
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock x:Name="ActiveQueue" Style="{StaticResource Heading}" TextWrapping="Wrap"/>
+              <TextBlock x:Name="QueueResume" Style="{StaticResource Caption}"/>
+              <ListBox x:Name="Queues" DisplayMemberPath="Label" Height="150"
+                       Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}"
+                       Foreground="{DynamicResource TextMain}" AutomationProperties.Name="Filas salvas e fila sem nome"
+                       Margin="0,0,0,10"/>
+              <WrapPanel>
+                <Button x:Name="OpenQueue" Content="Abrir fila selecionada" Style="{StaticResource CenterPrimary}"/>
+                <Button x:Name="SeeCurrentQueue" Content="Ver fila atual" Style="{StaticResource CenterAction}"/>
+              </WrapPanel>
+              <TextBlock Text="Nome da fila" Style="{StaticResource Caption}"/>
+              <TextBox x:Name="QueueName" Style="{StaticResource OuviraInput}" MaxLength="80"
+                       Margin="0,0,0,10" AutomationProperties.Name="Nome da fila"/>
+              <WrapPanel>
+                <Button x:Name="SaveAsQueue" Content="Salvar fila atual como nova" Style="{StaticResource CenterAction}"/>
+                <Button x:Name="CreateEmptyQueue" Content="Criar fila vazia" Style="{StaticResource CenterAction}"/>
+                <Button x:Name="RenameQueue" Content="Renomear" Style="{StaticResource CenterAction}"/>
+                <Button x:Name="DeleteQueue" Content="Excluir fila" Style="{StaticResource CenterDanger}"/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</UserControl>

@@ -75,12 +75,13 @@ import kotlinx.coroutines.flow.first
     Heading("Reprodução")
     ItemRow(I.CloudOff,"Quando faltar sinal",ruleName(o.offline)){vm.show("offline")}
     ItemRow(I.Bedtime,"Temporizador"){vm.show("timer")}
+    ItemRow(I.Speaker,"Áudio e filas","Volume uniforme e ajustes por saída"){vm.go("sound")}
     ItemRow(I.Tune,"Equalizador"){vm.show("eq")}
     var value by remember {mutableFloatStateOf(o.fade.toFloat())}
     Label("Transição entre faixas • "+if(value<1)"Desligada" else "${value.toInt()} s",16,weight=FontWeight.Bold,modifier=Modifier.padding(start=20.dp,top=16.dp))
     Slider(value,{value=it},Modifier.padding(horizontal=20.dp).semantics {contentDescription="Duração do crossfade"},
         valueRange=0f..12f,steps=11,onValueChangeFinished={app.change {it.copy(fade=value.toInt())}})
-    Label("Ouvira  0.1.0  •  Teste privado",12,muted,modifier=Modifier.padding(20.dp))
+    Label("Ouvira  ${BuildConfig.VERSION_NAME}  •  Teste privado",12,muted,modifier=Modifier.padding(20.dp))
 }
 fun skinName(s:Skin)=listOf("Escuro","Claro","Preto AMOLED","Seguir o sistema")[s.ordinal]
 fun ruleName(s:OfflineRule)=listOf("Pular automaticamente","Pular e recuperar depois","Aguardar a conexão")[s.ordinal]

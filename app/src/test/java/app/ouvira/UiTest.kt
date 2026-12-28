@@ -208,6 +208,36 @@ class UiTest {
         compose.onNodeWithContentDescription("Drive").assertDoesNotExist()
     }
 
+    @Test fun soundScreenKeepsTheGeneralEqWhenChangingAnOutput() {
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val store=vm.app.profiles.active.sound
+        val original=vm.app.options.value.eqPreset
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Áudio e filas").performScrollTo().performClick()
+        compose.onNodeWithText("Automático").performClick()
+        compose.onNodeWithText("Fones").performClick()
+        compose.onNodeWithText("Por álbum").performScrollTo().performClick()
+        Assert.assertEquals(LevelMode.ALBUM,store.state.value.mode)
+        compose.onNodeWithText("Equalizador").performScrollTo().performClick()
+        compose.onAllNodesWithText(original.label).onLast().performClick()
+        compose.onNodeWithText("Jazz").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.waitForIdle()
+        Assert.assertEquals(EqPreset.JAZZ,store.state.value.tuning?.preset)
+        Assert.assertEquals(original,vm.app.options.value.eqPreset)
+        compose.runOnIdle { store.select(null,vm.app.options.value) }
+        Assert.assertNull(store.state.value.tuning)
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    fun televisionReachesSoundSettingsWithTheAutomaticOptionFocused() {
+        compose.onNodeWithText("Perfis").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Áudio e filas"))
+        compose.onNodeWithText("Áudio e filas").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Automático").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Minhas filas").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Criar a partir da fila em uso").assertIsDisplayed()
+    }
+
     @Test fun equalizerSelection() {
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
         compose.runOnIdle {

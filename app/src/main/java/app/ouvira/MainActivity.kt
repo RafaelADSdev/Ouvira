@@ -371,6 +371,8 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                         when(page.substringBefore('|')) {
                                             "home"->if(isTelevision()) TelevisionLibrary(vm,rows) else LibraryScreen(vm,o,rows)
                                             "sessions"->SessionsScreen(vm)
+                                            "sound"->SoundScreen(vm)
+                                            "multiQueue"->MultiQueueScreen(vm,vm::back)
                                             "profiles"->ProfileScreen(vm)
                                             "family"->FamilyScreen(vm,vm::back)
                                             "account"->AccountScreen(vm,vm::back){vm.go("sync")}

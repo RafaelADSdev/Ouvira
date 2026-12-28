@@ -26,6 +26,8 @@ class PlaybackState {
     val timer=MutableStateFlow(0L)
     val bands=MutableStateFlow<List<Int>>(emptyList())
     val range=MutableStateFlow(-1500..1500)
+    internal val levelTags=MutableStateFlow(LevelTags())
+    internal var loadNamedQueue: ((Checkpoint?, NamedQueue, List<MediaItem>) -> Unit)? = null
     val notice=MutableStateFlow("")
     val current=MutableStateFlow("")
     val playing=MutableStateFlow(false)
@@ -53,13 +55,24 @@ class MusicService:MediaLibraryService(),Player.Listener {
     private var measuredGeneration=-1L
     private var requestedVolume=1f
     private val cappedVolume get()=minOf(requestedVolume,FamilyGate.volumeLimit(app,profile.id))
+    private val output by lazy { PlayerOutput(this) }
+    private var lastRouteRead=0L
+    private var overlapTags=LevelTags()
+    private var excerptTags=LevelTags()
     private var blend=0f
     private fun applyVolume() {
         val level=cappedVolume
-        val lead=level*(1f-blend)
+        val mode=profile.sound.state.value.mode
+        val lead=mixLevel(level,state.levelTags.value.gain(mode),1f-blend)
         if(main.volume!=lead)main.volume=lead
-        overlap?.let { if(it.volume!=level*blend)it.volume=level*blend }
-        excerptPlayer?.let { if(it.volume!=level)it.volume=level }
+        overlap?.let {
+            val next=mixLevel(level,overlapTags.gain(mode),blend)
+            if(it.volume!=next)it.volume=next
+        }
+        excerptPlayer?.let {
+            val excerpt=mixLevel(level,excerptTags.gain(mode))
+            if(it.volume!=excerpt)it.volume=excerpt
+        }
     }
     private fun canResume():Boolean {
         if(!FamilyGate.isProtected(app,profile.id))return true
@@ -122,7 +135,8 @@ class MusicService:MediaLibraryService(),Player.Listener {
             override fun pause(){ cancelWait(); super.pause() }
             override fun stop(){ cancelWait(); super.stop() }
             override fun setPlayWhenReady(value:Boolean){ if(!value) cancelWait();if(!value || canResume())super.setPlayWhenReady(value) }
-            override fun setVolume(volume:Float){ requestedVolume=volume.coerceIn(0f,1f);applyVolume() }
+            override fun getVolume()=cappedVolume
+            override fun setVolume(volume:Float){ if(volume.isFinite()){requestedVolume=volume.coerceIn(0f,1f);applyVolume()} }
             override fun play(){ waiting=false; if(canResume())super.play() }
         }
         val activity=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
@@ -132,6 +146,23 @@ class MusicService:MediaLibraryService(),Player.Listener {
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV,true)
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT,true)
             }).build()
+        // The in-process player can acknowledge the new timeline synchronously.
+        // A controller's optimistic timeline is not proof that a queue was accepted.
+        state.loadNamedQueue={ previous,target,items ->
+            val actual=main.captureQueue()
+            if(app.profiles.active!==profile || app.profiles.work.isLocked ||
+                actual?.ids!=previous?.ids || actual?.current!=previous?.current ||
+                actual?.localOnlyIds!=previous?.localOnlyIds)
+                throw MultiQueueRefusal("A reprodução mudou. Confira a fila e tente de novo.")
+            forwarding.pause()
+            endFade()
+            forwarding.setMediaItems(items,target.queue.current,target.queue.position)
+            forwarding.repeatMode=target.queue.repeat
+            forwarding.shuffleModeEnabled=target.queue.shuffle
+            forwarding.prepare()
+            check(main.mediaItemCount==items.size && main.currentMediaItemIndex==target.queue.current &&
+                main.currentMediaItem?.requestMetadata?.extras?.getString(MULTI_QUEUE_OWNER)==target.id)
+        }
         profile.finalWrites=app.scope.launch {
             var previous:Checkpoint?=null
             for(q in checkpoints) {
@@ -174,18 +205,23 @@ class MusicService:MediaLibraryService(),Player.Listener {
         owner.launch { app.dao.lists().distinctUntilChanged().drop(1).collect { catalog.refresh(library,CarChange.PLAYLISTS) } }
         owner.launch { app.options.map { it.car }.distinctUntilChanged().drop(1).collect { catalog.refresh(library,CarChange.TABS) } }
         owner.launch { app.options.collect { applyEq(); widget() } }
+        owner.launch { profile.sound.state.collect { applyEq(); applyVolume() } }
         owner.launch {
             state.excerpt.collectLatest { request ->
                 val song=request?.song ?: return@collectLatest
                 if(!app.permits(song))return@collectLatest
                 main.pause()
                 val player=newPlayer(false)
+                excerptTags=LevelTags()
                 excerptPlayer=player
                 player.volume=cappedVolume
                 try {
                     player.setAudioAttributes(AudioAttributes.DEFAULT,true)
                     player.setHandleAudioBecomingNoisy(true)
                     player.addListener(object:Player.Listener {
+                        override fun onTracksChanged(tracks:Tracks) {
+                            if(player===excerptPlayer) { excerptTags=readLevelTags(tracks);applyVolume() }
+                        }
                         override fun onPlayerError(error:PlaybackException){
                             app.notices.tryEmit("Trecho indisponível. Confira o arquivo ou a conexão.")
                         }
@@ -201,11 +237,12 @@ class MusicService:MediaLibraryService(),Player.Listener {
             }
         }
     }
-    private fun newPlayer(primary:Boolean)=ExoPlayer.Builder(this)
+    private fun newPlayer(primary:Boolean)=(if(primary) ExoPlayer.Builder(this,output) else ExoPlayer.Builder(this))
         .setMediaSourceFactory(DefaultMediaSourceFactory(factory)).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT,primary)
             setHandleAudioBecomingNoisy(primary)
             if(primary) setWakeMode(C.WAKE_MODE_NETWORK)
+            else if(main.audioSessionId>0) setAudioSessionId(main.audioSessionId)
         }
 
     // Media3 binds a platform MediaBrowser with an anonymous placeholder first.
@@ -248,7 +285,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
     private fun applyEq(){
         val effect=eq ?: return
         runCatching {
-            val levels=app.options.value.eqLevels(state.bands.value,state.range.value)
+            val levels=profile.sound.state.value.options(app.options.value).eqLevels(state.bands.value,state.range.value)
             levels.forEachIndexed { i,level-> effect.setBandLevel(i.toShort(),level.toShort()) }
             effect.enabled=levels.any { it!=0 }
         }.onFailure { releaseEq() }
@@ -273,6 +310,8 @@ class MusicService:MediaLibraryService(),Player.Listener {
         }
     }
     override fun onTracksChanged(tracks:Tracks) {
+        state.levelTags.value=readLevelTags(tracks)
+        applyVolume()
         val id=current
         if(id.isBlank()) return
         // Read the selected stream directly. The queue already contains placeholder labels.
@@ -302,6 +341,13 @@ class MusicService:MediaLibraryService(),Player.Listener {
         val preview=overlap
         val elapsed=if(preview!=null && reason==Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && overlapId==current)
             preview.currentPosition else 0L
+        // A prepared overlap may have its tags before Media3 reports the new main tracks.
+        state.levelTags.value=when {
+            elapsed>0 -> overlapTags
+            // A repeat can keep the same track selection without another onTracksChanged.
+            reason==Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> state.levelTags.value
+            else -> readLevelTags(main.currentTracks)
+        }
         endFade()
         if(elapsed>0) main.seekTo(elapsed)
         if(main.isPlaying) onIsPlayingChanged(true)
@@ -361,6 +407,11 @@ class MusicService:MediaLibraryService(),Player.Listener {
         }
     }
     private fun tick(){
+        val elapsed=android.os.SystemClock.elapsedRealtime()
+        if(main.isPlaying && elapsed-lastRouteRead>=500) {
+            lastRouteRead=elapsed
+            profile.sound.route(output.current())
+        }
         applyVolume()
         if(FamilyGate.isProtected(app,profile.id)) {
             if(current.isNotEmpty() && !canResume()) { cancelWait(); main.pause(); endFade() }
@@ -395,7 +446,16 @@ class MusicService:MediaLibraryService(),Player.Listener {
         if(overlapId!=item.mediaId) {
             endFade()
             overlapId=item.mediaId
-            overlap=newPlayer(false).apply { volume=0f;setMediaItem(item);prepare() }
+            val next=newPlayer(false)
+            overlap=next
+            next.volume=0f
+            next.addListener(object:Player.Listener {
+                override fun onTracksChanged(tracks:Tracks) {
+                    if(next===overlap) { overlapTags=readLevelTags(tracks);applyVolume() }
+                }
+            })
+            next.setMediaItem(item)
+            next.prepare()
         }
         val preview=overlap ?: return
         if(left<=duration && preview.playbackState==Player.STATE_READY && preview.duration>duration){
@@ -406,16 +466,19 @@ class MusicService:MediaLibraryService(),Player.Listener {
         } else if(preview.playWhenReady) endFade()
     }
     private fun endFade(){
-        overlap?.release();overlap=null;overlapId=""
+        overlap?.release();overlap=null;overlapId="";overlapTags=LevelTags()
         blend=0f
         applyVolume()
     }
     override fun onDestroy(){
         measure("")
         state.excerpt.value=null
+        state.loadNamedQueue=null
         snapshot();checkpoints.close();owner.cancel();endFade();releaseEq()
         main.removeListener(this);library.release();catalog.release();main.release();cache.release()
         state.playing.value=false
+        state.levelTags.value=LevelTags()
+        profile.sound.route(null)
         app.scope.launch { OuviraWidget().updateAll(app) }
         super.onDestroy()
         app.profiles.playerRunning.value=false

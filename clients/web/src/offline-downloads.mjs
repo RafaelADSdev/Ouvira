@@ -2069,6 +2069,7 @@ export function applyConfirmedOfflinePlayback(queueEngine, plan, { confirmed = f
   const items = plan.playable.map((t) => mapTrack(t));
   queueEngine.setQueue(items, 0, {
     saveCurrentLabel: hadPrevious ? `Antes do ${plan.label || 'Modo Viagem offline'}` : null,
+    offlineOnly: true,
   });
   return {
     ok: true,

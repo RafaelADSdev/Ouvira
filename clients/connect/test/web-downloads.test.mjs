@@ -71,7 +71,7 @@ function makeFakeUrlApi() {
 }
 
 test('0.3.0 versão, ausência total de rede em offline-downloads.mjs e bloqueio de áudio remoto', async () => {
-  assert.equal(WEB_VERSION, '0.5.0');
+  assert.equal(WEB_VERSION, '0.6.0');
   assert.equal(formatBytesPt(0), '0 B');
   assert.equal(formatBytesPt(1536), '1,5 KB');
 

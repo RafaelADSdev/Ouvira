@@ -114,6 +114,7 @@ public partial class MainWindow : Window
         InitializeDj();
         InitializeSmartPlaylists();
         InitializeLibraryCenter();
+        InitializeAudioQueueCenter();
 
         _audio.MediaEnded += () => Dispatcher.Invoke(() => NextTrack(automatic: true));
         _audio.MediaOpened += durMs => Dispatcher.Invoke(() => OnMediaOpened(durMs));
@@ -160,40 +161,25 @@ public partial class MainWindow : Window
     {
         var cp = StatePersistence.Load();
         LoadLibraryScope(_activeReplayScope.ScopeKey, cp);
-        if (cp is null) return;
-
-        _currentTheme = cp.Theme;
-        App.ApplyTheme(_currentTheme);
-        _audio.Volume = cp.Volume;
-        VolumeSlider.Value = Math.Round(cp.Volume * 100);
-        VolumeLabel.Text = $"{Math.Round(cp.Volume * 100)}%";
-
-        foreach (var path in cp.KnownPaths)
+        if (cp is not null)
         {
-            if (File.Exists(path) || Directory.Exists(path))
+            _currentTheme = cp.Theme;
+            App.ApplyTheme(_currentTheme);
+            _audio.Volume = cp.Volume;
+            VolumeSlider.Value = Math.Round(cp.Volume * 100);
+            VolumeLabel.Text = $"{Math.Round(cp.Volume * 100)}%";
+
+            foreach (var path in cp.KnownPaths)
             {
                 _knownPaths.Add(path);
-                AddScannedTracks(LibraryScanner.ScanFiles([path]));
-            }
-            else
-            {
-                _knownPaths.Add(path);
+                if (File.Exists(path) || Directory.Exists(path))
+                    AddScannedTracks(LibraryScanner.ScanFiles([path]));
             }
         }
 
-        _queue.RestoreCheckpoint(cp);
-        _queue.SetSavedSessions(_libraryState.SavedSessions);
         RefreshOfflineLibraryOverlay();
-        if (_queue.Current is { } current && _byRecId.TryGetValue(current.RecordingId, out var curTrack))
-        {
-            var playablePath = ResolveQueuePath(current, curTrack);
-            if (playablePath is not null)
-            {
-                _audio.Load(playablePath, _queue.PositionMs, autoPlay: false);
-                var suffix = curTrack.IsOfflineOnlyEntry ? " (cópia offline local)" : "";
-                SetStatus($"Retomada pronta: \"{curTrack.Title}\"{suffix} em {TextLogic.MillisText(_queue.PositionMs)}.");
-            }
-        }
+        LoadAudioQueueScope(cp is null ? null : QueueContents.FromCheckpoint(cp));
+        ProbeAudioOutput();
     }
 
     private void PersistState(bool force = false)
@@ -202,9 +188,17 @@ public partial class MainWindow : Window
         if (!force && now - _lastCheckpointSave < 2000) return;
         _lastCheckpointSave = now;
 
-        _queue.PositionMs = _audio.LoadedPath is not null ? _audio.PositionMs : _queue.PositionMs;
+        SaveLiveQueue();
         PersistLibrarySessions(_activeReplayScope.ScopeKey);
         var cp = _queue.ExportCheckpoint(_audio.Volume, _currentTheme, "Ouvira Windows", [], _knownPaths);
+        var guestQueue = _queueWorkspaces.GetValueOrDefault(ReplayScope.GuestScopeKey)?.Current ?? QueueContents.Empty;
+        cp.Queue = guestQueue.Items.ToList();
+        cp.CurrentIndex = guestQueue.CurrentIndex;
+        cp.PositionMs = guestQueue.PositionMs;
+        cp.Shuffle = guestQueue.Shuffle;
+        cp.ShuffleOrder = guestQueue.ShuffleOrder.ToList();
+        cp.Repeat = guestQueue.Repeat;
+        if (!_activeReplayScope.IsGuest) cp.QueueVersion = 1;
         cp.SavedSessions.Clear();
         if (_unsavedLibraryScopes.Contains(ReplayScope.GuestScopeKey) &&
             _libraryStates.TryGetValue(ReplayScope.GuestScopeKey, out var guest))
@@ -402,6 +396,7 @@ public partial class MainWindow : Window
         }
 
         var cur = _queue.Current;
+        _loadedOccurrenceId = null;
         if (cur is null)
         {
             _audio.Unload();
@@ -432,6 +427,7 @@ public partial class MainWindow : Window
             SetStatus("O arquivo deixou de estar disponível.");
             return;
         }
+        _loadedOccurrenceId = cur.OccurrenceId;
         _queue.PositionMs = startPositionMs;
         _replayTracker.BeginTrack(cur, startPositionMs, autoPlay, nowWall, cur.DurationMs);
         RefreshAllUi();
@@ -559,6 +555,7 @@ public partial class MainWindow : Window
 
     private void OnPlaybackTick()
     {
+        ProbeAudioOutput();
         if (_audio.IsPlaying && !_isSeeking)
         {
             var pos = _audio.PositionMs;
@@ -667,6 +664,7 @@ public partial class MainWindow : Window
         RefreshNowPlayingUi();
         RefreshSelectionsUi();
         RefreshLibraryCenter();
+        if (_activeSection == "audio-queues") RefreshAudioQueueCenter();
     }
 
     private void RefreshLibraryUi()
@@ -803,7 +801,7 @@ public partial class MainWindow : Window
         if (sender is not Button btn || btn.Tag is not string section) return;
         _activeSection = section;
 
-        var navButtons = new[] { NavSongs, NavFavorites, NavLibraryCenter, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavSessions, NavReplay, NavIntegrations, NavConnect, NavSync };
+        var navButtons = new[] { NavSongs, NavFavorites, NavLibraryCenter, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavAudioQueues, NavSessions, NavReplay, NavIntegrations, NavConnect, NavSync };
         foreach (var b in navButtons)
         {
             b.Style = (Style)FindResource(b == btn ? "PrimaryButton" : "OuviraButton");
@@ -822,12 +820,14 @@ public partial class MainWindow : Window
         DjView.Visibility = section == "dj" ? Visibility.Visible : Visibility.Collapsed;
         SmartView.Visibility = section == "smart" ? Visibility.Visible : Visibility.Collapsed;
         LibraryCenterView.Visibility = section == "library-center" ? Visibility.Visible : Visibility.Collapsed;
-        LibraryActions.Visibility = section is "dj" or "smart" or "library-center" ? Visibility.Collapsed : Visibility.Visible;
+        AudioQueueCenterView.Visibility = section == "audio-queues" ? Visibility.Visible : Visibility.Collapsed;
+        LibraryActions.Visibility = section is "dj" or "smart" or "library-center" or "audio-queues" ? Visibility.Collapsed : Visibility.Visible;
         HeaderSubtitle.Text = section switch
         {
             "dj" => "Sugestões da sua biblioteca local",
             "smart" => "Listas que acompanham sua biblioteca",
             "library-center" => "Gerencie as faixas e leve sua biblioteca para outro dispositivo",
+            "audio-queues" => "Ajuste o som e retome suas filas locais",
             _ => "Biblioteca local independente · arraste arquivos ou pastas para cá",
         };
 
@@ -845,6 +845,7 @@ public partial class MainWindow : Window
             "dj" => "Ouvira DJ",
             "smart" => "Playlists por regras",
             "library-center" => "Central de biblioteca",
+            "audio-queues" => "Áudio e filas",
             _ => "Músicas",
         };
         RefreshAllUi();
@@ -1093,7 +1094,10 @@ public partial class MainWindow : Window
     private void BtnRemoveQueueItem_Click(object sender, RoutedEventArgs e)
     {
         if (QueueList.SelectedItem is not TrackListRow row || row.OccurrenceId is null) return;
+        var wasCurrent = _queue.Current?.OccurrenceId == row.OccurrenceId;
+        var wasPlaying = _audio.IsPlaying;
         _queue.RemoveOccurrence(row.OccurrenceId);
+        if (wasCurrent) LoadCurrent(autoPlay: wasPlaying);
         PersistState(force: true);
         RefreshAllUi();
         SyncConnectState();
@@ -1120,12 +1124,22 @@ public partial class MainWindow : Window
         {
             snapId = line.Split(" · ")[0].Trim();
         }
-        var snap = _queue.RestoreSnapshot(snapId);
+        var scope = CaptureLibraryScope();
+        var snap = snapId is null ? _queue.SavedSessions.FirstOrDefault()
+            : _queue.SavedSessions.FirstOrDefault(session => session.SnapshotId == snapId);
         if (snap is null)
         {
             SetStatus("Nenhuma sessão salva para restaurar.");
             return;
         }
+        if (!ValidateAudioQueueScope(scope)) return;
+        var unavailable = snap.Queue.Count(item => !CanRestoreQueueItem(item));
+        if (unavailable > 0)
+        {
+            SetStatus($"Retomada bloqueada. {unavailable} ocorrência(s) indisponível(is) neste escopo.");
+            return;
+        }
+        _queue.RestoreSnapshot(snap.SnapshotId);
         LoadCurrent(autoPlay: false, startPositionMs: snap.PositionMs);
         SetStatus($"Sessão \"{snap.Label}\" restaurada.");
     }
@@ -2266,11 +2280,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Flush pendente no escopo anterior antes de isolar para o novo escopo.
+        SaveLiveQueue();
+        StopAudioForQueueChange();
         PersistReplay(force: true);
         PersistLibrarySessions(_activeReplayScope.ScopeKey);
         CancelOfflineWorker();
-        ReleaseManagedAudio();
         _activeReplayScope = next;
         ChangeLibraryScope(next.ScopeKey);
         _replayTracker.SetScope(next.ScopeKey);
@@ -2278,6 +2292,7 @@ public partial class MainWindow : Window
         _selectedImportPlaylistId = null;
         _selectedImportEntryPosition = -1;
         RefreshOfflineLibraryOverlay();
+        LoadAudioQueueScope();
         ResetDjPanel();
         ResetSmartPlaylists();
         RefreshLibraryUi();
@@ -2285,11 +2300,7 @@ public partial class MainWindow : Window
         RefreshSessionsUi();
         RefreshNowPlayingUi();
         RefreshLibraryCenter();
-        if (_audio.IsPlaying && _queue.Current is not null)
-        {
-            var dur = _audio.DurationMs > 0 ? _audio.DurationMs : _queue.Current.DurationMs;
-            _replayTracker.BeginTrack(_queue.Current, _audio.PositionMs, isPlaying: true, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), dur);
-        }
+        SyncConnectState();
     }
 
     private void PersistReplay(bool force)
@@ -3599,6 +3610,7 @@ public partial class MainWindow : Window
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
+        _closingAudioQueueCenter = true;
         _connectServer.CancelLogin();
         _tickTimer.Stop();
         if (_audio.IsPlaying && _audio.LoadedPath is not null)
