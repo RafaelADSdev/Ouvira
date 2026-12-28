@@ -57,12 +57,15 @@ internal data class Selection(val songs:List<Song>,val index:Int=0,val position:
 
 /** One read of the visible library per request. Browsing IDs omit document
  * locations and the user's Drive account. The player still uses the original IDs. */
-internal class CarLibrary(private val app:Ouvira,private val rows:List<Song>) {
-    private val byId by lazy { rows.associateBy { it.id } }
+internal class CarLibrary(private val app:Ouvira,private val index:LibraryIndex) {
+    constructor(app:Ouvira,rows:List<Song>):this(app,LibraryIndex(rows))
+    private val rows=index.songs
+    private val byId=index.byId
     private val ordered by lazy { rows.sortedBy { it.title.lowercase() } }
     private val recent by lazy { ordered.filter { it.played>0 }.sortedByDescending { it.played } }
     private val newest by lazy { ordered.sortedByDescending { it.added }.take(100) }
-    private fun songs(ids:List<String>)=ids.mapNotNull(byId::get)
+    private fun songs(ids:List<String>)=index.ids(ids).mapNotNull(byId::get)
+    private fun picked(key:String)=byId.entries.find { shortId(it.key)==key }?.value
     private fun count(n:Int)=if(n==1) "1 música" else "$n músicas"
 
     private data class Collection(val id:String,val title:String,val tracks:List<Song>,val icon:Int,
@@ -75,14 +78,14 @@ internal class CarLibrary(private val app:Ouvira,private val rows:List<Song>) {
 
     private suspend fun playlists():List<Collection> {
         val first=LocalDate.now().withDayOfYear(1)
-        val annual=app.dao.annualTop(first.toEpochDay(),first.plusYears(1).toEpochDay()-1).first()
+        val annual=app.dao.annualTimes(first.toEpochDay(),first.plusYears(1).toEpochDay()-1).first()
         fun playlist(id:String,title:String,tracks:List<Song>,group:String="Feitas para você") =
             Collection(id,title,tracks,R.drawable.car_playlists,MediaMetadata.MEDIA_TYPE_PLAYLIST,group)
         return app.dao.lists().first().map {
             playlist("list/${shortId(it.name)}",it.name,songs(it.ids),"Suas playlists")
         } + listOf(
             playlist("top","Mais ouvidas",ordered.filter { it.count>0 }.sortedByDescending { it.count }.take(100)),
-            playlist("annual","Top 100 do ano",songs(annual)),
+            playlist("annual","Top 100 do ano",songs(index.annualTop(annual))),
             playlist("new","Adicionadas recentemente",newest)
         )
     }
@@ -109,7 +112,7 @@ internal class CarLibrary(private val app:Ouvira,private val rows:List<Song>) {
         "OFFLINE" -> ordered.filter { it.offline }
         "FAVORITES" -> ordered.filter { it.favorite }
         "RECENT" -> recent
-        "queue" -> songs(app.dao.checkpoint()?.ids.orEmpty())
+        "queue" -> app.dao.checkpoint()?.let { index.resume(it).songs }.orEmpty()
         else -> collection(parent)?.tracks.orEmpty()
     }
 
@@ -189,7 +192,7 @@ internal class CarLibrary(private val app:Ouvira,private val rows:List<Song>) {
             "queue" -> entry("queue","Fila",app.icon(R.drawable.car_playlists))
             "pick" -> {
                 val key=id.substringAfter('/').substringBefore('/')
-                rows.find { shortId(it.id)==key }?.let { track(it,id.substringAfter('/').substringAfter('/')) }
+                picked(key)?.let { track(it,id.substringAfter('/').substringAfter('/')) }
             }
             "play" -> {
                 val parent=id.substringAfter('/')
@@ -223,16 +226,16 @@ internal class CarLibrary(private val app:Ouvira,private val rows:List<Song>) {
         if(!id.startsWith("pick/")) return Selection(listOfNotNull(byId[id]))
         val key=id.substringAfter('/').substringBefore('/')
         val parent=id.substringAfter('/').substringAfter('/')
-        if(!expand || parent=="single") return Selection(listOfNotNull(rows.find { shortId(it.id)==key }))
+        val selected=picked(key) ?: return Selection(emptyList())
+        if(!expand || parent=="single") return Selection(listOf(selected))
         if(parent=="resume") {
             val saved=app.dao.checkpoint() ?: return Selection(emptyList())
-            val current=saved.ids.getOrNull(saved.current)
-            if(current==null || current !in byId || shortId(current)!=key) return Selection(emptyList())
-            val queue=songs(saved.ids)
-            return Selection(queue,queue.indexOfFirst { it.id==current },saved.position)
+            val current=saved.ids.getOrNull(saved.current)?.let(byId::get)
+            if(current?.id!=selected.id) return Selection(emptyList())
+            return index.resume(saved)
         }
         val queue=tracks(parent)
-        val index=queue.indexOfFirst { shortId(it.id)==key }
-        return if(index<0) Selection(emptyList()) else Selection(queue,index)
+        val position=queue.indexOfFirst { it.id==selected.id }
+        return if(position<0) Selection(emptyList()) else Selection(queue,position)
     }
 }

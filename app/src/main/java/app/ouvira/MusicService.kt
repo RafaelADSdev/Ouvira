@@ -77,7 +77,8 @@ class MusicService:MediaLibraryService(),Player.Listener {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val defaults=DefaultDataSource.Factory(this,cached)
         factory=ResolvingDataSource.Factory(defaults) { spec ->
-            val id=spec.uri.lastPathSegment ?: throw IOException()
+            val requested=spec.uri.lastPathSegment ?: throw IOException()
+            val id=app.library.value.byId[requested]?.id ?: requested
             val song=runBlocking { app.dao.find(id) } ?: throw IOException()
             when {
                 song.offline && app.files.readable(song.local) -> spec.withUri(Uri.parse(song.local))
@@ -120,9 +121,9 @@ class MusicService:MediaLibraryService(),Player.Listener {
                 delay(if(main.isPlaying && app.options.value.fade>0) 80L else 600L)
             }
         }
-        owner.launch { app.dao.watch().collect { rows ->
+        owner.launch { app.library.collect { index ->
             val oldArt=tracks[current]?.art
-            tracks=withContext(Dispatchers.Default){ rows.associateBy {it.id} }
+            tracks=index.byId
             if(oldArt!=tracks[current]?.art) widget()
             catalog.refresh(library)
         }}
@@ -282,7 +283,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
             }
             val candidates=order.associateWith { main.getMediaItemAt(it).mediaId }
             val available=withContext(Dispatchers.IO) {
-                val catalog=app.dao.catalog().associateBy {it.id}
+                val catalog=app.dao.library().byId
                 val valid=mutableSetOf<Int>()
                 for((i,key) in candidates) {
                     val row=catalog[key] ?: continue

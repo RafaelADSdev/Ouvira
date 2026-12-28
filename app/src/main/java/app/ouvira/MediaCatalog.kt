@@ -70,7 +70,7 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope):Med
     }
 
     private fun <T> async(action:suspend ()->T)=owner.future(Dispatchers.IO){ action() }
-    private suspend fun catalog()=CarLibrary(app,dao.catalog())
+    private suspend fun catalog()=CarLibrary(app,dao.library())
     private fun page(rows:List<MediaItem>,page:Int,size:Int,params:LibraryParams?):LibraryResult<ImmutableList<MediaItem>> =
         LibraryResult.ofItemList(rows.drop((page.toLong()*size).coerceIn(0,rows.size.toLong()).toInt()).take(size),params)
 
@@ -148,8 +148,6 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope):Med
 }
 
 suspend fun restoreQueue(app:Ouvira,q:Checkpoint):MediaItemsWithStartPosition {
-    val byId=app.dao.catalog().associateBy {it.id}
-    val songs=q.ids.mapNotNull { byId[it] }
-    val idx=songs.indexOfFirst { it.id==q.ids.getOrNull(q.current) }
-    return MediaItemsWithStartPosition(songs.map {it.item(app)},idx.coerceAtLeast(0),if(idx>=0) q.position else 0)
+    val restored=app.dao.library().resume(q)
+    return MediaItemsWithStartPosition(restored.songs.map {it.item(app)},restored.index,restored.position)
 }

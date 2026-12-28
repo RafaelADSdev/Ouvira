@@ -34,6 +34,7 @@ data class Checkpoint(@PrimaryKey val key:Int = 1, val ids:List<String>, val cur
                       val position:Long, val shuffle:Boolean, val repeat:Int)
 @Entity(tableName="transfers")
 data class Transfer(@PrimaryKey val id:String, val error:String="", val created:Long=System.currentTimeMillis())
+data class TrackTime(val song:String,val total:Long)
 
 class IdConverter {
     @TypeConverter fun ids(value:String) = value.split('\n').filter { it.isNotEmpty() }
@@ -43,20 +44,23 @@ class IdConverter {
 @Dao
 interface LibraryDao {
     @Query("SELECT * FROM listening") fun listening():Flow<List<Listening>>
-    @Query("""SELECT song FROM listening JOIN songs ON songs.id=song
-        WHERE hidden=0 AND day BETWEEN :first AND :last GROUP BY song
-        ORDER BY SUM(ms) DESC,song LIMIT 100""")
-    fun annualTop(first:Long,last:Long):Flow<List<String>>
+    @Query("""SELECT song,SUM(ms) AS total FROM listening JOIN songs ON songs.id=song
+        WHERE hidden=0 AND day BETWEEN :first AND :last GROUP BY song""")
+    fun annualTimes(first:Long,last:Long):Flow<List<TrackTime>>
     @Insert(onConflict=OnConflictStrategy.IGNORE) suspend fun insertTime(row:Listening):Long
     @Query("UPDATE listening SET ms=ms+:delta WHERE song=:id AND day=:day AND hour=:hour")
     suspend fun addTime(id:String,day:Long,hour:Int,delta:Long)
     @Transaction suspend fun record(rows:List<Listening>) {
         for(row in rows) if(insertTime(row)==-1L) addTime(row.song,row.day,row.hour,row.ms)
     }
-    @Query("SELECT * FROM songs WHERE hidden=0 ORDER BY title COLLATE NOCASE") fun watch(): Flow<List<Song>>
+    @Query("SELECT * FROM songs WHERE hidden=0 ORDER BY title COLLATE NOCASE") fun watchRows():Flow<List<Song>>
     @Query("SELECT * FROM songs WHERE id=:id") suspend fun find(id:String):Song?
     @Query("SELECT * FROM songs WHERE source=:source") suspend fun from(source:String):List<Song>
-    @Query("SELECT * FROM songs WHERE hidden=0") suspend fun catalog():List<Song>
+    @Query("SELECT * FROM songs WHERE hidden=0") suspend fun visibleRows():List<Song>
+    @Query("SELECT * FROM songs WHERE hidden=0 AND remote!='' AND local!=''") suspend fun downloads():List<Song>
+    @Query("""SELECT * FROM songs WHERE hidden=0 AND remote!='' AND local!=''
+        AND bytes=:bytes AND revision=:version COLLATE NOCASE AND revision=savedRevision""")
+    suspend fun downloadedVersion(bytes:Long,version:String):List<Song>
     @Query("SELECT * FROM sources ORDER BY name") fun sources():Flow<List<Source>>
     @Query("SELECT * FROM mix ORDER BY name") fun lists():Flow<List<Mix>>
     @Query("SELECT * FROM mix WHERE name=:name") suspend fun mix(name:String):Mix?
@@ -72,7 +76,14 @@ interface LibraryDao {
     @Query("SELECT COUNT(*) FROM transfers WHERE id=:id") suspend fun requested(id:String):Int
     @Query("UPDATE transfers SET error=:message WHERE id=:id") suspend fun failed(id:String,message:String)
     @Query("UPDATE songs SET count=count+1, played=:at WHERE id=:id") suspend fun played(id:String,at:Long)
-    @Query("UPDATE songs SET favorite=NOT favorite WHERE id=:id") suspend fun like(id:String)
+    @Query("UPDATE songs SET favorite=:value WHERE id IN (:ids)") suspend fun setFavorite(ids:List<String>,value:Boolean)
+    @Transaction suspend fun like(id:String) {
+        val index=LibraryIndex(visibleRows())
+        val song=index.byId[id] ?: return
+        if(song.favorite) {
+            index.byId.filterValues { it.id==song.id }.keys.chunked(900).forEach { setFavorite(it,false) }
+        } else setFavorite(listOf(song.id),true)
+    }
     @Query("UPDATE songs SET art=:path WHERE id=:id") suspend fun setCover(id:String,path:String)
     @Query("""UPDATE songs SET art=:path
         WHERE id=:id AND revision=:revision AND art='' AND hidden=0""")
@@ -86,7 +97,6 @@ interface LibraryDao {
     @Query("DELETE FROM sources WHERE id=:id") suspend fun remove(id:String)
     @Query("UPDATE songs SET hidden=1 WHERE source=:source AND (remote='' OR local='')") suspend fun hide(source:String)
     @Query("DELETE FROM transfers WHERE id IN (SELECT id FROM songs WHERE source=:source)") suspend fun clearJobs(source:String)
-    @Query("UPDATE songs SET hidden=1 WHERE local=:uri AND remote=''") suspend fun hideDuplicate(uri:String)
     @Transaction suspend fun forget(source:String) { remove(source); hide(source); clearJobs(source) }
     @Transaction suspend fun merge(s:Song) {
         val old = find(s.id)
@@ -99,7 +109,8 @@ interface LibraryDao {
         ))
     }
     @Transaction suspend fun edit(name:String, change:(List<String>)->List<String>) {
-        save(Mix(name, change(mix(name)?.ids.orEmpty()).distinct()))
+        val index=LibraryIndex(visibleRows())
+        save(Mix(name,index.edit(mix(name)?.ids.orEmpty(),change)))
     }
 }
 
@@ -139,6 +150,10 @@ class Ouvira: Application(), androidx.work.Configuration.Provider {
     val scope = CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     val db by lazy { Room.databaseBuilder(this,LibraryDb::class.java,"library.db").build() }
     val dao get() = db.dao()
+    internal val library by lazy {
+        dao.watchRows().conflate().map(::LibraryIndex).flowOn(Dispatchers.Default)
+            .stateIn(scope,SharingStarted.WhileSubscribed(5000),LibraryIndex(emptyList()))
+    }
     val options by lazy { preferences.data.map(::prefs).stateIn(scope,SharingStarted.Eagerly,Options()) }
     suspend fun readOptions() = prefs(preferences.data.first())
     suspend fun setDriveAccount(email:String) {

@@ -200,7 +200,7 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
                 }
             }
             itemsIndexed(tracks,key={_,s->s.id},contentType={_,_->"song"}){i,s->
-                SongRow(s,vm.current==s.id,vm.playing,{vm.panel=Panel("song",s.id)}){vm.play(tracks,i)}
+                SongRow(s,vm.isCurrent(s.id),vm.playing,{vm.panel=Panel("song",s.id)}){vm.play(tracks,i)}
             }
             if(tracks.isEmpty() && content.groups.isEmpty())item {
                 Column(Modifier.fillMaxWidth().padding(28.dp),horizontalAlignment=Alignment.CenterHorizontally){

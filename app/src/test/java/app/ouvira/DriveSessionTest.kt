@@ -68,6 +68,10 @@ class DriveSessionTest {
                     {"name":"Restrita.mp3","mimeType":"audio/mpeg","id":"blocked","capabilities":{"canDownload":false}}]}"""
                 q.startsWith("'sub'")->"""{"files":[
                     {"name":"Ao vivo.flac","mimeType":"audio/flac","id":"live"}]}"""
+                q.startsWith("'copies'")->"""{"files":[
+                    {"name":"Show.mp3","mimeType":"audio/mpeg","id":"original","size":"123","md5Checksum":"0123456789abcdef0123456789abcdef"},
+                    {"name":"Show.mp3","mimeType":"audio/mpeg","id":"copy","size":"123","md5Checksum":"0123456789abcdef0123456789abcdef"},
+                    {"name":"Show.mp3","mimeType":"audio/mpeg","id":"other","size":"123","md5Checksum":"fedcba9876543210fedcba9876543210"}]}"""
                 else->error("Unexpected Drive request")
             }
             return response.byteInputStream()
@@ -103,6 +107,19 @@ class DriveSessionTest {
         assertEquals(before,calls.size)
         assertTrue(app.dao.sources().first().isEmpty())
         assertEquals("first",drive.token(first))
+    }
+
+    @Test fun syncingAgainKeepsOneDownloadedRecordingAndTheDifferentTake()=runBlocking(Dispatchers.IO) {
+        drive.connect("first")
+        files.addDriveFolder(first,"copies","Música")
+        val original=app.dao.find("g:$first:original")!!
+        app.dao.copyAt(original.id,"content://offline/show",original.revision,true,42)
+        files.sync()
+        val library=app.dao.catalog()
+        assertEquals(setOf(original.id,"g:$first:other"),library.map {it.id}.toSet())
+        assertEquals("content://offline/show",library.single { it.offline }.local)
+        assertEquals(3,app.dao.from(original.source).size)
+        assertTrue(calls.none { it.first.getQueryParameter("alt")=="media" })
     }
 
     @Test fun disconnectPreservesOfflineCopiesButDoesNotReuseOldFolders()=runBlocking(Dispatchers.IO) {

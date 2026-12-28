@@ -143,7 +143,7 @@ import androidx.media3.common.MediaItem
     }
     if(s.cloud && !s.offline)ItemRow(I.Download,"Baixar no celular"){close();vm.trip(listOf(s))}
     if(s.managed && s.offline)ItemRow(I.DeleteOutline,"Remover download"){vm.panel=Panel("deleteCopy",s.id)}
-    if(s.id==vm.current){
+    if(vm.isCurrent(s.id)){
         ItemRow(I.Lyrics,"Letra sincronizada"){vm.show("lyrics")}
         ItemRow(I.Timer,"Temporizador"){vm.show("timer")}
     }

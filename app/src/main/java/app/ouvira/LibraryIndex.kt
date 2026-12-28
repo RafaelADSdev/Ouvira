@@ -1,0 +1,134 @@
+package app.ouvira
+
+import android.provider.DocumentsContract
+import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+// A document can be reached through several granted trees, or picked directly.
+// Preserve the original grant URI for I/O and only use this form for comparison.
+internal fun documentKey(value:String):String {
+    if(!value.startsWith("content:") || "/document/" !in value) return value
+    val uri=value.toUri()
+    val provider=uri.authority ?: return value
+    return try {
+        val id=DocumentsContract.getDocumentId(uri)
+        DocumentsContract.buildDocumentUri(provider,id).toString()
+    } catch(_:IllegalArgumentException) { value }
+}
+
+private val driveDigest=Regex("[0-9a-fA-F]{32}")
+private data class Recording(val account:String,val key:String,val size:Long=-1)
+
+private fun Song.cloudKey():Recording {
+    if(remote.startsWith("content:")) return Recording("document",documentKey(remote))
+    if(!source.startsWith("drive:") || email().isBlank()) return Recording("row",id)
+    val account="drive:"+email().lowercase()
+    // Drive can return a revision number instead of a content digest. Two unrelated
+    // files often have the same revision number. A stale download is also distinct.
+    return if(bytes>0 && driveDigest.matches(revision) && (!offline || fresh))
+        Recording(account,revision.lowercase(),bytes)
+    else Recording(account,remote)
+}
+
+private val preferred=compareByDescending<Song> { it.cloud && it.fresh }
+    .thenByDescending { it.cloud }.thenBy { it.trashed }.thenByDescending { it.offline }
+    .thenBy { it.added }.thenBy { it.id }
+
+private fun List<Song>.representative():Song {
+    if(size==1) return first()
+    val main=minWith(preferred)
+    val art=main.art.takeIf { File(it).name.startsWith("custom-") }
+        ?: firstOrNull { File(it.art).name.startsWith("custom-") }?.art
+        ?: main.art.ifBlank { firstOrNull { it.art.isNotBlank() }?.art.orEmpty() }
+    return main.copy(favorite=any { it.favorite }, count=sumOf { it.count },
+        played=maxOf { it.played }, added=minOf { it.added }, art=art,
+        duration=main.duration.takeIf { it>0 } ?: maxOf { it.duration },
+        lyrics=main.lyrics.ifBlank { firstOrNull { it.lyrics.isNotBlank() }?.lyrics.orEmpty() })
+}
+
+/** A read-only projection. The original source rows and URIs remain independent
+ * for sync, revocation, file changes and explicit removal of an offline copy. */
+internal class LibraryIndex(rows:List<Song>) {
+    val songs:List<Song>
+    val byId:Map<String,Song>
+
+    init {
+        val downloads=rows.filter { it.cloud && it.managed && it.offline }
+            .associate { documentKey(it.local) to it.cloudKey() }
+        val groups=rows.groupBy { song ->
+            when {
+                song.cloud -> song.cloudKey()
+                song.offline && downloads.isNotEmpty() -> downloads[documentKey(song.local)] ?: Recording("row",song.id)
+                else -> Recording("row",song.id)
+            }
+        }
+        val index=HashMap<String,Song>(rows.size)
+        for(group in groups.values) {
+            val song=group.representative()
+            group.forEach { index[it.id]=song }
+        }
+        byId=index
+        // Preserve the query's title order even if the download has richer tags.
+        songs=rows.mapNotNull { row -> index[row.id]?.takeIf { it.id==row.id } }
+    }
+
+    private fun canonical(id:String)=byId[id]?.id ?: id
+    fun ids(ids:List<String>)=ids.map(::canonical).distinct()
+
+    // Preserve the original references when an edit only changes other tracks.
+    // Removing a displayed item, however, should remove all of its aliases.
+    fun edit(stored:List<String>,change:(List<String>)->List<String>):List<String> {
+        val original=stored.distinct().groupBy(::canonical)
+        return ids(change(original.keys.toList())).flatMap { original[it] ?: listOf(it) }
+    }
+
+    fun annualTop(times:List<TrackTime>):List<String> {
+        val totals=mutableMapOf<String,Long>()
+        for(time in times) {
+            val id=byId[time.song]?.id ?: continue
+            totals[id]=(totals[id] ?: 0L)+time.total
+        }
+        return totals.entries.sortedWith(compareByDescending<Map.Entry<String,Long>> { it.value }.thenBy { it.key })
+            .take(100).map { it.key }
+    }
+
+    fun downloadIds(requested:List<Song>,manual:Boolean)=requested.asSequence()
+        .mapNotNull { byId[it.id] }
+        .filter { !it.trashed && needsDownload(it.cloud,it.fresh,!manual,false,manual) }
+        .map { it.id }.distinct().toList()
+
+    // Old saved queues may contain both IDs. Keep intentionally repeated entries
+    // of the same ID, as well as the position of the occurrence being played.
+    fun resume(saved:Checkpoint):Selection {
+        val queue=mutableListOf<Song>()
+        val occurrences=mutableMapOf<String,Int>()
+        val positions=mutableMapOf<Pair<String,Int>,Int>()
+        var current=-1
+        saved.ids.forEachIndexed { i,id ->
+            val song=byId[id] ?: return@forEachIndexed
+            val occurrence=occurrences[id] ?: 0
+            occurrences[id]=occurrence+1
+            val position=positions.getOrPut(song.id to occurrence) {
+                queue.add(song)
+                queue.lastIndex
+            }
+            if(i==saved.current) current=position
+        }
+        return Selection(queue,current.coerceAtLeast(0),if(current>=0) saved.position else 0)
+    }
+}
+
+internal suspend fun LibraryDao.library()=withContext(Dispatchers.Default) { LibraryIndex(visibleRows()) }
+internal suspend fun LibraryDao.catalog()=library().songs
+
+// Jobs can predate the update or have been enqueued while a copy was in flight.
+// Recheck at execution time without rebuilding the entire library for each file.
+internal suspend fun LibraryDao.pendingDownload(id:String):Song? {
+    val song=find(id) ?: return null
+    if(!song.cloud || song.hidden || song.trashed || song.fresh) return null
+    val key=song.cloudKey()
+    if(key.size>0 && downloadedVersion(song.bytes,song.revision).any { it.cloudKey()==key }) return null
+    return song
+}

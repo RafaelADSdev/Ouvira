@@ -72,12 +72,15 @@ data class Filters(val tab:Section,val query:String,val source:Int,val selection
 class LibraryModel(application:Application):AndroidViewModel(application) {
     val app=application as Ouvira
     val dao=app.dao
-    val songs=dao.watch().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
-    val lists=dao.lists().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
+    internal val library=app.library
+    val lists=combine(library,dao.lists()) { index,mixes ->
+        mixes.map { it.copy(ids=index.ids(it.ids)) }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
     val jobs=dao.transfers().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
     val sources=dao.sources().stateIn(viewModelScope,SharingStarted.Eagerly,emptyList())
     val stack=mutableStateListOf("home")
     var current by mutableStateOf("")
+    fun isCurrent(id:String)=current==id || library.value.byId[current]?.id==id
     var controller by mutableStateOf<MediaController?>(null)
     var playing by mutableStateOf(false)
     var shuffle by mutableStateOf(false)
@@ -145,12 +148,12 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     private val annual=snapshotFlow { tab==Section.LISTS }.flatMapLatest { visible->
         if(!visible) flowOf(emptyList()) else {
             val first=java.time.LocalDate.now().withDayOfYear(1)
-            dao.annualTop(first.toEpochDay(),first.plusYears(1).toEpochDay()-1).distinctUntilChanged()
+            dao.annualTimes(first.toEpochDay(),first.plusYears(1).toEpochDay()-1).distinctUntilChanged()
         }
     }
-    val content=combine(songs,lists,annual,snapshotFlow { Filters(tab,query,source,selection) }) { rows,mixes,top,f->
+    val content=combine(library,lists,annual,snapshotFlow { Filters(tab,query,source,selection) }) { library,mixes,top,f->
         val q=f.query.folded()
-        val items=rows.filter { (f.source==0 || (f.source==2)==it.cloud) && (q.isEmpty() || it.searchText.contains(q)) }
+        val items=library.songs.filter { (f.source==0 || (f.source==2)==it.cloud) && (q.isEmpty() || it.searchText.contains(q)) }
         val grouped=when(f.tab){
             Section.ARTISTS -> items.groupBy { it.artist }
             Section.ALBUMS -> items.groupBy { it.album }
@@ -158,7 +161,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
             Section.LISTS -> {
                 val indexed=items.associateBy {it.id}
                 linkedMapOf("Mais ouvidas" to items.filter {it.count>0}.sortedByDescending {it.count}.take(100),
-                    "Top 100 do ano" to top.mapNotNull(indexed::get),
+                    "Top 100 do ano" to library.annualTop(top).mapNotNull(indexed::get),
                     "Adicionadas recentemente" to items.sortedByDescending {it.added}.take(100))+
                     mixes.associate { it.name to it.ids.mapNotNull(indexed::get) }
             }
@@ -305,8 +308,9 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
     }}
     val snack=remember { SnackbarHostState() }
     LaunchedEffect(Unit){vm.app.notices.collectLatest { snack.showSnackbar(it) }}
-    val rows by vm.songs.collectAsStateWithLifecycle()
-    val byId=remember(rows){rows.associateBy { it.id }}
+    val library by vm.library.collectAsStateWithLifecycle()
+    val rows=library.songs
+    val byId=library.byId
     val song=byId[vm.current]
     val actions=actions(vm)
     MaterialTheme(colorScheme=colors,typography=Typography(bodyLarge=TextStyle(fontFamily=manrope,fontSize=16.sp),
@@ -324,7 +328,7 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                     entry<String> { page->
                                         when(page) {
                                             "home"->LibraryScreen(vm,o,rows)
-                                            "listening"->ListeningScreen(vm,rows,o.dynamic)
+                                            "listening"->ListeningScreen(vm,byId,o.dynamic)
                                             "drive"->DriveScreen(vm)
                                             else->OptionsScreen(vm,page,o,rows)
                                         }

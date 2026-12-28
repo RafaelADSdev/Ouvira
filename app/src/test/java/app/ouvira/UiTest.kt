@@ -2,6 +2,7 @@ package app.ouvira
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.*
 import org.junit.*
@@ -30,6 +31,30 @@ class UiTest {
         }
     }
     @get:Rule(order=1) val compose=createAndroidComposeRule<MainActivity>()
+
+    @Test fun downloadedDriveRecordingIsListedOnce() {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val source="drive:listener@example.invalid:songs"
+        val name="Show na praia"
+        val original=Song("g:listener@example.invalid:one",source,name,"Google Drive","Sem álbum",
+            "Musica","$name.mp3","audio/mpeg",remote="one",bytes=46000,
+            revision="1234567890abcdef1234567890abcdef")
+        runBlocking(Dispatchers.IO) {
+            app.db.withTransaction {
+                app.dao.merge(original)
+                app.dao.copyAt(original.id,"content://offline/show",original.revision,true,3421)
+                app.dao.merge(original.copy(id="g:listener@example.invalid:two",remote="two"))
+            }
+        }
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            vm.content.value.songs.any { it.offline }
+        }
+        compose.onAllNodesWithText(name).assertCountEquals(1)
+        compose.onNodeWithContentDescription("Baixada").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Drive").assertDoesNotExist()
+    }
 
     @Test fun equalizerSelection() {
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
@@ -221,7 +246,7 @@ class UiTest {
                 compose.onAllNodesWithText("Em órbita").fetchSemanticsNodes().isNotEmpty()
             }
         } catch(error:Throwable) {
-            println("rows="+vm.songs.value.size+" content="+vm.content.value.songs.size)
+            println("rows="+vm.library.value.songs.size+" content="+vm.content.value.songs.size)
             println("db="+runBlocking(Dispatchers.IO) { vm.dao.catalog().map { it.title } })
             println(compose.onRoot().printToString())
             throw error

@@ -76,7 +76,7 @@ import kotlin.math.*
     }
 }
 
-@Composable fun ListeningScreen(vm:LibraryModel,songs:List<Song>,dynamic:Boolean){
+@Composable fun ListeningScreen(vm:LibraryModel,songs:Map<String,Song>,dynamic:Boolean){
     val history by remember(vm){vm.dao.listening()}.collectAsStateWithLifecycle(null)
     var filter by rememberSaveable { mutableStateOf(PeriodFilter.MONTH) }
     var offset by rememberSaveable { mutableLongStateOf(0) }

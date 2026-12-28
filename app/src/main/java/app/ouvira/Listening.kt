@@ -60,7 +60,10 @@ data class Report(
     }
 }
 
-fun report(data:List<Listening>,songs:List<Song>,filter:PeriodFilter,end:LocalDate):Report {
+fun report(data:List<Listening>,songs:List<Song>,filter:PeriodFilter,end:LocalDate)=
+    report(data,songs.associateBy { it.id },filter,end)
+
+fun report(data:List<Listening>,catalog:Map<String,Song>,filter:PeriodFilter,end:LocalDate):Report {
     val start=when(filter){
         PeriodFilter.WEEK->end.minusDays(end.dayOfWeek.value-1L)
         PeriodFilter.MONTH->end.withDayOfMonth(1)
@@ -89,7 +92,8 @@ fun report(data:List<Listening>,songs:List<Song>,filter:PeriodFilter,end:LocalDa
         hours[row.hour]+=row.ms
         days[LocalDate.ofEpochDay(row.day).dayOfWeek.value-1]+=row.ms
         dates.add(row.day)
-        times[row.song]=(times[row.song] ?: 0)+row.ms
+        val id=catalog[row.song]?.id ?: row.song
+        times[id]=(times[id] ?: 0)+row.ms
     }
     var run=0
     var best=0
@@ -99,7 +103,6 @@ fun report(data:List<Listening>,songs:List<Song>,filter:PeriodFilter,end:LocalDa
         best=maxOf(best,run)
         prev=day
     }
-    val catalog=songs.associateBy { it.id }
     val tracks=times.mapNotNull { (id,time)->catalog[id]?.let { Rank(it.title,it,time) } }
         .sortedWith(compareByDescending<Rank>{it.ms}.thenBy { it.song.id })
     fun grouped(key:(Song)->Any,name:(Song)->String)=tracks.groupBy {key(it.song)}.values.map {
@@ -107,7 +110,7 @@ fun report(data:List<Listening>,songs:List<Song>,filter:PeriodFilter,end:LocalDa
         Rank(name(song).ifBlank { "Sem identificação" },song,it.sumOf { r->r.ms })
     }.sortedByDescending { it.ms }
     val memory=data.filter { it.day==end.minusYears(1).toEpochDay() && it.song in catalog }
-        .groupBy { it.song }.maxByOrNull { it.value.sumOf { row->row.ms } }?.key?.let { catalog[it] }
+        .groupBy { catalog.getValue(it.song).id }.maxByOrNull { it.value.sumOf { row->row.ms } }?.key?.let { catalog[it] }
     return Report(hours.sum(),prior,hours,days,if(prev>=last-1)run else 0,best,
         grouped({it.artist},{it.artist}),tracks,grouped({it.artist to it.album},{it.album}),memory,dates.size)
 }

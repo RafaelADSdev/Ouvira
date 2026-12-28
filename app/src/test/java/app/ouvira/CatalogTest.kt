@@ -44,7 +44,7 @@ class CatalogTest {
             dao.save(track("b"))
             val row=Listening("a",1,20,5000)
             dao.record(listOf(row,row,row.copy(song="b",ms=8000)))
-            Assert.assertEquals(listOf("a","b"),dao.annualTop(1,2).first())
+            Assert.assertEquals(listOf("a","b"),dao.library().annualTop(dao.annualTimes(1,2).first()))
             Assert.assertEquals(10000L,dao.listening().first().first {it.song=="a"}.ms)
             val card=replayCard(app,report(dao.listening().first(),dao.catalog(),PeriodFilter.ALL,java.time.LocalDate.now()),"2026",0xff38207c.toInt())
             Assert.assertEquals(1080,card.width)

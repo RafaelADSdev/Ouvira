@@ -29,9 +29,10 @@ class SyncWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p) {
     }
 }
 suspend fun Ouvira.queue(songs:List<Song>, manual:Boolean=false) {
+    if(songs.isEmpty()) return
     val o=readOptions()
     if(o.target.isBlank()){ notices.emit("Escolha uma pasta de destino em Downloads."); return }
-    val ids=songs.filter { needsDownload(it.cloud,it.fresh,!manual,false,manual) && !it.trashed }.map{it.id}.distinct()
+    val ids=dao.library().downloadIds(songs,manual)
     if(ids.isEmpty()) return
     dao.enqueue(ids.map { Transfer(it) })
     transfers(o.wifi)
@@ -61,8 +62,8 @@ class TransferWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
         try {
             while(isActive){
                 val job=dao.next() ?: break
-                val song=dao.find(job.id)
-                if(song==null || song.fresh || song.trashed || song.hidden){ dao.cancel(job.id); continue }
+                val song=dao.pendingDownload(job.id)
+                if(song==null){ dao.cancel(job.id); continue }
                 try {
                     setForeground(foreground(song.title))
                     download(song)
@@ -125,7 +126,6 @@ class TransferWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
             withContext(NonCancellable) {
                 dao.copyAt(s.id,work.toString(),s.revision,true,checksum.value)
                 committed=true
-                dao.hideDuplicate(work.toString())
                 val updated=requireNotNull(dao.find(s.id))
                 dao.merge(app.files.metadata(updated))
             }

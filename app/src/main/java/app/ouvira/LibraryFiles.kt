@@ -107,7 +107,7 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
                     catch(e:Exception) { errors.add(s.name) }
                 }
                 // Never detach a managed copy on transient errors or a revoked permission.
-                val offline=dao.catalog().filter { it.cloud && it.offline }
+                val offline=dao.downloads()
                 for(s in offline) {
                     if(!readable(s.local)) {
                         if(!cr.persistedUriPermissions.any { it.isReadPermission && s.local.startsWith(it.uri.toString()+"/") }) continue
@@ -128,7 +128,7 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
     private suspend fun local(s:Source) {
         val tree=Uri.parse(s.id)
         val known=dao.from(s.id).associateBy { it.id }
-        val downloaded=dao.catalog().filter { it.cloud && it.offline }.map { it.local }.toSet()
+        val downloaded=dao.downloads().map { documentKey(it.local) }.toSet()
         val seen=hashSetOf<String>()
         val todo=ArrayDeque<Pair<String,String>>()
         todo.add(Docs.getTreeDocumentId(tree) to s.name)
@@ -152,8 +152,11 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
                     when {
                         mime==Doc.MIME_TYPE_DIR -> todo.add(key to "$path/$name")
                         name.endsWith(".lrc",true) -> lrc[title.lowercase()]=uri
-                        audio(name,mime) && uri !in downloaded -> {
+                        audio(name,mime) -> {
                             val id="local:${tree.authority}:$key"
+                            // Keep links from existing playlists. New downloads already
+                            // have a Drive row and need no second entry from the tree.
+                            if(downloaded.isNotEmpty() && id !in known && documentKey(uri) in downloaded) continue
                             seen.add(id)
                             val rev="${c.getLong(3)}-${c.getLong(4)}"
                             val prev=known[id]
@@ -199,12 +202,13 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
                 seen.add(key)
                 val prev=dao.find(key)
                 val song=if(prev!=null && prev.revision==f.version && prev.fileName==f.name)
-                    prev.copy(source=s.id,folder=path,fileName=f.name,trashed=false,hidden=false)
+                    prev.copy(source=s.id,folder=path,fileName=f.name,bytes=f.size.takeIf { it>0 } ?: prev.bytes,
+                        trashed=false,hidden=false)
                 else Song(key,s.id,f.name.substringBeforeLast('.'),"Google Drive","Sem álbum",path,f.name,
                     f.mime,remote=f.id,revision=f.version,bytes=f.size)
                 if(song!=prev) dao.merge(song)
             }
-            status.value="${seen.size} faixas • ${s.name}"
+            status.value="${seen.size} arquivos verificados • ${s.name}"
         }
         val options=app.readOptions()
         val rows=dao.from(s.id)
