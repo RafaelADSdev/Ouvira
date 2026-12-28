@@ -9,7 +9,7 @@ class MoreMenuTest {
 
     @Test fun noLostActionsOrDuplicateDestinations() {
         val all = routes(" ")
-        assertEquals(17, all.size)
+        assertEquals(18, all.size)
         assertEquals(all.toSet().size, all.size)
         assertEquals(all - "recognize", routes("", true))
         assertTrue(routes("microfone", true).isEmpty())
@@ -17,6 +17,7 @@ class MoreMenuTest {
 
     @Test fun matchesIntentAndAccentsWithoutChangingOrder() {
         assertEquals(listOf("manageLibrary"), routes(" BACKUP   edicoes "))
+        assertEquals(listOf("about"), routes("diagnostico versao", true))
         assertEquals(listOf("connect"), routes("chromecast"))
         assertEquals(listOf("discover", "imports"), routes("spotify"))
         assertEquals(listOf("downloads"), routes("viagem"))

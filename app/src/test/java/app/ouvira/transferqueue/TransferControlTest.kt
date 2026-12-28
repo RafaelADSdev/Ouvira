@@ -2,9 +2,8 @@ package app.ouvira
 
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -101,6 +100,41 @@ class TransferControlTest {
         assertEquals(2, app.queue(songs))
         assertEquals(0, app.queue(songs))
         assertEquals(2, app.dao.transfers().first().size)
+    }
+
+    @Test fun manualRequeueCanFollowCancelWhileTheOldAttemptCleansUp() = runBlocking(Dispatchers.IO) {
+        app.dao.enqueue(listOf(Transfer("a")))
+        val started = CompletableDeferred<Unit>()
+        val cleaning = CompletableDeferred<Unit>()
+        val finishCleanup = CompletableDeferred<Unit>()
+        val old = async {
+            transferRuns.run(profile, "a", { app.dao.requested("a") != 0 }) {
+                try {
+                    started.complete(Unit)
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) {
+                        cleaning.complete(Unit)
+                        finishCleanup.await()
+                    }
+                }
+            }
+        }
+        val cancel = async {
+            started.await()
+            app.controlTransfers(profile, setOf("a"), TransferCommand.CANCEL)
+        }
+        try {
+            withTimeout(5000) { cleaning.await() }
+            assertEquals(TRANSFER_CANCELED, states()["a"])
+            assertEquals(1, app.queue(listOf(track("a")), manual = true))
+            assertFalse(transferRuns.idle)
+        } finally {
+            finishCleanup.complete(Unit)
+        }
+        assertEquals(1, cancel.await())
+        assertFalse(old.await())
+        assertEquals("", states()["a"])
     }
 
     @Test fun batchesLargerThanTheSqliteVariableLimit() = runBlocking(Dispatchers.IO) {

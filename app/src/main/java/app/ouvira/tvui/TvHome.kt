@@ -49,6 +49,7 @@ internal fun tvDestinations(restricted: Boolean): List<TvDestination> = buildLis
     add(TvDestination("listening", "Minha escuta", I.History))
     add(TvDestination("downloads", "Downloads", I.Download))
     add(TvDestination("sound", "Áudio e filas", I.Speaker))
+    add(TvDestination("about", "Sobre e privacidade", I.Info))
     if (!restricted) {
         add(TvDestination("imports", "Importar playlists", I.PlaylistAdd))
         add(TvDestination("sources", "Pastas e contas", I.FolderOpen))

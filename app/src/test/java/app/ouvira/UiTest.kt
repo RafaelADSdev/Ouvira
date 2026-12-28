@@ -236,6 +236,21 @@ class UiTest {
         compose.onNodeWithText("Backup e restauração").assertIsDisplayed()
     }
 
+    @Test fun privacyOpensFromMenuWithoutAccountOrPermissionDialog() {
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Buscar opção").performTextInput("diagnostico")
+        compose.onNodeWithText("Sobre e privacidade").performClick()
+        compose.onNodeWithText("Sobre o Ouvira").assertIsDisplayed()
+        compose.onNodeWithText("Privacidade e dados").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    fun televisionHasDirectAccessToDiagnostics() {
+        compose.onNodeWithText("Sobre e privacidade").performScrollTo().performClick()
+        compose.onNodeWithText("Sobre o Ouvira").assertIsDisplayed()
+        compose.onNodeWithText("Atualizar diagnóstico").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun mainMenuShowsLocalProfiles(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Perfis locais").performClick()

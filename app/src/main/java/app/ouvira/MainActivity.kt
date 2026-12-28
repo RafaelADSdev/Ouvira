@@ -383,6 +383,7 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                             "sound"->SoundScreen(vm)
                                             "multiQueue"->MultiQueueScreen(vm,vm::back)
                                             "profiles"->ProfileScreen(vm)
+                                            "about"->AboutScreen(vm,vm::back)
                                             "family"->FamilyScreen(vm,vm::back)
                                             "account"->AccountScreen(vm,vm::back){vm.go("sync")}
                                             "sync"->SyncScreen(vm)

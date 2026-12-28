@@ -23,11 +23,11 @@ class TransferRunsTest {
             }
         }
         started.await()
-        runs.stop("local", setOf("b"))
-        runs.stop("outro", setOf("a"))
+        assertNull(runs.cancel("local", setOf("b")))
+        assertNull(runs.cancel("outro", setOf("a")))
         assertTrue(result.isActive)
         assertFalse(cleaned)
-        runs.stop("local", setOf("a", "b"))
+        runs.cancel("local", setOf("a", "b"))!!.join()
         assertTrue(cleaned)
         assertFalse(result.await())
         assertTrue(runs.idle)
@@ -54,7 +54,7 @@ class TransferRunsTest {
             }
         }
         started.await()
-        runs.stop("local", setOf("a"))
+        runs.cancel("local", setOf("a"))!!.join()
         assertFalse(result.await())
     }
 
@@ -68,25 +68,42 @@ class TransferRunsTest {
 
     @Test fun stoppingTheWorkerStillCancelsIt() = runBlocking {
         val started = CompletableDeferred<Unit>()
+        val cleaning = CompletableDeferred<Unit>()
+        val allowCleanup = CompletableDeferred<Unit>()
         val worker = async(SupervisorJob()) {
             runs.run("local", "a", { true }) {
-                started.complete(Unit)
-                awaitCancellation()
+                try {
+                    started.complete(Unit)
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) {
+                        cleaning.complete(Unit)
+                        allowCleanup.await()
+                    }
+                }
             }
         }
         started.await()
-        worker.cancelAndJoin()
+        worker.cancel()
+        cleaning.await()
+        try {
+            assertFalse(runs.idle)
+        } finally {
+            allowCleanup.complete(Unit)
+            worker.join()
+        }
         assertTrue(worker.isCancelled)
         assertTrue(runs.idle)
     }
 
-    @Test fun onlyGeneratedPartialsOfKnownRowsAreOurs() {
-        val name = partialFileName("a")
-        val owners = setOf(shortId("a"))
-        assertTrue(isOwnPartial(name, owners))
-        assertFalse(isOwnPartial(name, setOf(shortId("b"))))
-        assertFalse(isOwnPartial("$name.mp3", owners))
-        assertFalse(isOwnPartial(".ouvira-musica.part", owners))
-        assertFalse(isOwnPartial("a.mp3", owners))
+    @Test fun onlyGeneratedPartialsOfTheActiveProfileAreOurs() {
+        val name = partialFileName("local")
+        assertNotEquals(name, partialFileName("local"))
+        assertTrue(isOwnPartial(name, "local"))
+        assertFalse(isOwnPartial(name, "outro"))
+        assertFalse(isOwnPartial(".ouvira-${shortId("local")}-123.part", "local"))
+        assertFalse(isOwnPartial("$name.mp3", "local"))
+        assertFalse(isOwnPartial(".ouvira-musica.part", "local"))
+        assertFalse(isOwnPartial("a.mp3", "local"))
     }
 }

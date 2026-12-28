@@ -5,6 +5,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
+import java.util.UUID
 
 internal enum class TransferCommand { PAUSE, RESUME, RETRY, CANCEL }
 
@@ -29,46 +30,48 @@ internal class TransferRuns {
 
     /** Returns false when a control stopped the item. Stopping the caller still throws. */
     suspend fun run(profile: String, id: String, requested: suspend () -> Boolean, block: suspend () -> Unit): Boolean =
-        supervisorScope {
-            val job = async(start = CoroutineStart.LAZY) { block() }
-            val run = Run(profile, id, job)
-            // Publish before checking the row. A control writes the row before looking here,
-            // therefore at least one side always notices the other.
-            current = run
-            try {
-                if (requested()) {
-                    job.await()
-                    true
-                } else {
-                    job.cancel()
-                    false
+        try {
+            supervisorScope {
+                val job = async(start = CoroutineStart.LAZY) { block() }
+                val run = Run(profile, id, job)
+                // Publish before reading the row so either the read or cancel sees the change.
+                current = run
+                try {
+                    if (requested()) {
+                        job.await()
+                        true
+                    } else {
+                        job.cancel()
+                        false
+                    }
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    when {
+                        // A cancelled read may surface as an I/O error. It is still a stop.
+                        run.stopped -> false
+                        // A provider can also report its own failure as a cancellation.
+                        e is CancellationException -> throw IOException("Download interrompido.", e)
+                        else -> throw e
+                    }
                 }
-            } catch (e: Exception) {
-                currentCoroutineContext().ensureActive()
-                when {
-                    // A cancelled read may surface as an I/O error. It is still a stop.
-                    run.stopped -> false
-                    // A provider can also report its own failure as a cancellation.
-                    e is CancellationException -> throw IOException("Download interrompido.", e)
-                    else -> throw e
-                }
-            } finally {
-                current = null
             }
+        } finally {
+            // await() may throw before the child clears its temporary document.
+            current = null
         }
 
-    /** A blocked network read ends by its own timeout, so the wait is limited. */
-    suspend fun stop(profile: String, ids: Set<String>) {
-        val run = current ?: return
-        if (run.profile != profile || run.id !in ids) return
+    /** Mark the attempt stopped before another command can make its row pending again. */
+    fun cancel(profile: String, ids: Set<String>): Job? {
+        val run = current ?: return null
+        if (run.profile != profile || run.id !in ids) return null
         run.stopped = true
         run.job.cancel()
-        withTimeoutOrNull(3000) { run.job.join() }
+        return run.job
     }
 }
 
 internal val transferRuns = TransferRuns()
-private val controls = Mutex()
+internal val transferChanges = Mutex()
 
 /**
  * Applies [command] to the rows it makes sense for and returns how many changed.
@@ -85,7 +88,8 @@ internal suspend fun Ouvira.controlTransfers(profileId: String, ids: Set<String>
     }
     // Once the rows change, finish stopping or scheduling even if the screen closes.
     return withContext(Dispatchers.IO + NonCancellable) {
-        controls.withLock {
+        val (changed, stopping) = transferChanges.withLock {
+            if (profiles.active !== owner) return@withContext 0
             val dao = owner.db.dao()
             val changed = owner.db.withTransaction {
                 val rows = dao.allJobs().filter { it.id in ids }
@@ -103,19 +107,24 @@ internal suspend fun Ouvira.controlTransfers(profileId: String, ids: Set<String>
                 eligible.map { it.id }.chunked(900).forEach { dao.markJobs(it, state) }
                 eligible.mapTo(HashSet()) { it.id }
             }
-            if (changed.isNotEmpty()) {
+            val stopping = if (changed.isEmpty()) null else if (starts) {
                 // With nothing in flight, replacing also discards an old retry delay.
-                if (starts) transfers(options.wifi, replace = transferRuns.idle)
-                else transferRuns.stop(profileId, changed)
+                startProfileTransfers(profileId, options.wifi, replace = transferRuns.idle)
+                null
+            } else {
+                transferRuns.cancel(profileId, changed)
             }
-            changed.size
+            changed.size to stopping
         }
+        // A provider read can remain blocked until its own timeout.
+        if (stopping != null) withTimeoutOrNull(3000) { stopping.join() }
+        changed
     }
 }
 
-private val partialName = Regex("""\.ouvira-([0-9a-f-]{36})-\d+\.part""")
-internal fun partialFileName(id: String) = ".ouvira-${shortId(id)}-${System.nanoTime().and(Long.MAX_VALUE)}.part"
+private val partialName = Regex("""\.ouvira-download-([0-9a-f-]{36})-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part""")
+internal fun partialFileName(profileId: String) = ".ouvira-download-${shortId(profileId)}-${UUID.randomUUID()}.part"
 
-/** [owners] holds the short ids of this profile's own rows. Anything else is never ours to delete. */
-internal fun isOwnPartial(name: String, owners: Set<String>) =
-    partialName.matchEntire(name)?.let { it.groupValues[1] in owners } == true
+// Legacy names did not identify a profile, so they cannot be attributed in shared folders.
+internal fun isOwnPartial(name: String, profileId: String) =
+    partialName.matchEntire(name)?.let { it.groupValues[1] == shortId(profileId) } == true

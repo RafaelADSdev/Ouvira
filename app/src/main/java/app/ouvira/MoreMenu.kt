@@ -27,7 +27,8 @@ private val sections = linkedMapOf(
         MenuEntry("account", I.CloudSync, "Conta Ouvira", "login entrar senha sincronizar aparelhos"),
         MenuEntry("profiles", I.AccountCircle, "Perfis locais", "família controle parental pin"),
         MenuEntry("settings", I.Settings, "Configurações", "tema aparência cores opções android auto carro"),
-        MenuEntry("groups", I.Groups, "Grupos e permissões", "bloqueios acesso")
+        MenuEntry("groups", I.Groups, "Grupos e permissões", "bloqueios acesso"),
+        MenuEntry("about", I.Info, "Sobre e privacidade", "diagnóstico suporte versão ajuda relatório")
     ),
     "Ouvir e compartilhar" to listOf(
         MenuEntry("sound", I.Speaker, "Áudio e filas", "equalizador eq volume fones saída"),

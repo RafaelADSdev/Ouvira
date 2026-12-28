@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ouvira.libraryui.LibraryNotice
 import app.ouvira.libraryui.LibrarySearchBar
+import app.ouvira.libraryui.LibraryWelcome
 import app.ouvira.libraryui.awaitLibrarySearch
 import app.ouvira.libraryui.collectLibraryContent
 import kotlinx.coroutines.*
@@ -179,7 +180,11 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
         if(status.isNotEmpty()){
             Label(status,12,muted,modifier=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=2)
         }
-        if(rows.isEmpty() && sources.isEmpty() && !searching){ Welcome(vm); return@Column }
+        if(rows.isEmpty() && sources.isEmpty() && !searching){
+            if(status.isNotEmpty()) LibraryNotice(I.LibraryMusic,"Lendo suas músicas…")
+            else EmptyLibrary(vm)
+            return@Column
+        }
         if(selection!=null) SelectionHeader(vm,tab,selection,searching)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=scroll,
             contentPadding=PaddingValues(bottom=18.dp+LocalPlayerInset.current)){
@@ -309,39 +314,23 @@ fun numberSongs(count:Int)=if(count==1)"1 música" else "$count músicas"
         Action(I.PlayCircle,"Reproduzir lista",lilac,32){vm.play(tracks,0)}
     }
 }
-@Composable private fun Welcome(vm:LibraryModel){
-    val a=LocalActions.current
-    BoxWithConstraints(Modifier.fillMaxSize()){
-        val largeText=LocalDensity.current.fontScale>=1.3f
-        val art=maxHeight.times(if(largeText) .22f else .32f).coerceIn(84.dp,204.dp)
-        val bottom=18.dp+LocalPlayerInset.current
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min=maxHeight)
-            .padding(start=24.dp,end=24.dp,top=18.dp,bottom=bottom),horizontalAlignment=Alignment.CenterHorizontally,
-            verticalArrangement=Arrangement.Center){
-            val tint=lilac
-            Canvas(Modifier.size(art)) {
-                val r=size.width/2
-                drawCircle(Brush.linearGradient(listOf(Color(0xff43376b),Color(0xff191625),Color(0xff504373))),r*.94f)
-                repeat(17){ drawCircle(Color.White.copy(alpha=.09f),r*(.48f+it*.026f),style=androidx.compose.ui.graphics.drawscope.Stroke(.7.dp.toPx())) }
-                drawCircle(Brush.sweepGradient(listOf(Color.Transparent,tint.copy(alpha=.32f),Color.Transparent,
-                    Color.Transparent,tint.copy(alpha=.3f),Color.Transparent)),r*.93f)
-                drawCircle(Brush.linearGradient(listOf(Color(0xffffd6ac),Color(0xffc29af9),Color(0xff754acc))),r*.455f)
-                drawCircle(Color(0xff181425),r*.075f)
-                drawArc(Color(0xffffdcc5),205f,42f,false,Offset(r*.06f,r*.06f),Size(r*1.88f,r*1.88f),
-                    style=androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx(),cap=StrokeCap.Round))
-            }
-            Spacer(Modifier.height(20.dp))
-            Label("Sua biblioteca",29,weight=FontWeight.ExtraBold,lines=2,align=TextAlign.Center,
-                modifier=Modifier.semantics { heading() })
-            Label("Escolha uma pasta para começar a ouvir suas músicas.",16,muted,modifier=Modifier.widthIn(max=305.dp).padding(top=9.dp,bottom=20.dp),lines=4,align=TextAlign.Center)
-            Button(onClick=a.tree,modifier=Modifier.widthIn(max=330.dp).fillMaxWidth().heightIn(min=56.dp)){
-                Icon(I.FolderOpen,null);Spacer(Modifier.width(10.dp)); Text("Escolher pasta do celular",fontSize=16.sp,textAlign=TextAlign.Center)
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick={vm.show("driveInfo")},modifier=Modifier.widthIn(max=330.dp).fillMaxWidth().heightIn(min=56.dp)){
-                Icon(I.CloudQueue,null);Spacer(Modifier.width(10.dp)); Text("Usar Google Drive",fontSize=16.sp,textAlign=TextAlign.Center)
-            }
-            TextButton(a.docs,modifier=Modifier.padding(top=8.dp)){Text("Selecionar arquivos")}
-        }
+@Composable private fun EmptyLibrary(vm: LibraryModel) {
+    val app = vm.app
+    val profileId = app.profiles.active.id
+    val familyRevision by remember(app) { FamilyGate.revision(app) }.collectAsStateWithLifecycle()
+    val protected = remember(app, profileId, familyRevision) { FamilyGate.isProtected(app, profileId) }
+    val actions = LocalActions.current
+
+    fun addMusic(action: () -> Unit) {
+        if (app.profiles.active.id == profileId && !FamilyGate.isProtected(app, profileId)) action()
     }
+
+    LibraryWelcome(
+        profileId = profileId,
+        canAddMusic = !protected,
+        onFolder = { addMusic(actions.tree) },
+        onFiles = { addMusic(actions.docs) },
+        onDrive = { addMusic { vm.show("driveInfo") } },
+        onPrivacy = { vm.go("about") }
+    )
 }

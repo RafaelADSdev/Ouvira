@@ -5,8 +5,11 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
+import android.os.SystemClock
 import android.provider.DocumentsContract as Docs
 import androidx.core.app.NotificationCompat
+import androidx.room.withTransaction
 import androidx.work.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -18,13 +21,14 @@ internal class DownloadSpaceException : IOException("Espaço insuficiente após 
 
 // For on-device trees, recheck during the copy in case another app consumes space.
 // Other providers can report only their own write errors.
-internal class DownloadSpace(app:Ouvira,tree:Uri) {
-    private val root=app.storageVolumeRoot(tree)
-    private val preferences=StoragePreferences(app,app.profiles.active)
+internal class DownloadSpace(app:Ouvira,tree:Uri,owner:ProfileLibrary=app.profiles.active) {
+    private val root=app.storageVolumeRoot(tree) ?: if(tree.authority=="com.android.externalstorage.documents") {
+        throw IOException("O volume de destino está indisponível.")
+    } else null
+    private val preferences=StoragePreferences(app,owner)
     fun requireRoom(bytes:Long) {
         val folder=root ?: return
-        val free=android.os.StatFs(folder.path).availableBytes
-        if(free-preferences.reserve().coerceAtLeast(0)<bytes.coerceAtLeast(0))throw DownloadSpaceException()
+        requireDownloadSpace(StatFs(folder.path).availableBytes,preferences.reserve(),bytes)
     }
 }
 
@@ -48,30 +52,45 @@ class SyncWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p) {
 suspend fun Ouvira.queue(songs:List<Song>, manual:Boolean=false):Int {
     if(songs.isEmpty()) return 0
     val owner=profiles.active
-    val o=readOptions()
+    val o=readOptionsFor(owner.id)
     if(o.target.isBlank()){ notices.emit("Escolha uma pasta de destino em Downloads."); return 0 }
     val index=personalIndex()
     val ids=index.downloadIds(songs,manual).filter { id->index.byId[id]?.let { permits(it,true) }==true }
-    if(ids.isEmpty() || profiles.active!==owner) return 0
-    val dao=owner.db.dao()
-    // Another source may hold the same recording. Its row also counts as a decision.
-    val decided=if(manual) emptySet<String>() else dao.allJobs().mapTo(HashSet()) { index.byId[it.id]?.id ?: it.id }
-    val changed=dao.requestJobs(ids.filter { it !in decided },manual)
-    // Without new rows, only make sure that a worker exists instead of growing the chain.
-    startTransfers(o.wifi,if(changed>0) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP)
-    return changed
+    if(ids.isEmpty()) return 0
+    return transferChanges.withLock {
+        if(profiles.active!==owner) return@withLock 0
+        withContext(NonCancellable) {
+            val dao=owner.db.dao()
+            // Another source may hold the same recording. Its row also counts as a decision.
+            val decided=if(manual) emptySet<String>() else dao.allJobs().mapTo(HashSet()) { index.byId[it.id]?.id ?: it.id }
+            val changed=dao.requestJobs(ids.filter { it !in decided },manual)
+            // Without new rows, only make sure that a worker exists instead of growing the chain.
+            startTransfers(owner.id,o.wifi,if(changed>0) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP)
+            changed
+        }
+    }
 }
+
+private const val TRANSFER_PROFILE = "profile"
+
 fun Ouvira.transfers(wifi:Boolean,replace:Boolean=false)=
-    startTransfers(wifi,if(replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE)
-private fun Ouvira.startTransfers(wifi:Boolean,policy:ExistingWorkPolicy){
+    startProfileTransfers(profiles.active.id,wifi,replace)
+
+internal fun Ouvira.startProfileTransfers(profileId:String,wifi:Boolean,replace:Boolean)=
+    startTransfers(profileId,wifi,if(replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE)
+
+private fun Ouvira.startTransfers(profileId:String,wifi:Boolean,policy:ExistingWorkPolicy){
     val req=OneTimeWorkRequestBuilder<TransferWorker>().setConstraints(Constraints.Builder()
         .setRequiresStorageNotLow(true).setRequiredNetworkType(if(wifi) NetworkType.UNMETERED else NetworkType.CONNECTED)
-        .build()).setBackoffCriteria(BackoffPolicy.LINEAR,30,TimeUnit.SECONDS).build()
-    WorkManager.getInstance(this).enqueueUniqueWork("downloads",policy,req)
+        .build()).setInputData(workDataOf(TRANSFER_PROFILE to profileId))
+        .setBackoffCriteria(BackoffPolicy.LINEAR,30,TimeUnit.SECONDS).build()
+    WorkManager.getInstance(this).enqueueUniqueWork("downloads:$profileId",policy,req)
 }
+
+private class DownloadDestinationChanged : IOException()
+
 class TransferWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
     private val app=applicationContext as Ouvira
-    private val dao get()=app.dao
     private val cr=app.contentResolver
     private fun foreground(title:String):ForegroundInfo {
         val channel="offline"
@@ -84,110 +103,173 @@ class TransferWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
         return if(Build.VERSION.SDK_INT>=29) ForegroundInfo(42,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else ForegroundInfo(42,n)
     }
     override suspend fun doWork()=app.profiles.work.withLock { withContext(Dispatchers.IO){
+        val owner=app.profiles.active
+        val scheduledProfile=inputData.getString(TRANSFER_PROFILE)
+        if(scheduledProfile==null){
+            // Work queued by earlier releases had no owner. Reschedule using current settings.
+            app.startTransfers(owner.id,app.readOptionsFor(owner.id).wifi,ExistingWorkPolicy.KEEP)
+            return@withContext Result.success()
+        }
+        if(scheduledProfile!=owner.id) return@withContext Result.success()
+        val dao=owner.db.dao()
         try {
-            val profile=app.profiles.active.id
-            clearPartials()
-            while(isActive){
+            var clearedTarget: String? = null
+            while(isActive && app.profiles.active===owner){
+                val target=app.readOptionsFor(owner.id).target
+                if(target.isBlank()) break
+                if(clearedTarget!=target){
+                    clearPartials(Uri.parse(target),owner)
+                    clearedTarget=target
+                }
+                ensureActive()
+                if(app.profiles.active!==owner) break
                 val job=dao.next() ?: break
-                val song=dao.pendingDownload(job.id)
-                if(song==null){ dao.discardJob(job.id); continue }
-                if(!app.permits(song,true)){ dao.failed(job.id,"Download bloqueado para este perfil."); continue }
                 try {
-                    // Android may refuse a foreground start from the background. The download
-                    // can still run as regular work, which the system limits and reschedules.
-                    try { setForeground(foreground(song.title)) }
-                    catch(_:IllegalStateException) { ensureActive() }
-                    transferRuns.run(profile,song.id,{ dao.requested(song.id)!=0 }) { download(song) }
-                } catch(e:CancellationException){ throw e }
-                catch(e:Exception){
-                    // A dropped connection is not a failure of this file. Keep it pending.
-                    if(e is IOException && !app.online()) return@withContext Result.retry()
-                    dao.failed(job.id, when {
-                        e is DownloadSpaceException -> "Espaço insuficiente após a reserva. Confira Armazenamento e nuvens."
-                        e is SecurityException -> "Autorize novamente a pasta."
-                        !app.permits(song,true) -> "Download bloqueado para este perfil."
-                        else -> "Confira o acesso, a conexão e o espaço livre."
-                    })
+                    var retry=false
+                    val finished=transferRuns.run(owner.id,job.id,{ dao.requested(job.id)!=0 }) {
+                        retry=attempt(owner,job.id,target)
+                    }
+                    if(finished && retry) return@withContext Result.retry()
                 } finally { app.progress.value=null }
             }
             Result.success()
         } finally { app.progress.value=null }
     } }
-    // finally blocks do not run when the process dies. Remove only the leftovers whose
-    // generated name matches a row of this profile.
-    private suspend fun clearPartials() {
-        val target=app.readOptions().target
-        if(target.isBlank()) return
-        val owners=dao.allJobs().mapTo(HashSet()) { shortId(it.id) }
-        if(owners.isEmpty()) return
-        runCatching {
-            val tree=Uri.parse(target)
-            children(tree).filter { isOwnPartial(it.second,owners) }.forEach { (id,_) ->
-                runCatching { Docs.deleteDocument(cr,Docs.buildDocumentUriUsingTree(tree,id)) }
+
+    private suspend fun attempt(owner:ProfileLibrary,id:String,target:String):Boolean {
+        val dao=owner.db.dao()
+        val song=transferChanges.withLock {
+            dao.pendingDownload(id).also { if(it==null) dao.discardJob(id) }
+        } ?: return false
+        try {
+            checkAttempt(owner,song,target)
+            // Android may refuse a foreground start, in which case ordinary work can continue.
+            try { setForeground(foreground(song.title)) }
+            catch(_:IllegalStateException) { currentCoroutineContext().ensureActive() }
+            download(owner,song,target)
+        } catch(e:Exception){
+            transferChanges.withLock {
+                currentCoroutineContext().ensureActive()
+                if(app.profiles.active!==owner || dao.requested(id)==0) return false
+                if(e is DownloadDestinationChanged || app.readOptionsFor(owner.id).target!=target) return false
+                // A disconnected transfer stays pending for WorkManager to retry.
+                if(e is IOException && e !is DownloadSpaceException && !app.online()) return true
+                dao.failed(id,when {
+                    e is DownloadSpaceException -> "Espaço insuficiente após a reserva. Confira Armazenamento e nuvens."
+                    !app.permits(song,true) -> "Download bloqueado para este perfil."
+                    e is SecurityException -> "Autorize novamente a pasta."
+                    else -> "Confira o acesso, a conexão e o espaço livre."
+                })
+            }
+        }
+        return false
+    }
+
+    // Profile work is serialized, so these names are leftovers after an interrupted process.
+    private suspend fun clearPartials(tree:Uri,owner:ProfileLibrary) {
+        try {
+            for(child in children(tree)) {
+                currentCoroutineContext().ensureActive()
+                if(app.profiles.active!==owner) return
+                if(child.mime!=null && child.mime!=Docs.Document.MIME_TYPE_DIR && isOwnPartial(child.name,owner.id)) {
+                    deleteTemporary(Docs.buildDocumentUriUsingTree(tree,child.id))
+                }
+            }
+        } catch(e:CancellationException){ throw e }
+        catch(_:Exception){ /* The actual download reports an inaccessible destination. */ }
+    }
+
+    private fun deleteTemporary(uri:Uri) {
+        runCatching { Docs.deleteDocument(cr,uri) }
+    }
+
+    private data class Child(val id:String,val name:String,val mime:String?)
+
+    private suspend fun children(tree:Uri):List<Child> {
+        val uri=Docs.buildChildDocumentsUriUsingTree(tree,Docs.getTreeDocumentId(tree))
+        val columns=arrayOf(Docs.Document.COLUMN_DOCUMENT_ID,Docs.Document.COLUMN_DISPLAY_NAME,Docs.Document.COLUMN_MIME_TYPE)
+        val coroutine=currentCoroutineContext()
+        return requireNotNull(cr.query(uri,columns,null,null,null)).use { cursor ->
+            buildList {
+                while(cursor.moveToNext()) {
+                    coroutine.ensureActive()
+                    add(Child(cursor.getString(0),cursor.getString(1).orEmpty(),cursor.getString(2)))
+                }
             }
         }
     }
-    private fun children(tree:Uri):List<Pair<String,String>> {
-        val uri=Docs.buildChildDocumentsUriUsingTree(tree,Docs.getTreeDocumentId(tree))
-        return requireNotNull(cr.query(uri,arrayOf(Docs.Document.COLUMN_DOCUMENT_ID,Docs.Document.COLUMN_DISPLAY_NAME),null,null,null)).use {
-            buildList { while(it.moveToNext()) add(it.getString(0) to it.getString(1).orEmpty()) }
-        }
+
+    private suspend fun checkAttempt(owner:ProfileLibrary,s:Song,target:String) {
+        currentCoroutineContext().ensureActive()
+        check(app.profiles.active===owner && app.permits(s,true))
+        if(app.readOptionsFor(owner.id).target!=target) throw DownloadDestinationChanged()
+        check(owner.db.dao().requested(s.id)!=0)
+        currentCoroutineContext().ensureActive()
     }
-    private suspend fun download(s:Song) {
-        val target=app.readOptions().target
-        check(target.isNotBlank())
+
+    private suspend fun download(owner:ProfileLibrary,s:Song,target:String) {
         val tree=Uri.parse(target)
-        val root=treeRoot(tree)
-        val space=DownloadSpace(app,tree)
+        val space=DownloadSpace(app,tree,owner)
         space.requireRoom(s.bytes)
         val name=safeName(s.fileName)
-        val partial=Docs.createDocument(cr,root,"application/octet-stream",partialFileName(s.id)) ?: throw IOException()
+        checkAttempt(owner,s,target)
+        val partial=Docs.createDocument(cr,treeRoot(tree),"application/octet-stream",partialFileName(owner.id)) ?: throw IOException()
         var work=partial
         var committed=false
+        val dao=owner.db.dao()
         try {
-            val checksum=java.util.zip.CRC32()
-            var written=0L
-            var last=0L
-            app.drive.read(s) { input ->
-                requireNotNull(cr.openOutputStream(work,"w")).buffered().use { output ->
-                    val buffer=ByteArray(65536)
-                    while(true) {
-                        currentCoroutineContext().ensureActive()
-                        val n=input.read(buffer)
-                        if(n<0) break
-                        if(written%STORAGE_MIB<n)space.requireRoom(maxOf(n.toLong(),s.bytes-written))
-                        output.write(buffer,0,n)
-                        checksum.update(buffer,0,n)
-                        written+=n
-                        if(System.currentTimeMillis()-last>350){
-                            last=System.currentTimeMillis()
-                            if(dao.requested(s.id)==0) throw IOException()
-                            app.progress.value=s.id to if(s.bytes>0) (written*100/s.bytes).toInt() else -1
+            var last=SystemClock.elapsedRealtime()-350
+            val revision=s.revision.takeIf { s.source.startsWith("drive:") && !s.remote.startsWith("content:") }
+            checkAttempt(owner,s,target)
+            val contents=app.drive.read(s) { input ->
+                checkAttempt(owner,s,target)
+                requireNotNull(cr.openOutputStream(partial,"w")).use { output ->
+                    copyTransfer(input,output,s.bytes,revision,space::requireRoom) { written ->
+                        val now=SystemClock.elapsedRealtime()
+                        if(now-last>=350){
+                            checkAttempt(owner,s,target)
+                            last=now
+                            app.progress.value=s.id to if(s.bytes>0) (100.0*written/s.bytes).toInt() else -1
                         }
                     }
                 }
             }
-            check(written>0 && (s.bytes<0 || written==s.bytes) && dao.requested(s.id)!=0)
             space.requireRoom(0)
-            check(app.readOptions().target==target)
-            // Verify before giving the file its final name.
-            val length=cr.openAssetFileDescriptor(work,"r")?.use { it.length } ?: throw IOException()
-            check(length<0 || length==written)
-            check(app.files.fileChecksum(work)==checksum.value)
-            val names=children(tree).mapTo(HashSet()) { it.second.lowercase() }
+            checkAttempt(owner,s,target)
+            requireNotNull(cr.openInputStream(partial)).use { verifyTransfer(it,contents) }
+            val names=children(tree).mapTo(HashSet()) { it.name.lowercase() }
             val unique=generateSequence(0){it+1}.map { i ->
                 if(i==0) name else name.substringBeforeLast('.')+" ($i)"+name.lastIndexOf('.').let { if(it>0) name.substring(it) else "" }
             }.first { it.lowercase() !in names }
-            work=Docs.renameDocument(cr,partial,unique) ?: throw IOException()
+            checkAttempt(owner,s,target)
+            space.requireRoom(0)
             currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) {
-                val updated=dao.commitDownload(s.id,work.toString(),s.revision,checksum.value) { app.permits(it,true) }
-                    ?: throw IOException("O download mudou antes de terminar.")
-                committed=true
-                dao.merge(app.files.metadata(updated))
+            work=Docs.renameDocument(cr,partial,unique) ?: throw IOException()
+            val updated=transferChanges.withLock {
+                checkAttempt(owner,s,target)
+                space.requireRoom(0)
+                val attempt=currentCoroutineContext()
+                // Preserve the file if Room committed before cancellation became visible.
+                withContext(NonCancellable) {
+                    val saved=dao.commitDownload(s.id,work.toString(),s.revision,contents.crc) {
+                        attempt.isActive && app.profiles.active===owner && it.remote==s.remote && app.permits(it,true)
+                    } ?: throw IOException("O download mudou antes de terminar.")
+                    committed=true
+                    saved
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            if(app.profiles.active!==owner) return
+            val metadata=owner.files.metadata(updated)
+            owner.db.withTransaction {
+                val row=dao.find(updated.id)
+                if(row!=null && row.local==updated.local && row.revision==updated.revision) {
+                    dao.merge(row.copy(title=metadata.title,artist=metadata.artist,album=metadata.album,
+                        art=metadata.art,duration=metadata.duration))
+                }
             }
         } finally {
-            if(!committed) runCatching { Docs.deleteDocument(cr,work) }
+            if(!committed) deleteTemporary(work)
         }
     }
 }
