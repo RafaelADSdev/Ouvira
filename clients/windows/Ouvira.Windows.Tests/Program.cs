@@ -4,6 +4,27 @@ using System.Text;
 using System.Text.Json;
 using Ouvira.Windows.Core;
 
+// Local interop fixture for PcWindowsInteropTest. The short-lived grant travels
+// solely through the test process's private pipes, never through command arguments.
+if (args is ["--pc-interop"] && Console.IsInputRedirected && Console.IsOutputRedirected)
+{
+    var file = Path.Combine(Path.GetTempPath(), $"ouvira-interop-{Guid.NewGuid():N}.wav");
+    try
+    {
+        await File.WriteAllBytesAsync(file, Enumerable.Range(0, 512).Select(n => (byte)n).ToArray());
+        await using var server = new PcLibraryServer();
+        var state = await server.StartAsync(IPAddress.Loopback,
+            [new PcLibraryTrackInput(file, "Brisa", "Lia", "", 123000)], port: 0, allowLoopbackForTests: true);
+        Console.WriteLine($"{state.Port} {state.FingerprintSha256} {state.PairCode}");
+        var line = await Console.In.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(45));
+        if (line == null) return 1;
+        var selection = FriendSelectionCodec.ParseUtf8Bytes(Convert.FromBase64String(line));
+        Console.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes(FriendSelectionCodec.Serialize(selection))));
+        return 0;
+    }
+    finally { File.Delete(file); }
+}
+
 var passed = 0;
 var failed = 0;
 
@@ -1948,6 +1969,7 @@ await RunTest("OfflineDownloads 0.3.0: reinício preserva pendências, isola per
 await SelectionTests.RunAsync(RunTest, Assert);
 await LibraryBackupTests.RunAsync(RunTest, Assert);
 await AudioQueueTests.RunAsync(RunTest, Assert);
+await ConnectivityTests.RunAsync(RunTest, Assert);
 
 Console.WriteLine($"Resultado: {passed} passou, {failed} falhou.");
 return failed == 0 ? 0 : 1;

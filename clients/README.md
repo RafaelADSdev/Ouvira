@@ -1,4 +1,6 @@
-# Ouvira 0.6.0 — Clientes Web, Windows e Connect Local (`clients/`)
+# Ouvira 0.7.0 — Clientes Web, Windows e Connect Local (`clients/`)
+
+O [guia de conectividade](../docs/piloto-0.7.0.md) explica como parear o PC com o Android e a TV, transmitir pelo celular e compartilhar seleções. O endereço do servidor HTTPS de biblioteca do Windows é independente da ponte do controle remoto.
 
 Veja [Áudio e filas](../docs/piloto-0.6.0.md) para configurar o som e retomar uma fila pelo nome.
 

@@ -1,0 +1,194 @@
+<UserControl x:Class="Ouvira.Windows.ConectividadePanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Language="pt-BR">
+  <UserControl.Resources>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderMuted}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Padding" Value="14"/>
+      <Setter Property="Margin" Value="0,0,0,10"/>
+    </Style>
+    <Style x:Key="Heading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+    </Style>
+    <Style x:Key="Caption" TargetType="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextDim}"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+      <Setter Property="FontSize" Value="12.5"/>
+    </Style>
+    <Style x:Key="ConnAction" TargetType="Button" BasedOn="{StaticResource OuviraButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+    <Style x:Key="ConnPrimary" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+    <Style x:Key="ConnDanger" TargetType="Button" BasedOn="{StaticResource DangerButton}">
+      <Setter Property="Margin" Value="0,0,8,8"/>
+    </Style>
+  </UserControl.Resources>
+
+  <DockPanel>
+    <TextBlock x:Name="ScopeText" DockPanel.Dock="Top" Style="{StaticResource Caption}"/>
+    <TextBlock x:Name="Status" DockPanel.Dock="Bottom" Style="{StaticResource Caption}"
+               AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0"/>
+
+    <TabControl Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}">
+      <!-- Aba 1: Biblioteca do PC v1 (HTTPS LAN) -->
+      <TabItem Header="Biblioteca do PC">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8">
+          <StackPanel>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="Servidor local na rede Wi-Fi (HTTPS)" Style="{StaticResource Heading}"/>
+                <TextBlock Text="Compartilhe apenas os arquivos de áudio locais escolhidos abaixo, por até 2 horas. Começa desligado, não altera o firewall do Windows, não usa rede pública e encerra ao mudar de perfil, fechar o app ou revogar."
+                           Style="{StaticResource Caption}"/>
+                <TextBlock x:Name="ServerStateText" Text="Estado: Desligado"
+                           FontWeight="SemiBold" Foreground="{DynamicResource TextMain}" Margin="0,2,0,4"/>
+                <TextBlock x:Name="ServerExpiryText" Text="Vencimento: —" Style="{StaticResource Caption}"/>
+                <TextBlock x:Name="ServerClientsText" Text="Dispositivos pareados: 0 · Arquivos autorizados: 0" Style="{StaticResource Caption}"/>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="1. Arquivos de áudio autorizados" Style="{StaticResource Heading}"/>
+                <TextBlock Text="Somente arquivos locais reais (sem atalhos/links simbólicos ou arquivos somente na nuvem). Até 500 faixas por sessão."
+                           Style="{StaticResource Caption}"/>
+                <WrapPanel>
+                  <Button x:Name="PickFilesBtn" Content="Escolher arquivos locais..." Style="{StaticResource ConnAction}"/>
+                  <Button x:Name="ClearFilesBtn" Content="Limpar lista" Style="{StaticResource ConnAction}"/>
+                </WrapPanel>
+                <ListBox x:Name="SelectedFilesList" Height="110"
+                         Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}"
+                         Foreground="{DynamicResource TextMain}"
+                         AutomationProperties.Name="Arquivos locais escolhidos para compartilhar"
+                         Margin="0,2,0,4"/>
+                <TextBlock x:Name="FilesSummaryText" Text="Nenhum arquivo escolhido." Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="2. Endereço IP privado da rede local (RFC1918)" Style="{StaticResource Heading}"/>
+                <Grid Margin="0,2,0,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <ComboBox x:Name="PrivateIpCombo" Grid.Column="0" MinHeight="32" Margin="0,0,8,0"
+                            AutomationProperties.Name="IPv4 privado da rede local"/>
+                  <Button x:Name="RefreshIpsBtn" Grid.Column="1" Content="Atualizar IPs" Style="{StaticResource OuviraButton}"/>
+                </Grid>
+                <CheckBox x:Name="ConsentCheck"
+                          Content="Autorizo compartilhar apenas os arquivos selecionados acima na minha rede local por até 2 horas (sem alteração de firewall)."
+                          Foreground="{DynamicResource TextMain}" Margin="0,2,0,10"
+                          AutomationProperties.Name="Consentimento para compartilhar arquivos na rede local"/>
+                <WrapPanel>
+                  <Button x:Name="StartServerBtn" Content="Ativar compartilhamento" Style="{StaticResource ConnPrimary}"/>
+                  <Button x:Name="NewCodeBtn" Content="Gerar novo código" Style="{StaticResource ConnAction}" IsEnabled="False"/>
+                  <Button x:Name="DisconnectAllBtn" Content="Desconectar aparelhos" Style="{StaticResource ConnAction}" IsEnabled="False"/>
+                  <Button x:Name="RevokeStopBtn" Content="Revogar e desligar" Style="{StaticResource ConnDanger}" IsEnabled="False"/>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="3. Dados de conexão (somente em memória)" Style="{StaticResource Heading}"/>
+                <TextBlock Text="Endereço com impressão SHA-256 do certificado (porta 47824)" Style="{StaticResource Caption}"/>
+                <Grid Margin="0,0,0,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="ShareUrlBox" Grid.Column="0" Style="{StaticResource OuviraInput}" IsReadOnly="True" Margin="0,0,8,0"
+                           AutomationProperties.Name="Endereço HTTPS com impressão SHA-256"/>
+                  <Button x:Name="CopyUrlBtn" Grid.Column="1" Content="Copiar endereço" Style="{StaticResource OuviraButton}" IsEnabled="False"/>
+                </Grid>
+
+                <TextBlock Text="Impressão digital SHA-256 (para informar separadamente no Android)" Style="{StaticResource Caption}"/>
+                <Grid Margin="0,0,0,8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="FingerprintBox" Grid.Column="0" Style="{StaticResource OuviraInput}" IsReadOnly="True" Margin="0,0,8,0"
+                           AutomationProperties.Name="Impressão digital SHA-256 do certificado"/>
+                  <Button x:Name="CopyFingerprintBtn" Grid.Column="1" Content="Copiar impressão" Style="{StaticResource OuviraButton}" IsEnabled="False"/>
+                </Grid>
+
+                <TextBlock Text="Código temporário de uso único (envie separadamente · válido por 120 s)" Style="{StaticResource Caption}"/>
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBox x:Name="PairCodeBox" Grid.Column="0" Style="{StaticResource OuviraInput}" IsReadOnly="True"
+                           FontSize="20" FontWeight="Bold" Margin="0,0,8,0"
+                           AutomationProperties.Name="Código temporário de 8 dígitos"/>
+                  <Button x:Name="CopyCodeBtn" Grid.Column="1" Content="Copiar código" Style="{StaticResource OuviraButton}" IsEnabled="False"/>
+                </Grid>
+                <TextBlock x:Name="PairCodeExpiryText" Text="Código: inativo" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Aba 2: Seleção para amigos v1 (.ouvira.json) -->
+      <TabItem Header="Seleção para amigos">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="8">
+          <StackPanel>
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="Exportar fila atual (.ouvira.json)" Style="{StaticResource Heading}"/>
+                <TextBlock Text="Gera um arquivo UTF-8 de até 256 KiB somente com nome, título, artista, álbum e duração (1 a 500 itens). Nunca inclui áudio, capas, caminhos, URLs, e-mails, chaves ou IDs. Funciona no modo visitante e sem servidor."
+                           Style="{StaticResource Caption}"/>
+                <TextBlock Text="Nome da seleção (1 a 64 caracteres)" Style="{StaticResource Caption}"/>
+                <TextBox x:Name="ExportNameBox" Style="{StaticResource OuviraInput}" MaxLength="64" Margin="0,0,0,8"
+                         AutomationProperties.Name="Nome da seleção para amigos"/>
+                <WrapPanel>
+                  <Button x:Name="PreviewExportBtn" Content="Pré-visualizar fila atual" Style="{StaticResource ConnAction}"/>
+                  <Button x:Name="ConfirmExportBtn" Content="Confirmar e exportar..." Style="{StaticResource ConnPrimary}" IsEnabled="False"/>
+                  <Button x:Name="ClearExportPreviewBtn" Content="Limpar prévia" Style="{StaticResource ConnAction}"/>
+                </WrapPanel>
+                <TextBlock x:Name="ExportSummaryText" Text="Clique em Pré-visualizar fila atual para conferir os metadados antes de exportar."
+                           Style="{StaticResource Caption}"/>
+                <ListBox x:Name="ExportPreviewList" Height="110"
+                         Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}"
+                         Foreground="{DynamicResource TextMain}"
+                         AutomationProperties.Name="Prévia dos itens a exportar"/>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
+                <TextBlock Text="Importar seleção (.ouvira.json)" Style="{StaticResource Heading}"/>
+                <TextBlock Text="A prévia identifica ausências e ambiguidades. A fila atual só é substituída após confirmação, revalidação do perfil e correspondência local autorizada de todas as ocorrências (preservando a fila anterior e a ordem A–B–A)."
+                           Style="{StaticResource Caption}"/>
+                <WrapPanel>
+                  <Button x:Name="OpenImportFileBtn" Content="Abrir arquivo .ouvira.json..." Style="{StaticResource ConnAction}"/>
+                  <Button x:Name="ApplyImportBtn" Content="Revalidar e tocar seleção" Style="{StaticResource ConnPrimary}" IsEnabled="False"/>
+                  <Button x:Name="ClearImportPreviewBtn" Content="Limpar prévia" Style="{StaticResource ConnAction}"/>
+                </WrapPanel>
+                <TextBlock x:Name="ImportSummaryText" Text="Nenhum arquivo .ouvira.json carregado."
+                           Style="{StaticResource Caption}"/>
+                <ListBox x:Name="ImportPreviewList" Height="140"
+                         Background="{DynamicResource BgBase}" BorderBrush="{DynamicResource BorderMuted}"
+                         Foreground="{DynamicResource TextMain}"
+                         AutomationProperties.Name="Prévia das correspondências locais da seleção"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</UserControl>

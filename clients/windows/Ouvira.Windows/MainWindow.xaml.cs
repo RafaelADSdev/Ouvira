@@ -115,6 +115,7 @@ public partial class MainWindow : Window
         InitializeSmartPlaylists();
         InitializeLibraryCenter();
         InitializeAudioQueueCenter();
+        InitializeConnectivity();
 
         _audio.MediaEnded += () => Dispatcher.Invoke(() => NextTrack(automatic: true));
         _audio.MediaOpened += durMs => Dispatcher.Invoke(() => OnMediaOpened(durMs));
@@ -556,6 +557,7 @@ public partial class MainWindow : Window
     private void OnPlaybackTick()
     {
         ProbeAudioOutput();
+        OnConnectivityTick();
         if (_audio.IsPlaying && !_isSeeking)
         {
             var pos = _audio.PositionMs;
@@ -665,6 +667,7 @@ public partial class MainWindow : Window
         RefreshSelectionsUi();
         RefreshLibraryCenter();
         if (_activeSection == "audio-queues") RefreshAudioQueueCenter();
+        RefreshConnectivityUi();
     }
 
     private void RefreshLibraryUi()
@@ -801,7 +804,7 @@ public partial class MainWindow : Window
         if (sender is not Button btn || btn.Tag is not string section) return;
         _activeSection = section;
 
-        var navButtons = new[] { NavSongs, NavFavorites, NavLibraryCenter, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavAudioQueues, NavSessions, NavReplay, NavIntegrations, NavConnect, NavSync };
+        var navButtons = new[] { NavSongs, NavFavorites, NavLibraryCenter, NavDj, NavSmart, NavSources, NavDownloads, NavQueue, NavAudioQueues, NavSessions, NavReplay, NavIntegrations, NavConnect, NavConnectivity, NavSync };
         foreach (var b in navButtons)
         {
             b.Style = (Style)FindResource(b == btn ? "PrimaryButton" : "OuviraButton");
@@ -821,13 +824,15 @@ public partial class MainWindow : Window
         SmartView.Visibility = section == "smart" ? Visibility.Visible : Visibility.Collapsed;
         LibraryCenterView.Visibility = section == "library-center" ? Visibility.Visible : Visibility.Collapsed;
         AudioQueueCenterView.Visibility = section == "audio-queues" ? Visibility.Visible : Visibility.Collapsed;
-        LibraryActions.Visibility = section is "dj" or "smart" or "library-center" or "audio-queues" ? Visibility.Collapsed : Visibility.Visible;
+        ConnectivityView.Visibility = section == "connectivity" ? Visibility.Visible : Visibility.Collapsed;
+        LibraryActions.Visibility = section is "dj" or "smart" or "library-center" or "audio-queues" or "connectivity" ? Visibility.Collapsed : Visibility.Visible;
         HeaderSubtitle.Text = section switch
         {
             "dj" => "Sugestões da sua biblioteca local",
             "smart" => "Listas que acompanham sua biblioteca",
             "library-center" => "Gerencie as faixas e leve sua biblioteca para outro dispositivo",
             "audio-queues" => "Ajuste o som e retome suas filas locais",
+            "connectivity" => "Compartilhe arquivos na rede local (HTTPS) ou troque seleções com amigos",
             _ => "Biblioteca local independente · arraste arquivos ou pastas para cá",
         };
 
@@ -841,6 +846,7 @@ public partial class MainWindow : Window
             "replay" => "Estatísticas / Replay",
             "integrations" => "Integrações e busca",
             "connect" => "Ouvira Connect",
+            "connectivity" => "Conectividade",
             "sync" => "Conta e sincronização",
             "dj" => "Ouvira DJ",
             "smart" => "Playlists por regras",
@@ -2300,6 +2306,7 @@ public partial class MainWindow : Window
         RefreshSessionsUi();
         RefreshNowPlayingUi();
         RefreshLibraryCenter();
+        ResetConnectivityForScopeChange();
         SyncConnectState();
     }
 
@@ -3634,6 +3641,7 @@ public partial class MainWindow : Window
         _audio.Dispose();
         _http.Dispose();
         _syncHttp.Dispose();
+        await ShutdownConnectivityAsync();
         await _connectServer.DisposeAsync();
     }
 }

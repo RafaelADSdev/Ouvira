@@ -7,4 +7,7 @@
 <item name="android:statusBarColor">@android:color/transparent</item>
 </style>
 <color name="graphite">#101016</color>
+<style name="CastDialogTheme" parent="Theme.AppCompat">
+    <item name="colorAccent">#BCA8FF</item>
+</style>
 </resources>

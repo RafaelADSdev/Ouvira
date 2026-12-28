@@ -1043,7 +1043,7 @@ test('Redação de segredos remove JWT, Bearer, chaves secretas e parâmetros se
 // ============================================================================
 
 test('0.2.3: chave pública anon JWT válida é aceita; papéis privilegiados/sessão são bloqueados; capacidades respeitam servidor e config local', () => {
-  assert.equal(WEB_VERSION, '0.6.0');
+  assert.equal(WEB_VERSION, '0.7.0');
 
   const futureExp = Math.floor(Date.now() / 1000) + 86_400;
   const anonJwt = makeFakeJwt({ role: 'anon', iss: 'supabase', iat: futureExp - 86_400, exp: futureExp });

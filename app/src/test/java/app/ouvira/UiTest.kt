@@ -115,6 +115,26 @@ class UiTest {
         compose.onNodeWithText("Conectar").assertIsNotEnabled()
     }
 
+    @Test fun connectOffersPrivateLibraryAndFriendsWithoutAnAccount() {
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Ouvira Connect").performScrollTo().performClick()
+        compose.onNodeWithText("Google Cast").assertIsDisplayed()
+        compose.onNodeWithText("Biblioteca do PC").performScrollTo().performClick()
+        compose.onNodeWithText("Link ou endereço do computador").assertExists()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Seleção para amigos").performScrollTo().performClick()
+        compose.onNodeWithText("Abrir seleção").assertExists()
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    fun televisionUsesThePcAndFriendsRoutesWithoutACastSender() {
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Google Cast").assertDoesNotExist()
+        compose.onNodeWithText("Seleção para amigos").assertExists()
+        compose.onNodeWithText("Biblioteca do PC").performScrollTo().performClick()
+        compose.onNodeWithText("Ouça aqui as músicas do seu computador").assertExists()
+    }
+
     @Test fun noCloudConfigurationKeepsVisitorAndLocalSessions(){
         org.junit.Assume.assumeTrue(BuildConfig.OUVIRA_SUPABASE_URL.isBlank())
         compose.onNodeWithContentDescription("Mais opções").performClick()
@@ -360,7 +380,13 @@ class UiTest {
         } finally {
             val reset=app.change { it.copy(car=original) }
             waitForTabs(original)
-            compose.waitUntil(10000){reset.isCompleted}
+            // DataStore can emit the new value before its writer resumes on the main looper.
+            compose.waitUntil(10000) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+                reset.isCompleted
+            }
+            Assert.assertFalse(reset.isCancelled)
+            Assert.assertEquals(original,runBlocking(Dispatchers.IO){app.readOptions().car})
         }
     }
     @Test

@@ -96,6 +96,8 @@ import { LibraryView } from './library-view.mjs';
 import { AudioCenter } from './audio-center.mjs';
 import { NamedQueues, captureNamedQueue, prepareNamedPlayback } from './named-queues.mjs';
 import { NamedQueueView } from './named-queue-view.mjs';
+import { FriendSelectionView } from './friend-selection-view.mjs';
+import { RemotePlaybackController } from './remote-playback.mjs';
 
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm']);
 const COVER_GRADIENTS = [
@@ -269,14 +271,21 @@ export class OuviraWebApp {
       onBuffering: (isBuffering, posMs) => this.listening.onBuffering(isBuffering, posMs),
       onLevel: () => this.audioCenter?.updateLevel(),
     });
+    this.remotePlayback = new RemotePlaybackController({
+      audioElement: this.audio.audio,
+      onChange: () => this.renderRemotePlayback(),
+    });
 
     this.bindDom();
     this.libraryView = new LibraryView(this, escapeHtml);
     this.namedQueueView = new NamedQueueView(this, escapeHtml);
+    this.friendSelectionView = new FriendSelectionView(this, escapeHtml);
     this.audioCenter = new AudioCenter({
       audio: this.audio, prefs: this.prefs, escape: escapeHtml,
       token: this.namedQueues.token, navigate: (view) => this.navigateTo(view),
       railPreset: this.el.eqPreset, railSliders: this.el.eqSliders,
+      remotePlayback: this.remotePlayback,
+      onPromptRemote: () => this.promptRemotePlayback(),
     });
     this.applyTheme(this.prefs.theme);
     this.audio.setVolume(this.prefs.volume);
@@ -325,6 +334,10 @@ export class OuviraWebApp {
       btnRepeat: q('btn-repeat'),
       volumeBar: q('volume-bar'),
       volumeLabel: q('volume-label'),
+      remotePlaybackPill: q('remote-playback-pill'),
+      remotePlaybackStatus: q('remote-playback-status'),
+      btnRemotePlayback: q('btn-remote-playback'),
+      remotePlaybackNote: q('remote-playback-note'),
       sleepTimer: q('sleep-timer'),
       lyricsBox: q('lyrics-box'),
       eqPreset: q('eq-preset'),
@@ -371,6 +384,7 @@ export class OuviraWebApp {
       this.persistCheckpoint(true);
       this.listening?.flush();
       this.offlineDownloads?.revokeAllObjectUrls();
+      this.remotePlayback?.dispose();
     });
     window.addEventListener('storage', (event) => {
       if (event.key === this.libraryStore.token.key) {
@@ -487,6 +501,10 @@ export class OuviraWebApp {
     this.el.volumeBar.addEventListener('input', (e) => {
       const vol = Number(e.target.value) / 100;
       this.setVolume(vol);
+    });
+
+    this.el.btnRemotePlayback?.addEventListener('click', () => {
+      void this.promptRemotePlayback();
     });
 
     this.el.sleepTimer.addEventListener('change', (e) => this.configureSleepTimer(e.target.value));
@@ -1036,6 +1054,7 @@ export class OuviraWebApp {
     this.currentPlaybackScopeId = null;
     this.djLoadedOccurrence = null;
     this.audio.clear();
+    this.remotePlayback?.syncFromAudio();
     if (navigator.mediaSession) navigator.mediaSession.metadata = null;
   }
 
@@ -1121,6 +1140,7 @@ export class OuviraWebApp {
     if (!playableBlob) {
       this.playbackOccurrence = null;
       this.audio.clear();
+      this.remotePlayback?.syncFromAudio();
       this.currentPlaybackFromOffline = false;
       this.currentPlaybackScopeId = null;
       this.playbackStatus = 'unavailable';
@@ -1148,6 +1168,7 @@ export class OuviraWebApp {
     this.queue.positionMs = startPositionMs;
     const metaTrack = track || cur;
     this.listening.onTrackChange(metaTrack, { startPositionMs, isPlaying: false });
+    this.remotePlayback?.syncFromAudio();
     this.updateMediaSession(metaTrack);
     this.renderAll();
 
@@ -1275,6 +1296,9 @@ export class OuviraWebApp {
       ? this.libraryStore.loadNativeSessions(this.namedQueues.legacy?.savedSessions)
       : this.queue.savedSessions;
     if (libraryChanged) this.libraryView.changeScope();
+    if (queueChanged || libraryChanged || djChanged) {
+      this.friendSelectionView?.resetForScopeChange();
+    }
     if (queueChanged) {
       this.namedQueueView.close();
       this.savedCheckpoint = this.namedQueues.read().queues.find(({ id }) => id === this.namedQueues.activeId)?.checkpoint;
@@ -1352,7 +1376,7 @@ export class OuviraWebApp {
       this.reevaluateIntegrations({ render: false });
       this.updateBadges();
       this.renderNowPlaying();
-      if (['songs', 'albums', 'artists', 'folders', 'favorites', 'queue', 'integrations', 'downloads', 'dj', 'library'].includes(this.activeView)) {
+      if (['songs', 'albums', 'artists', 'folders', 'favorites', 'queue', 'groups', 'integrations', 'downloads', 'dj', 'library'].includes(this.activeView)) {
         this.renderView();
       }
     }
@@ -1365,6 +1389,7 @@ export class OuviraWebApp {
     const isPlayingOfflineOnly = this.currentPlaybackFromOffline || (curTrack && !isLocalAuthorizedAudioSource(curTrack));
     if (isPlayingOfflineOnly) {
       this.audio.clear();
+      this.remotePlayback?.syncFromAudio();
       this.currentPlaybackFromOffline = false;
       this.currentPlaybackScopeId = null;
       this.playbackStatus = 'idle';
@@ -1928,7 +1953,44 @@ export class OuviraWebApp {
   renderAll() {
     this.updateBadges();
     this.renderNowPlaying();
+    this.renderRemotePlayback();
     this.renderView();
+  }
+
+  renderRemotePlayback() {
+    const snap = this.remotePlayback?.getSnapshot();
+    if (snap && this.el?.remotePlaybackPill && this.el?.remotePlaybackStatus) {
+      const tone = snap.state === 'connected'
+        ? 'ok'
+        : (snap.state === 'connecting' ? 'warn' : '');
+      this.el.remotePlaybackPill.className = `status-pill ${tone}`.trim();
+      this.el.remotePlaybackStatus.textContent = `Reprodução remota: ${snap.statusLabel.toLowerCase()}`;
+    }
+    if (snap && this.el?.btnRemotePlayback) {
+      this.el.btnRemotePlayback.disabled = !snap.canPrompt;
+    }
+    if (snap && this.el?.remotePlaybackNote) {
+      if (snap.lastError) {
+        this.el.remotePlaybackNote.textContent = snap.lastError;
+      } else if (!snap.supported) {
+        this.el.remotePlaybackNote.textContent = 'API Remote Playback indisponível neste navegador. Arquivos locais não são expostos na rede; para Chromecast, use o Ouvira no Android.';
+      } else if (!snap.hasTrack) {
+        this.el.remotePlaybackNote.textContent = 'Carregue uma faixa local para escolher um receptor. Arquivos locais (blob:) podem exigir Chromecast no Ouvira Android.';
+      } else if (snap.state === 'connected') {
+        this.el.remotePlaybackNote.textContent = 'Conectado ao receptor escolhido pela Remote Playback API do navegador.';
+      } else {
+        this.el.remotePlaybackNote.textContent = `${snap.availabilityLabel} Arquivos locais permanecem privados nesta aba; para Chromecast, use o Ouvira no Android.`;
+      }
+    }
+    this.audioCenter?.updateRemotePlayback();
+  }
+
+  async promptRemotePlayback() {
+    if (!this.remotePlayback) return null;
+    const res = await this.remotePlayback.promptReceiver();
+    if (res?.message) this.toast(res.message);
+    this.renderRemotePlayback();
+    return res;
   }
 
   updateBadges() {
@@ -2405,6 +2467,7 @@ export class OuviraWebApp {
           ? '<button type="button" class="btn btn-sm btn-primary" id="btn-restore-dj-queue">Voltar à fila anterior</button>'
           : '<button type="button" class="btn btn-sm btn-primary" id="btn-save-session">Salvar fila como sessão</button>'}
         <button type="button" class="btn btn-sm" id="btn-open-sync-from-queue">Sincronizar fila</button>
+        <button type="button" class="btn btn-sm" id="btn-open-friend-selection-from-queue">Seleção para amigos (.ouvira.json)</button>
         <button type="button" class="btn btn-sm" id="btn-open-groups-from-queue">Compartilhar em grupo</button>
         <button type="button" class="btn btn-sm" id="btn-clear-queue">Limpar fila</button>
       </div>
@@ -2450,6 +2513,12 @@ export class OuviraWebApp {
     });
     document.getElementById('btn-open-sync-from-queue')?.addEventListener('click', () => {
       this.navigateTo('sync');
+    });
+    document.getElementById('btn-open-friend-selection-from-queue')?.addEventListener('click', () => {
+      if (this.queue.queue.length > 0) {
+        this.friendSelectionView.prepareExportFromCurrentQueue();
+      }
+      this.navigateTo('groups');
     });
     document.getElementById('btn-open-groups-from-queue')?.addEventListener('click', () => {
       if (this.queue.queue.length > 0) {
@@ -3997,8 +4066,10 @@ export class OuviraWebApp {
 
     this.el.viewTitle.textContent = 'Grupos e compartilhamento';
     this.el.viewMeta.textContent = snap.linked
-      ? `Perfil "${snap.activeProfile.name}" · Metadados revisados somente em memória (piloto ${WEB_VERSION})`
-      : 'Cada integrante usa sua própria fonte de áudio autorizada · Sem consultas em segundo plano';
+      ? `Perfil "${snap.activeProfile.name}" · Seleção para amigos (.ouvira.json) e metadados em memória (piloto ${WEB_VERSION})`
+      : 'Seleção para amigos (.ouvira.json) sem servidor e grupos sob demanda · Sem consultas em segundo plano';
+
+    const friendSelectionHtml = this.friendSelectionView.markup();
 
     const hybridNoticeHtml = `
       <div class="connect-card">
@@ -4018,31 +4089,34 @@ export class OuviraWebApp {
     if (!snap.configured) {
       this.el.viewContent.innerHTML = `
         <div class="sync-stack">
+          ${friendSelectionHtml}
           <div class="connect-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <h3>Modo visitante sem rede</h3>
-              <span class="status-pill"><span class="dot"></span><span>Compartilhamento desativado</span></span>
+              <span class="status-pill"><span class="dot"></span><span>Grupos na nuvem desativados</span></span>
             </div>
             <p class="sync-note">
-              Nenhum servidor configurado nesta instalação. O Ouvira Web permanece 100% local como visitante, preservando sua biblioteca, filas e Ouvira Connect local.
+              Nenhum servidor configurado nesta instalação. Você ainda pode exportar e importar <strong>Seleção para amigos (.ouvira.json)</strong> acima no modo visitante, preservando sua biblioteca, filas e Ouvira Connect local.
             </p>
           </div>
           ${hybridNoticeHtml}
         </div>
       `;
+      this.friendSelectionView.bind(this.el.viewContent);
       return;
     }
 
     if (!snap.authenticated || !snap.linked) {
       this.el.viewContent.innerHTML = `
         <div class="sync-stack">
+          ${friendSelectionHtml}
           <div class="connect-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
               <h3>Vínculo necessário para consultar grupos</h3>
               <span class="status-pill warn"><span class="dot"></span><span>${snap.authenticated ? 'Sem vínculo ativo' : 'Visitante'}</span></span>
             </div>
             <p class="sync-note">
-              Entre na sua conta e vincule um perfil pessoal em <strong>Conta e sincronização</strong> para consultar seus grupos e compartilhar seleções de metadados revisados.
+              Entre na sua conta e vincule um perfil pessoal em <strong>Conta e sincronização</strong> para consultar seus grupos e compartilhar seleções de metadados revisados. A Seleção para amigos (.ouvira.json) acima funciona normalmente sem vínculo.
             </p>
             <div class="action-row">
               <button type="button" class="btn btn-primary btn-sm" id="btn-groups-go-sync">Abrir Conta e sincronização</button>
@@ -4051,6 +4125,7 @@ export class OuviraWebApp {
           ${hybridNoticeHtml}
         </div>
       `;
+      this.friendSelectionView.bind(this.el.viewContent);
       document.getElementById('btn-groups-go-sync')?.addEventListener('click', () => this.navigateTo('sync'));
       return;
     }
@@ -4077,6 +4152,7 @@ export class OuviraWebApp {
 
     this.el.viewContent.innerHTML = `
       <div class="sync-stack">
+        ${friendSelectionHtml}
         ${hybridNoticeHtml}
 
         <div class="connect-grid">
@@ -4136,6 +4212,7 @@ export class OuviraWebApp {
       </div>
     `;
 
+    this.friendSelectionView.bind(this.el.viewContent);
     this._bindGroupsEvents(gSnap, activeShare, sharePlan);
   }
 

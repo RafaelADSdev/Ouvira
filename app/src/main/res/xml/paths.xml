@@ -2,4 +2,5 @@
     <files-path name="art" path="covers/"/>
     <files-path name="profile-art" path="profile-art/"/>
     <cache-path name="replay" path="replay/"/>
+    <cache-path name="friends" path="friends-selections/"/>
 </paths>

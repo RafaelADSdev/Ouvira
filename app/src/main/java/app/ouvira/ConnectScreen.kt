@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -104,6 +105,13 @@ private class RemoteControl(private val origin:String) {
             .padding(bottom=LocalPlayerInset.current+24.dp).imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp)){
             val client=remote
             if(client==null){
+                Column(Modifier.fillMaxWidth()) {
+                    if(!isTelevision()) ItemRow(I.Cast,"Google Cast","Transmitir a faixa atual para uma TV ou caixa de som"){vm.go("cast")}
+                    ItemRow(I.Computer,"Biblioteca do PC","Ouvir arquivos do Windows pela rede local"){vm.go("pcLibrary")}
+                    ItemRow(I.People,"Seleção para amigos","Enviar ou abrir uma lista de músicas"){vm.go("friends")}
+                    ItemRow(I.Devices,"Controle pela conta","Comandos remotos entre aparelhos vinculados"){vm.go("cloudRemote")}
+                }
+                HorizontalDivider()
                 Text("Controlar outro aparelho",style=MaterialTheme.typography.titleLarge)
                 Text("No computador, inicie a ponte HTTPS do Ouvira e gere um código no player Web ou Windows. Use apenas um servidor de confiança.",color=muted)
                 OutlinedTextField(address,{address=it.take(300)},Modifier.fillMaxWidth(),enabled=!busy,singleLine=true,label={Text("Endereço HTTPS da ponte")})

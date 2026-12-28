@@ -1,4 +1,5 @@
 import { EQ_PRESETS } from './audio-engine.mjs';
+import { REMOTE_PLAYBACK_FALLBACK_TEXT } from './remote-playback.mjs';
 import { savePrefs } from './storage.mjs';
 
 const PROFILES = {
@@ -33,11 +34,13 @@ export function readAudioScope(prefs, token) {
 }
 
 export class AudioCenter {
-  constructor({ audio, prefs, escape, railPreset, railSliders, token, navigate }) {
+  constructor({ audio, prefs, escape, railPreset, railSliders, token, navigate, remotePlayback = null, onPromptRemote = null }) {
     this.audio = audio;
     this.prefs = prefs;
     this.escape = escape;
     this.navigate = navigate;
+    this.remotePlayback = remotePlayback;
+    this.onPromptRemote = typeof onPromptRemote === 'function' ? onPromptRemote : null;
     this.equalizers = [];
     this.devices = [];
     this.outputNote = '';
@@ -149,6 +152,23 @@ export class AudioCenter {
           </div>
           <div class="eq-grid" id="audio-eq-sliders"></div>
         </section>
+        <section class="panel audio-card" aria-labelledby="audio-remote-title">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h2 id="audio-remote-title">Reprodução remota (Remote Playback API)</h2>
+            <span id="audio-remote-pill" class="status-pill" role="status" aria-live="polite">
+              <span class="dot"></span>
+              <span id="audio-remote-status">Indisponível neste navegador</span>
+            </span>
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-audio-remote-playback" aria-describedby="audio-remote-help">
+              Escolher receptor remoto
+            </button>
+          </div>
+          <p id="audio-remote-availability" class="sync-note" role="status"></p>
+          <p id="audio-remote-error" class="sync-note" role="alert" style="color:var(--warn)" hidden></p>
+          <p id="audio-remote-help" class="sync-note">${this.escape(REMOTE_PLAYBACK_FALLBACK_TEXT)}</p>
+        </section>
         <div class="action-row"><button type="button" class="btn" id="audio-open-queues">Abrir filas de reprodução</button></div>
       </div>`;
     this.card = root.querySelector('.audio-center');
@@ -159,6 +179,11 @@ export class AudioCenter {
     this.permission = find('audio-output-permission');
     this.outputStatus = find('audio-output-status');
     this.levelStatus = find('audio-level-status');
+    this.remotePill = find('audio-remote-pill');
+    this.remoteStatus = find('audio-remote-status');
+    this.remoteButton = find('btn-audio-remote-playback');
+    this.remoteAvailability = find('audio-remote-availability');
+    this.remoteError = find('audio-remote-error');
     const supported = this.audio.supportsWebAudio;
     uniform.checked = this.settings.volumeUniform === true;
     uniform.disabled = !supported;
@@ -178,6 +203,10 @@ export class AudioCenter {
       void this.changeOutput(() => '', profile);
     });
     find('audio-open-queues').addEventListener('click', () => this.navigate('queue'));
+    this.remoteButton?.addEventListener('click', () => {
+      if (this.onPromptRemote) void this.onPromptRemote();
+      else if (this.remotePlayback) void this.remotePlayback.promptReceiver();
+    });
     this.bindEq(find('audio-eq-preset'), find('audio-eq-sliders'));
     for (const control of [find('audio-eq-preset'), ...find('audio-eq-sliders').querySelectorAll('input')]) {
       control.disabled = !supported;
@@ -185,7 +214,36 @@ export class AudioCenter {
     this.applyEq();
     this.updateLevel();
     this.updateOutputs();
+    this.updateRemotePlayback();
     void this.refreshOutputs();
+  }
+
+  updateRemotePlayback() {
+    if (!this.card?.isConnected || !this.remoteStatus) return;
+    const snap = this.remotePlayback?.getSnapshot() || {
+      supported: false,
+      state: 'unsupported',
+      canPrompt: false,
+      statusLabel: 'Indisponível neste navegador',
+      availabilityLabel: 'API Remote Playback não oferecida por este navegador.',
+      lastError: null,
+    };
+    const pillTone = snap.state === 'connected'
+      ? 'ok'
+      : (snap.state === 'connecting' ? 'warn' : '');
+    this.remotePill.className = `status-pill ${pillTone}`.trim();
+    this.remoteStatus.textContent = snap.statusLabel;
+    this.remoteButton.disabled = !snap.canPrompt;
+    this.remoteAvailability.textContent = snap.hasTrack || !snap.supported
+      ? snap.availabilityLabel
+      : `${snap.availabilityLabel} Carregue uma faixa local para escolher um receptor.`;
+    if (snap.lastError) {
+      this.remoteError.hidden = false;
+      this.remoteError.textContent = snap.lastError;
+    } else {
+      this.remoteError.hidden = true;
+      this.remoteError.textContent = '';
+    }
   }
 
   updateLevel() {

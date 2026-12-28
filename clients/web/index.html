@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101016">
-  <title>Ouvira Web 0.6.0 · Player e biblioteca local</title>
+  <title>Ouvira Web 0.7.0 · Player e biblioteca local</title>
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/styles/ouvira.css">
@@ -27,6 +27,7 @@
       <symbol id="ic-volume" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 9.5h4l5-4v13l-5-4H4v-5Zm12.5-.5a4.8 4.8 0 0 1 0 6m2.8-8.8a8.5 8.5 0 0 1 0 11.6"/></symbol>
       <symbol id="ic-folder" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></symbol>
       <symbol id="ic-connect" viewBox="0 0 24 24"><rect x="3" y="4" width="12" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M7 17h4m4-7h4a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z"/></symbol>
+      <symbol id="ic-cast" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 18.5a.5.5 0 1 0 .5.5.5.5 0 0 0-.5-.5ZM3 14.5a4.5 4.5 0 0 1 4.5 4.5M3 10.5a8.5 8.5 0 0 1 8.5 8.5M3 7V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-4"/></symbol>
     </defs>
   </svg>
 
@@ -39,7 +40,7 @@
         </div>
         <div>
           <div class="brand-name">Ouvira</div>
-          <div class="brand-sub">Web 0.6.0 · Local</div>
+          <div class="brand-sub">Web 0.7.0 · Local</div>
         </div>
       </div>
 
@@ -157,6 +158,7 @@
           <input id="import-playlist-picker" type="file" accept=".json,.csv,.m3u,.m3u8,application/json,text/csv,audio/x-mpegurl,application/vnd.apple.mpegurl" hidden>
           <input id="import-backup-picker" type="file" accept=".json,application/json" hidden>
           <input id="library-backup-picker" type="file" accept=".json,application/json" hidden>
+          <input id="friend-selection-picker" type="file" accept=".ouvira.json,.json,application/json" hidden>
         </div>
       </header>
 
@@ -229,6 +231,20 @@
         <svg width="18" height="18" style="color:var(--dim)"><use href="#ic-volume"/></svg>
         <input type="range" id="volume-bar" class="range-slider" min="0" max="100" value="85" aria-label="Volume">
         <span id="volume-label" style="font-size:12px;color:var(--dim);min-width:34px;text-align:right;font-variant-numeric:tabular-nums">85%</span>
+      </div>
+
+      <div class="remote-playback-rail" aria-label="Reprodução remota">
+        <div class="remote-playback-head">
+          <span id="remote-playback-pill" class="status-pill" role="status" aria-live="polite">
+            <span class="dot"></span>
+            <span id="remote-playback-status">Reprodução remota</span>
+          </span>
+          <button type="button" class="btn btn-sm" id="btn-remote-playback" aria-describedby="remote-playback-note">
+            <svg width="16" height="16" aria-hidden="true"><use href="#ic-cast"/></svg>
+            <span>Escolher receptor</span>
+          </button>
+        </div>
+        <p id="remote-playback-note" class="sync-note remote-playback-note"></p>
       </div>
 
       <div>
