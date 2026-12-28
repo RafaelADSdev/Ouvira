@@ -61,6 +61,9 @@ class DjStoreAndUiTest {
         val app = ApplicationProvider.getApplicationContext<Ouvira>()
         val now = System.currentTimeMillis()
         val day = 86_400_000L
+        fun localFile(id:String)=android.net.Uri.fromFile(java.io.File(app.cacheDir,id).apply {
+            writeBytes(ByteArray(32))
+        }).toString()
         runBlocking(Dispatchers.IO) {
             app.dao.save(
                 Song(
@@ -73,7 +76,7 @@ class DjStoreAndUiTest {
                     fileName = "d1.mp3",
                     mime = "audio/mpeg",
                     duration = 210_000L,
-                    local = "content://local/d1",
+                    local = localFile("d1"),
                     lyrics = "content://local/d1.lrc",
                     favorite = true,
                     count = 9,
@@ -108,7 +111,7 @@ class DjStoreAndUiTest {
                     fileName = "d3.mp3",
                     mime = "audio/mpeg",
                     duration = 240_000L,
-                    local = "content://local/d3",
+                    local = localFile("d3"),
                     count = 4,
                     played = now - 12 * day
                 )
@@ -119,6 +122,82 @@ class DjStoreAndUiTest {
                 )
             )
         }
+    }
+
+    @Test fun feedbackFollowsTheProfileAndIgnoresBlockedIds() = runBlocking(Dispatchers.IO) {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val index=app.personalIndex()
+        val song=index.byId.getValue("d1")
+        val prefs=DjPreferences(app,app.profiles.active)
+        prefs.vote(song,index,DjVote.MORE)
+        prefs.discovery(123)
+        val reloaded=DjPreferences(app,app.profiles.active)
+        assertEquals(setOf("d1"),reloaded.read().boosted)
+        assertEquals(100,reloaded.read().discovery)
+        reloaded.vote(song,index,DjVote.HIDE)
+        assertTrue(prefs.read().boosted.isEmpty())
+        assertFalse(prefs.read().candidates(index.songs).any { it.id==song.id })
+        assertTrue(prefs.read().resolve(LibraryIndex(emptyList()),true).hidden.isEmpty())
+        assertTrue(DjPreferences(app,ProfileLibrary(app,"other")).read().hidden.isEmpty())
+        prefs.vote(song,index,DjVote.CLEAR)
+        assertTrue(prefs.read().hidden.isEmpty())
+        val withoutHistory=prefs.read().resolve(index,false)
+        assertFalse(withoutHistory.history)
+        assertTrue(withoutHistory.candidates(index.songs).all { it.played==0L && it.count==0 })
+        assertEquals(9,song.count)
+        DjStore(app).recordShuffleMemory("local",listOf("d1"))
+        prefs.history(false)
+        assertTrue(DjStore(app).shuffleMemory("local").isEmpty())
+        assertFalse(prefs.read().resolve(index,true).history)
+    }
+
+    @Test fun smartListReevaluatesAndTravelCopiesRemainIndependent() = runBlocking(Dispatchers.IO) {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val editor=SmartListLibrary(app,app.profiles.active)
+        val rules=SmartListRules(artist="lia",offline=true)
+        val entry=editor.save(null,"Viagem",rules)
+        assertEquals(listOf("d1"),editor.preview(rules).map { it.id })
+        app.dao.save(Mix("Viagem",listOf("d3")))
+        val name=editor.copyForTravel(entry)
+        assertNotEquals("Viagem",name)
+        assertEquals(listOf("d3"),app.dao.mix("Viagem")!!.ids)
+        app.dao.save(app.dao.find("d1")!!.copy(artist="Outro"))
+        assertTrue(editor.preview(rules).isEmpty())
+        assertEquals(listOf("d1"),app.dao.mix(name)!!.ids)
+        app.profiles.active.privacy.enable(false)
+        assertTrue(editor.preview(SmartListRules(recent=true)).isEmpty())
+    }
+
+    @Test fun radioChoosesSeedAndReactsToVotes() {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val vm=ViewModelProvider(compose.activity,ViewModelProvider.AndroidViewModelFactory(app))[LibraryModel::class.java]
+        compose.setContent { MaterialTheme { TrackRadioScreen(vm) } }
+        fun awaitText(text:String) {
+            compose.waitUntil(10000) {
+                shadowOf(Looper.getMainLooper()).idleFor(32,TimeUnit.MILLISECONDS)
+                compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        awaitText("Sol da Tarde")
+        compose.onNodeWithText("Sol da Tarde").performClick()
+        compose.onNodeWithText("Próximas").performClick()
+        awaitText("Nuvem Alta")
+        compose.onNodeWithContentDescription("Ajustar sugestão de Nuvem Alta").performClick()
+        compose.onNodeWithText("Não sugerir").performClick()
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("Nuvem Alta").fetchSemanticsNodes().isEmpty()
+        }
+        val prefs=DjPreferences(app,app.profiles.active)
+        assertTrue("d2" in prefs.read().hidden)
+        compose.runOnIdle {
+            val index=vm.library.value
+            prefs.vote(index.byId.getValue("d2"),index,DjVote.CLEAR)
+        }
+        awaitText("Nuvem Alta")
+        compose.onNodeWithContentDescription("Trocar música").performClick()
+        compose.onNodeWithText("Escolher música ou artista").performTextInput("vertice")
+        compose.onNodeWithText("Bruma Azul").assertExists()
+        compose.onNodeWithText("Nuvem Alta").assertDoesNotExist()
     }
 
     @Test

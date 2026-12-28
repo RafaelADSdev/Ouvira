@@ -45,12 +45,16 @@ export function saveCheckpoint(checkpoint) {
   localStorage.setItem(CHECKPOINT_KEY, JSON.stringify(checkpoint));
 }
 
-export function loadFavorites() {
-  return new Set(safeParse(localStorage.getItem(FAVORITES_KEY), []));
+function favoritesKey(scopeId) {
+  return scopeId === 'guest' ? FAVORITES_KEY : `${FAVORITES_KEY}.${scopeId}`;
 }
 
-export function saveFavorites(set) {
-  localStorage.setItem(FAVORITES_KEY, JSON.stringify([...set]));
+export function loadFavorites(scopeId = 'guest') {
+  return new Set(safeParse(localStorage.getItem(favoritesKey(scopeId)), []));
+}
+
+export function saveFavorites(set, scopeId = 'guest') {
+  localStorage.setItem(favoritesKey(scopeId), JSON.stringify([...set]));
 }
 
 export function loadHistory() {

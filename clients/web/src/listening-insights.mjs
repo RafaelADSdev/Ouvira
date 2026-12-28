@@ -944,6 +944,28 @@ export class ListeningInsightsManager {
     return true;
   }
 
+  getDjHistory(expectedScopeId, nowMs = this._now()) {
+    if (!this.enabled || expectedScopeId !== this._scope.scopeId) return null;
+    const history = new Map();
+    const recentStart = shiftDayKey(nowMs, -29);
+    for (const [day, entries] of Object.entries(this._state.daily)) {
+      const date = parseLocalDayKey(day);
+      if (!date) continue;
+      date.setHours(0, 0, 0, 0);
+      const dayStart = date.getTime();
+      if (dayStart > nowMs) continue;
+      for (const [id, bucket] of Object.entries(entries)) {
+        if (!(bucket.ms > 0)) continue;
+        const stats = history.get(id) ?? { listenedMs: 0, recentMs: 0, lastHeardAt: 0 };
+        stats.listenedMs += bucket.ms;
+        if (day >= recentStart) stats.recentMs += bucket.ms;
+        stats.lastHeardAt = Math.max(stats.lastHeardAt, dayStart);
+        history.set(id, stats);
+      }
+    }
+    return history;
+  }
+
   // ===== Relatório: Minha escuta, Tendências, Replay e Sugestão explicável local =====
 
   buildReport({

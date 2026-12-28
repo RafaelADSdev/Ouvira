@@ -42,7 +42,8 @@ public sealed class PlayerQueueEngine
         HasLyrics = track.HasLyrics,
     };
 
-    public QueueOccurrence? SetQueue(IEnumerable<LocalTrack> tracks, int startIndex = 0, string? saveCurrentLabel = null)
+    public QueueOccurrence? SetQueue(IEnumerable<LocalTrack> tracks, int startIndex = 0,
+        string? saveCurrentLabel = null, string? managedCopyScopeKey = null)
     {
         if (!string.IsNullOrWhiteSpace(saveCurrentLabel) && _queue.Count > 0)
         {
@@ -53,7 +54,9 @@ public sealed class PlayerQueueEngine
         foreach (var t in tracks)
         {
             _occCounter++;
-            _queue.Add(FromTrack(t, _occCounter));
+            var occurrence = FromTrack(t, _occCounter);
+            occurrence.ManagedCopyScopeKey = managedCopyScopeKey;
+            _queue.Add(occurrence);
         }
 
         CurrentIndex = _queue.Count == 0 ? -1 : Math.Clamp(startIndex, 0, _queue.Count - 1);

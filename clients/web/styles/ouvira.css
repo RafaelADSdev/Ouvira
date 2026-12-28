@@ -1522,6 +1522,72 @@ svg {
   }
 }
 
+/* ===== Ouvira DJ ===== */
+.dj-stack,
+.dj-controls {
+  display: grid;
+  gap: 14px;
+}
+
+.dj-panel {
+  padding: clamp(14px, 3vw, 24px);
+}
+
+.dj-panel h2 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+}
+
+.dj-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  gap: 12px;
+}
+
+.dj-controls label:not(.dj-check) {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.dj-controls :is(.text-input, .select-input) {
+  width: 100%;
+  min-width: 0;
+}
+
+.dj-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+}
+
+.dj-check input {
+  accent-color: var(--primary);
+}
+
+.dj-preview-actions {
+  margin-bottom: 8px;
+}
+
+.dj-track {
+  flex-wrap: wrap;
+}
+
+.dj-track .track-info {
+  cursor: default;
+}
+
+.dj-track .track-actions {
+  flex-wrap: wrap;
+}
+
+.dj-track [aria-pressed="true"] {
+  border-color: var(--primary);
+}
+
 /* ===== Downloads e Modo Viagem 2.0 (Ouvira 0.3.0) ===== */
 .downloads-stack {
   display: flex;

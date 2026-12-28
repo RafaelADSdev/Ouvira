@@ -1,4 +1,9 @@
-# Ouvira Windows (0.3.0)
+# Ouvira Windows (0.4.0)
+
+- **Ouvira DJ.** Inicie o **Rádio** com a faixa atual ou busque uma faixa pelo título, artista ou álbum, mesmo sem acentos. Use **Mix do momento** para combinar favoritas, metadados e escuta recente, ou **Redescobertas** para revisitar a biblioteca. Escolha a diversidade, veja o motivo de cada faixa e use **Quero mais** ou **Não sugerir**. **Desfazer feedback** preserva até 20 alterações recentes por escopo, inclusive após fechar o app.
+- **Playlists por regras.** Crie, edite e exclua listas por artista, álbum, texto ou nome de pasta, com filtros de favoritas, cópias offline e letras. Combine todos ou qualquer um dos campos textuais e escolha a ordem e o limite de 1 a 500 faixas. A prévia avalia a biblioteca atual. As playlists salvam as regras, cuja aplicação acompanha as mudanças na biblioteca.
+- **Replay e privacidade.** Cada visitante, conta sem perfil e perfil tem seus próprios dados em `%LOCALAPPDATA%\Ouvira\dj-state.json` e `%LOCALAPPDATA%\Ouvira\smart-playlists.json`. As sugestões usam escuta registrada somente quando o Replay está habilitado no escopo ativo. O Mix usa os últimos 30 dias. O Rádio, Redescobertas e as ordenações baseadas em Replay consultam até 365 dias. Com o Replay desligado, o DJ usa metadados e as ordenações do Replay passam a usar título. Biblioteca e favoritas seguem as configurações locais do player.
+- **Reprodução.** Confirme antes de trocar de fila. O Ouvira confere novamente o escopo e os arquivos e guarda a fila anterior em **Sessões e retomada**. **Só cópias offline** exige uma cópia gerenciada válida no escopo ativo e mantém essa condição durante a reprodução e a retomada da fila. Arquivos somente na nuvem sem cópia gerenciada ficam fora das novas seleções.
 
 Em **Downloads e Modo Viagem 2.0 (0.3.0)**, você pode copiar arquivos próprios já selecionados localmente (com consentimento explícito por escopo) para a pasta privada do Ouvira em `%LOCALAPPDATA%\Ouvira\offline-copies\<escopo>` (estado em `%LOCALAPPDATA%\Ouvira\offline-state.json`). O motor mede espaço livre com margem de segurança, faz cópia atômica em blocos com verificação **SHA-256**, suporta **pausar/continuar** (retomada parcial), **cancelar** (limpa temporários `.part`) e **repetir falhas**, permite marcar playlists importadas como **Sempre offline** (persistente por escopo, atualizando automaticamente quando a biblioteca muda sem loops), exibe resumo real de disponibilidade, reproduz cópias offline mesmo se o original desaparecer após reinício, preserva pendências/tentativas entre sessões e remove **exclusivamente cópias gerenciadas** (nunca os originais). Arquivos somente na nuvem (`cloud_only`) são tratados como indisponíveis até o usuário disponibilizá-los no provedor; não há importação de áudio pela internet.
 
@@ -29,10 +34,10 @@ Aplicativo desktop nativo para Windows (WPF / `.NET 10`, zero dependências NuGe
 
 ```powershell
 # Compilar solução completa (Core + App WPF + Testes)
-dotnet build clients/windows/Ouvira.Windows.sln -c Release
+dotnet build clients/windows/Ouvira.Windows.sln -c Release --no-restore
 
 # Rodar suíte de testes automatizados (Core + HTTP local)
-dotnet run --project clients/windows/Ouvira.Windows.Tests/Ouvira.Windows.Tests.csproj -c Release
+dotnet run --project clients/windows/Ouvira.Windows.Tests -c Release --no-build
 
 # Abrir o aplicativo Windows
 powershell -ExecutionPolicy Bypass -File clients/windows/scripts/run-windows.ps1

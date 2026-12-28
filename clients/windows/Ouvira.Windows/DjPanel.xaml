@@ -1,0 +1,74 @@
+<UserControl x:Class="Ouvira.Windows.DjPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource TextMain}" FontFamily="{StaticResource OuviraFont}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="0,0,8,0">
+      <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderMuted}"
+              BorderThickness="1" CornerRadius="16" Padding="16" Margin="0,0,0,12">
+        <StackPanel>
+          <TextBlock x:Name="ScopeLabel" Foreground="{DynamicResource TextDim}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"/>
+          <WrapPanel>
+            <Button x:Name="RadioButton" Content="Rádio" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"/>
+            <Button x:Name="MixButton" Content="Mix do momento" Style="{StaticResource OuviraButton}" Margin="0,0,8,6"/>
+            <Button x:Name="RediscoveryButton" Content="Redescobertas" Style="{StaticResource OuviraButton}" Margin="0,0,0,6"/>
+          </WrapPanel>
+          <StackPanel x:Name="RadioOptions" Margin="0,8,0,0">
+            <WrapPanel>
+              <Button x:Name="CurrentTrackButton" Content="Usar faixa atual" Style="{StaticResource OuviraButton}" Margin="0,0,8,6"/>
+              <Button x:Name="SeedSearchButton" Content="Buscar faixa" Style="{StaticResource OuviraButton}" Margin="0,0,0,6"/>
+            </WrapPanel>
+            <TextBlock x:Name="SeedLabel" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap"/>
+            <StackPanel x:Name="SeedSearch" Visibility="Collapsed" Margin="0,8,0,0">
+              <TextBlock Text="Título, artista ou álbum" Margin="0,0,0,4"/>
+              <TextBox x:Name="SeedQuery" Style="{StaticResource OuviraInput}" MaxLength="120"
+                       AutomationProperties.Name="Buscar faixa para iniciar o rádio" Margin="0,0,0,6"/>
+              <TextBlock x:Name="SeedSearchStatus" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+              <ListBox x:Name="SeedResults" DisplayMemberPath="Label" MaxHeight="130" MinHeight="36" Background="{DynamicResource BgBase}"
+                       Foreground="{DynamicResource TextMain}" BorderBrush="{DynamicResource BorderMuted}"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Resultados da busca de faixas"/>
+              <Button x:Name="UseSeedButton" Content="Usar faixa selecionada" Style="{StaticResource OuviraButton}"
+                      HorizontalAlignment="Left" IsEnabled="False" Margin="0,6,0,0"/>
+            </StackPanel>
+          </StackPanel>
+          <WrapPanel Margin="0,12,0,0">
+            <TextBlock Text="Diversidade" VerticalAlignment="Center" Margin="0,0,8,6"/>
+            <ComboBox x:Name="DiversityBox" MinWidth="116" MinHeight="30" Margin="0,0,12,6" AutomationProperties.Name="Diversidade das sugestões"/>
+            <CheckBox x:Name="OfflineCheck" Content="Só cópias offline" Foreground="{DynamicResource TextMain}"
+                      VerticalAlignment="Center" Margin="0,0,0,6"/>
+          </WrapPanel>
+          <Button x:Name="GenerateButton" Content="Gerar sugestões" Style="{StaticResource PrimaryButton}"
+                  HorizontalAlignment="Left" Margin="0,6,0,0"/>
+        </StackPanel>
+      </Border>
+      <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderMuted}"
+              BorderThickness="1" CornerRadius="16" Padding="16">
+        <StackPanel>
+          <TextBlock Text="Sugestões" FontSize="18" FontWeight="Bold"/>
+          <TextBlock x:Name="PlanSummary" Text="Gere sugestões para ver as faixas e seus motivos."
+                     Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+          <ListBox x:Name="Suggestions" MaxHeight="380" Visibility="Collapsed" Background="{DynamicResource BgBase}"
+                   Foreground="{DynamicResource TextMain}" BorderBrush="{DynamicResource BorderMuted}"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Faixas sugeridas e motivos">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Margin="6,5">
+                  <TextBlock Text="{Binding Title}" FontWeight="Bold" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding Artist}" FontSize="12" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding Reason}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <WrapPanel Margin="0,8,0,0">
+            <Button x:Name="PlayButton" Content="Tocar sugestões" Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,8,6"/>
+            <Button x:Name="MoreButton" Content="Quero mais" Style="{StaticResource OuviraButton}" IsEnabled="False" Margin="0,0,8,6"/>
+            <Button x:Name="HideButton" Content="Não sugerir" Style="{StaticResource OuviraButton}" IsEnabled="False" Margin="0,0,8,6"/>
+            <Button x:Name="UndoButton" Content="Desfazer feedback" Style="{StaticResource OuviraButton}" IsEnabled="False" Margin="0,0,0,6"/>
+          </WrapPanel>
+          <TextBlock x:Name="StatusLabel" Foreground="{DynamicResource TextDim}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

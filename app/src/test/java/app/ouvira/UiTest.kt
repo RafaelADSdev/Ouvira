@@ -39,6 +39,30 @@ class UiTest {
         compose.onNodeWithText("Salvar fila atual").assertIsDisplayed()
     }
 
+    private fun awaitSmartLists() {
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Criar playlist dinâmica").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun djSmartListsEditorOpensOnPhone() {
+        compose.onNodeWithContentDescription("Ouvira DJ").performClick()
+        compose.onNodeWithContentDescription("Playlists por regras").performClick()
+        awaitSmartLists()
+        compose.onNodeWithText("Criar playlist dinâmica").performClick()
+        compose.onNodeWithText("Nome da playlist").performTextInput("Caminhada")
+        compose.onNodeWithText("Caminhada").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    fun djSmartListsOnTv() {
+        compose.onNodeWithText("Perfis").performClick()
+        compose.onNodeWithText("Playlists por regras").performScrollTo().performClick()
+        awaitSmartLists()
+        compose.onNodeWithText("Criar playlist dinâmica").assertIsDisplayed().assertIsFocused()
+    }
+
     @Test fun downloadCenterOpensTravelAndImport(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Downloads").performScrollTo().performClick()

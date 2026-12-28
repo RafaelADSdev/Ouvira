@@ -479,7 +479,7 @@ public sealed class ConnectEngine
     private static PublicSessionState CloneState(PublicSessionState s) => new()
     {
         QueueVersion = s.QueueVersion,
-        Queue = s.Queue.Select(x => x.Clone()).ToList(),
+        Queue = s.Queue.Select(x => x.Clone(includeLocalPlayback: false)).ToList(),
         CurrentIndex = s.CurrentIndex,
         CurrentOccurrenceId = s.CurrentOccurrenceId,
         CurrentRecordingId = s.CurrentRecordingId,

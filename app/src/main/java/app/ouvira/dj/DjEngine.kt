@@ -67,6 +67,8 @@ data class DjContext(
     val recentIds: List<String> = emptyList(),
     val excludedIds: Set<String> = emptySet(),
     val maxItems: Int = 25,
+    val useHistory: Boolean = true,
+    val boostedIds: Set<String> = emptySet(),
     val randomSeed: Long = 0L
 )
 
@@ -77,6 +79,7 @@ private const val DAY_MS = 86_400_000L
  * Não executa chamadas de rede, não baixa faixas e respeita duplicatas, exclusões e modo offline.
  */
 object DjEngine {
+    private fun DjContext.boost(song: Song) = if (song.id in boostedIds) 3.0 else 0.0
 
     /**
      * Filtra faixas reproduzíveis mantendo uma única ocorrência por [Song.id],
@@ -162,9 +165,10 @@ object DjEngine {
                     (if (idleDays in 3..60) 0.8 else 0.0) +
                     (if (song.offline) 0.35 else 0.0)
             val jitter = deterministicJitter(ctx.randomSeed, ctx.profileId, song.id, 0.45)
-            val score = phaseBoost + tasteBoost + jitter - recentPenalty
+            val score = phaseBoost + tasteBoost + jitter - recentPenalty + ctx.boost(song)
 
             val reason = when {
+                song.id in ctx.boostedIds -> "Você pediu mais desta faixa"
                 eMs > 0L || nMs > 0L -> "Você costuma ouvir perto deste horário"
                 pMs > 0L -> "Combina com sua ${phase.label.lowercase()}"
                 song.favorite && ctx.offlineOnly -> "Favorita pronta para ouvir offline"
@@ -242,9 +246,10 @@ object DjEngine {
                 else ->
                     1.0 + (daysSincePlay * 0.08) + (if (song.favorite) 1.0 else 0.0)
             }
-            val score = tierScore + jitter - recentPenalty
+            val score = tierScore + jitter - recentPenalty + ctx.boost(song)
 
             val reason = when {
+                !ctx.useHistory -> "Escolha da biblioteca, sem usar histórico"
                 playedBefore && daysSincePlay >= idleCutoff && song.favorite ->
                     "Favorita que não toca há ${daysLabel(daysSincePlay)}"
                 playedBefore && daysSincePlay >= idleCutoff ->
@@ -269,7 +274,8 @@ object DjEngine {
         val idleCount = playable.count { (it.played > 0L || it.count > 0) && idleDays(it, ctx.nowMillis) >= idleCutoff }
         val subtitle = buildString {
             append(
-                if (idleCount > 0) "Faixas que sumiram da sua rotina há $idleCutoff+ dias"
+                if (!ctx.useHistory) "Variedade da biblioteca sem usar o histórico"
+                else if (idleCount > 0) "Faixas que sumiram da sua rotina há $idleCutoff+ dias"
                 else "Joias pouco tocadas da sua biblioteca"
             )
             if (ctx.offlineOnly) append(" · só offline")
@@ -353,7 +359,7 @@ object DjEngine {
         val avgDuration = seedSongs.map { it.duration }.filter { it > 0L }.average().takeIf { !it.isNaN() }
 
         val seedPicks = seedSongs.map { song ->
-            val score = 10.0 +
+            val score = 10.0 + ctx.boost(song) +
                 (if (song.favorite) 1.5 else 0.0) +
                 (song.count.coerceAtMost(20) * 0.1) +
                 deterministicJitter(ctx.randomSeed, ctx.profileId, song.id, 0.5) -
@@ -369,7 +375,7 @@ object DjEngine {
             val sameArtist = seed is RadioSeed.Album && song.artist in seedArtists
             val sameFolder = song.folder.isNotBlank() && song.folder in seedFolders
             val similarDuration = avgDuration != null && song.duration > 0L && abs(song.duration - avgDuration) <= 45_000L
-            val affinity =
+            val affinity = ctx.boost(song) +
                 (if (sameArtist) 4.2 else 0.0) +
                     (if (sameFolder) 2.3 else 0.0) +
                     (if (similarDuration) 1.2 else 0.0) +
@@ -381,10 +387,10 @@ object DjEngine {
 
             val reason = when {
                 sameArtist -> "Mesmo artista de ${seed.label}"
-                sameFolder -> "Mesma pasta da semente"
+                sameFolder -> "Mesma pasta da faixa escolhida"
                 similarDuration && song.favorite -> "Duração próxima e favorita"
                 song.favorite -> "Favorita para complementar a rádio"
-                similarDuration -> "Clima e duração próximos"
+                similarDuration -> "Duração próxima"
                 else -> "Variedade para estender a rádio"
             }
             DjPick(song, reason, affinity)
@@ -453,7 +459,7 @@ object DjEngine {
                 } else if (ctx.offlineOnly) {
                     "Offline · pronta para tocar"
                 } else {
-                    "Nova rodada com memória ativa"
+                    if (ctx.useHistory) "Nova rodada com memória ativa" else "Ordem aleatória sem histórico"
                 }
                 DjPick(song, reason, 2.0)
             }

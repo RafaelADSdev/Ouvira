@@ -7,9 +7,9 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>Ouvira.Windows</AssemblyName>
     <RootNamespace>Ouvira.Windows</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Product>Ouvira</Product>
-    <Description>Cliente Windows independente do Ouvira 0.3.0 com Downloads e Modo Viagem 2.0 (cópias locais gerenciadas com consentimento, margem de espaço, integridade SHA-256, pausa/continuar/cancelar/repetir, playlists Sempre offline por escopo), integrações e busca (Spotify JSON, YouTube Takeout CSV, M3U/M3U8 local e backup Ouvira v1), estatísticas locais / Replay (opt-in e privacidade), armazenamento híbrido (pastas sincronizadas e NAS), seleções compartilhadas em grupos, Ouvira Connect local e sincronização Supabase</Description>
+    <Description>Cliente Windows do Ouvira com DJ local, playlists por regras, Downloads e Modo Viagem, Replay, importação de playlists, Ouvira Connect e sincronização opcional.</Description>
   </PropertyGroup>
 
   <ItemGroup>

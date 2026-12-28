@@ -114,6 +114,7 @@ export class QueueEngine {
     this.shuffleOrder = Array.isArray(initial.shuffleOrder) ? [...initial.shuffleOrder] : [];
     this.repeat = ['off', 'all', 'one'].includes(initial.repeat) ? initial.repeat : 'off';
     this.savedSessions = Array.isArray(initial.savedSessions) ? [...initial.savedSessions] : [];
+    this.temporaryPlayback = null;
     this._occCounter = this.queue.length;
   }
 
@@ -126,6 +127,7 @@ export class QueueEngine {
     if (saveCurrentLabel && this.queue.length > 0) {
       this.saveSnapshot(saveCurrentLabel);
     }
+    this.temporaryPlayback = null;
     this.queue = tracks.map((t) => {
       this._occCounter += 1;
       return {
@@ -305,7 +307,7 @@ export class QueueEngine {
   }
 
   saveSnapshot(label) {
-    if (this.queue.length === 0) return null;
+    if (this.temporaryPlayback || this.queue.length === 0) return null;
     const snapshot = {
       snapshotId: `snap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       label: String(label || 'Sessão salva').slice(0, 64),
@@ -327,6 +329,7 @@ export class QueueEngine {
       ? this.savedSessions.findIndex((s) => s.snapshotId === snapshotId)
       : 0;
     if (idx < 0) return null;
+    this.temporaryPlayback = null;
     const snap = this.savedSessions[idx];
     this.queue = snap.queue.map((x) => ({ ...x }));
     this.currentIndex = Math.max(0, Math.min(snap.currentIndex, this.queue.length - 1));

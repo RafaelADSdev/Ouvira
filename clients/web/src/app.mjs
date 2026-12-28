@@ -35,6 +35,7 @@ import {
 import { renderQrSvg } from './qr.mjs';
 import {
   applyConfirmedQueueRecovery,
+  WEB_VERSION,
   buildQueueDocumentFromEngine,
   planQueueRecovery,
   redactSecrets,
@@ -92,6 +93,9 @@ import {
   isLocalAuthorizedAudioSource,
   planOfflineOnlyPlayback,
 } from './offline-downloads.mjs';
+import { DjStore } from './dj-store.mjs';
+import { DjView } from './dj-view.mjs';
+import { applyDjPlayback, DjAudio, prepareDjPlayback, restoreBeforeDj } from './dj-playback.mjs';
 
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm']);
 const COVER_GRADIENTS = [
@@ -128,7 +132,7 @@ function baseNameOf(name) {
   return idx >= 0 ? clean.slice(0, idx) : clean;
 }
 
-class OuviraWebApp {
+export class OuviraWebApp {
   constructor() {
     this.prefs = loadPrefs();
     this.favorites = loadFavorites();
@@ -222,6 +226,21 @@ class OuviraWebApp {
     this.downloadsClearAllConfirmOpen = false;
     this.downloadsPlayOfflineConfirmOpen = false;
     this.downloadsNote = '';
+
+    this.djStore = new DjStore({ initialScope: this.syncClient.getPublicSnapshot() });
+    this.djAudio = new DjAudio({
+      store: this.djStore,
+      downloads: this.offlineDownloads,
+      getTrack: (id) => this.byRecordingId.get(id),
+    });
+    this.djView = new DjView({
+      store: this.djStore,
+      context: (token) => this.getDjContext(token),
+      play: (selection) => this.playDjSelection(selection),
+      restore: () => this.restoreDjQueue(),
+      toast: (message) => this.toast(message),
+      escape: escapeHtml,
+    });
 
     // Ouvira Connect Remoto pela Conta (0.2.2 · frente Neon · opt-in voluntário em 1º plano)
     this.cloudRemote = new OuviraCloudRemoteClient({
@@ -363,17 +382,19 @@ class OuviraWebApp {
       });
     });
 
+    this.el.filePicker.addEventListener('click', () => { this.djFilePickerToken = this.djStore.token; });
+    this.el.folderPicker.addEventListener('click', () => { this.djFolderPickerToken = this.djStore.token; });
     q('btn-add-files').addEventListener('click', () => this.el.filePicker.click());
     q('btn-add-folder').addEventListener('click', () => this.pickFolder());
     q('btn-demo-tracks').addEventListener('click', () => this.loadLocalDemoTracks());
     q('btn-load-lrc').addEventListener('click', () => this.el.lrcPicker.click());
 
     this.el.filePicker.addEventListener('change', (e) => {
-      if (e.target.files?.length) this.ingestFiles([...e.target.files]);
+      if (e.target.files?.length) this.ingestFiles([...e.target.files], this.djFilePickerToken);
       e.target.value = '';
     });
     this.el.folderPicker.addEventListener('change', (e) => {
-      if (e.target.files?.length) this.ingestFiles([...e.target.files]);
+      if (e.target.files?.length) this.ingestFiles([...e.target.files], this.djFolderPickerToken);
       e.target.value = '';
     });
     this.el.importPlaylistPicker?.addEventListener('change', async (e) => {
@@ -451,7 +472,7 @@ class OuviraWebApp {
     this.el.sleepTimer.addEventListener('change', (e) => this.configureSleepTimer(e.target.value));
 
     this.el.btnUnlockAudio.addEventListener('click', async () => {
-      const res = await this.audio.play();
+      const res = await this.playCurrent();
       if (res.ok) {
         this.el.autoplayBanner.hidden = true;
         this.toast('Áudio liberado nesta aba.');
@@ -569,6 +590,7 @@ class OuviraWebApp {
   }
 
   async pickFolder() {
+    const token = this.djStore.token;
     if (typeof window.showDirectoryPicker === 'function') {
       try {
         const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
@@ -576,7 +598,7 @@ class OuviraWebApp {
         await saveDirectoryHandle(id, dirHandle.name, dirHandle);
         await this.loadSavedFolders();
         const files = await this.readDirectoryRecursive(dirHandle, dirHandle.name);
-        await this.ingestFiles(files);
+        await this.ingestFiles(files, token);
         return;
       } catch (err) {
         if (err?.name === 'AbortError') return;
@@ -586,6 +608,7 @@ class OuviraWebApp {
   }
 
   async reopenSavedFolder(saved) {
+    const token = this.djStore.token;
     try {
       const perm = await saved.handle.requestPermission({ mode: 'read' });
       if (perm !== 'granted') {
@@ -593,7 +616,7 @@ class OuviraWebApp {
         return;
       }
       const files = await this.readDirectoryRecursive(saved.handle, saved.name);
-      await this.ingestFiles(files);
+      await this.ingestFiles(files, token);
       this.tryResumeSavedCheckpoint();
     } catch {
       this.toast('Não foi possível reabrir esta pasta; selecione-a novamente.');
@@ -618,7 +641,7 @@ class OuviraWebApp {
     return out;
   }
 
-  async ingestFiles(files) {
+  async ingestFiles(files, token = this.djStore.token) {
     let addedAudio = 0;
     let addedLrc = 0;
 
@@ -647,6 +670,7 @@ class OuviraWebApp {
       if (existing) {
         existing.file = file;
         if (lrcText) existing.lyrics = parseLyrics(lrcText);
+        this.djAudio.grant(token, existing);
         continue;
       }
 
@@ -666,6 +690,7 @@ class OuviraWebApp {
       };
       this.library.push(track);
       this.byRecordingId.set(recordingId, track);
+      this.djAudio.grant(token, track);
       addedAudio += 1;
       this.probeDuration(track);
     }
@@ -765,7 +790,11 @@ class OuviraWebApp {
 
     let added = 0;
     for (const spec of specs) {
-      if (this.byRecordingId.has(spec.id)) continue;
+      const existing = this.byRecordingId.get(spec.id);
+      if (existing?.file) {
+        this.djAudio.grant(this.djStore.token, existing);
+        continue;
+      }
       const blob = synthesizeDemoWavBlob({ frequencies: spec.frequencies, durationSec: spec.durationSec });
       const file = new File([blob], `${spec.artist} - ${spec.title}.wav`, { type: 'audio/wav' });
       const track = {
@@ -782,8 +811,10 @@ class OuviraWebApp {
         coverTint: tintFor(spec.id),
         available: true,
       };
-      this.library.push(track);
+      if (existing) this.library.splice(this.library.indexOf(existing), 1, track);
+      else this.library.push(track);
       this.byRecordingId.set(spec.id, track);
+      this.djAudio.grant(this.djStore.token, track);
       added += 1;
     }
 
@@ -825,7 +856,85 @@ class OuviraWebApp {
     this.el.resumeBanner.hidden = false;
   }
 
+  getDjContext(token) {
+    const library = this.djAudio.eligible(this.library, token);
+    const measured = this.listening.getDjHistory(token.scopeId);
+    const history = measured && new Map(library.flatMap(({ recordingId }) =>
+      measured.has(recordingId) ? [[recordingId, measured.get(recordingId)]] : []));
+    return {
+      library,
+      history,
+      favorites: this.favorites,
+      currentId: this.queue.current?.recordingId,
+      temporaryPlayback: this.queue.temporaryPlayback,
+    };
+  }
+
+  async playDjSelection({ token, picks, label, offlineOnly, usesHistory, isPreviewCurrent }) {
+    const request = {};
+    this.djRequest = request;
+    const queue = this.queue;
+    const version = queue.queueVersion;
+    const current = queue.current;
+    const isCurrent = () => this.djRequest === request && this.djAudio.canAccess(token)
+      && this.queue === queue && queue.queueVersion === version && queue.current === current
+      && this.activeView === 'dj' && isPreviewCurrent()
+      && (!usesHistory || this.listening.enabled);
+    const plan = await prepareDjPlayback(picks.map(({ track }) => track.recordingId), {
+      audio: this.djAudio, token, offlineOnly, isCurrent,
+    });
+    if (!plan || !isCurrent()) return;
+    const tracks = plan.tracks.filter(({ recordingId }) => this.djAudio.getSource(token, recordingId, { offlineOnly }));
+    let firstSource = null;
+    while (tracks.length && !firstSource) {
+      firstSource = await this.djAudio.resolve(token, tracks[0].recordingId, { offlineOnly });
+      if (!isCurrent()) return;
+      if (!firstSource) tracks.shift();
+    }
+    if (!tracks.length) {
+      this.toast('Nenhuma faixa desta prévia está disponível para tocar.');
+      return;
+    }
+    const positionMs = this.audio.currentUrl ? this.audio.positionMs : queue.positionMs;
+    if (!queue.temporaryPlayback && current) {
+      queue.positionMs = positionMs;
+      this.persistCheckpoint(true);
+    }
+    this.listening.onPause(positionMs);
+    applyDjPlayback(queue, tracks.map((track) => this.trackToQueueItem(track)), {
+      token, offlineOnly, positionMs, label,
+    });
+    const session = queue.temporaryPlayback;
+    const started = queue.current;
+    const result = await this.loadCurrentTrack({ autoplay: true, djSource: firstSource });
+    if (this.queue !== queue || queue.temporaryPlayback !== session || queue.current !== started) return;
+    if (!result.ok && !['aborted', 'awaiting_interaction'].includes(result.status)) {
+      await this.restoreDjQueue();
+      this.toast(session.snapshotId
+        ? 'O DJ não conseguiu tocar esta seleção. A fila anterior foi recuperada.'
+        : 'O DJ não conseguiu tocar esta seleção.');
+    }
+  }
+
+  async restoreDjQueue({ load = true } = {}) {
+    if (!this.queue.temporaryPlayback) return;
+    this.listening.onPause(this.audio.positionMs);
+    const restored = restoreBeforeDj(this.queue);
+    this.audio.clear();
+    this.currentPlaybackFromOffline = false;
+    this.currentPlaybackScopeId = null;
+    this.djLoadedOccurrence = null;
+    const current = this.queue.current;
+    if (current) this.updateMediaSession(current);
+    else if (navigator.mediaSession) navigator.mediaSession.metadata = null;
+    this.renderAll();
+    if (load && restored) {
+      await this.loadCurrentTrack({ startPositionMs: this.queue.positionMs });
+    }
+  }
+
   async tryResumeSavedCheckpoint({ silentIfMissing = false } = {}) {
+    if (silentIfMissing && this.queue.temporaryPlayback) return;
     const cp = this.savedCheckpoint;
     if (!cp?.queue?.length) return;
     const targetItem = cp.queue[cp.currentIndex] || cp.queue[0];
@@ -847,7 +956,7 @@ class OuviraWebApp {
     this.pushConnectState(true);
   }
 
-  async loadCurrentTrack({ autoplay = false, startPositionMs = 0 } = {}) {
+  async loadCurrentTrack({ autoplay = false, startPositionMs = 0, djSource = null } = {}) {
     const cur = this.queue.current;
     if (!cur) {
       this.playbackStatus = 'idle';
@@ -858,8 +967,18 @@ class OuviraWebApp {
     let playableBlob = track?.file || null;
     let fromOffline = false;
     const expectedScopeId = this.offlineDownloads.getScope().scopeId;
+    const dj = this.queue.temporaryPlayback;
 
-    if (!playableBlob && this.offlineDownloads.hasCopy(cur.recordingId)) {
+    if (dj) {
+      if (this.djLoadedOccurrence !== cur && this.audio.currentUrl && !this.audio.paused) this.audio.pause();
+      const resolved = djSource || await this.djAudio.resolve(dj.token, cur.recordingId, dj);
+      if (this.queue.temporaryPlayback !== dj || this.queue.current !== cur || !this.djAudio.canAccess(dj.token)) {
+        return { ok: false, status: 'aborted', message: 'A faixa ou o perfil do DJ mudou.' };
+      }
+      playableBlob = resolved?.blob;
+      fromOffline = Boolean(resolved?.fromOffline);
+      if (fromOffline && !this.offlineDownloads.hasCopy(cur.recordingId)) playableBlob = null;
+    } else if (!playableBlob && this.offlineDownloads.hasCopy(cur.recordingId)) {
       try {
         const loaded = await this.offlineDownloads.getPlayableBlob(cur.recordingId, { expectedScopeId });
         if (this.offlineDownloads.getScope().scopeId !== expectedScopeId || this.queue.current?.occurrenceId !== cur.occurrenceId) {
@@ -880,6 +999,7 @@ class OuviraWebApp {
       this.currentPlaybackScopeId = null;
       this.playbackStatus = 'unavailable';
       this.renderNowPlaying();
+      if (dj) this.toast('O áudio desta faixa deixou de estar disponível para o DJ.');
       return {
         ok: false,
         status: 'unavailable',
@@ -889,10 +1009,12 @@ class OuviraWebApp {
 
     this.currentPlaybackFromOffline = fromOffline;
     this.currentPlaybackScopeId = fromOffline ? expectedScopeId : null;
+    this.djLoadedOccurrence = dj ? cur : null;
     const loading = this.audio.loadBlobOrFile(playableBlob, startPositionMs);
     const source = this.audio.currentUrl;
     await loading;
     if (source !== this.audio.currentUrl || cur.occurrenceId !== this.queue.current?.occurrenceId ||
+        (dj && (this.queue.temporaryPlayback !== dj || !this.djAudio.canAccess(dj.token))) ||
         (fromOffline && this.offlineDownloads.getScope().scopeId !== expectedScopeId)) {
       return { ok: false, status: 'aborted', message: 'A reprodução foi substituída.' };
     }
@@ -914,16 +1036,22 @@ class OuviraWebApp {
   async playCurrent() {
     const cur = this.queue.current;
     if (!cur) {
-      if (this.library.length > 0) {
+      if (!this.queue.temporaryPlayback && this.library.length > 0) {
         this.queue.setQueue(this.library.map((t) => this.trackToQueueItem(t)), 0);
         return this.loadCurrentTrack({ autoplay: true });
       }
       return { ok: false, status: 'idle', message: 'Adicione músicas locais antes de reproduzir.' };
     }
-    if (!this.audio.currentUrl) {
+    const dj = this.queue.temporaryPlayback;
+    if (!this.audio.currentUrl || (dj && this.djLoadedOccurrence !== cur)) {
       return this.loadCurrentTrack({ autoplay: true, startPositionMs: this.queue.positionMs });
     }
-    const res = await this.audio.play();
+    const expectedUrl = this.audio.currentUrl;
+    const djAudioIsCurrent = () => this.queue.temporaryPlayback === dj && this.queue.current === cur
+      && this.audio.currentUrl === expectedUrl && this.djAudio.canAccess(dj.token)
+      && (!this.currentPlaybackFromOffline || this.offlineDownloads.hasCopy(cur.recordingId));
+    const res = await this.audio.play(dj ? djAudioIsCurrent : undefined);
+    if (dj && !djAudioIsCurrent()) return { ok: false, status: 'aborted' };
     this.el.autoplayBanner.hidden = res.status !== 'awaiting_interaction';
     this.playbackStatus = res.status;
     this.renderNowPlaying();
@@ -1002,16 +1130,20 @@ class OuviraWebApp {
   toggleFavorite(recordingId) {
     if (this.favorites.has(recordingId)) this.favorites.delete(recordingId);
     else this.favorites.add(recordingId);
-    saveFavorites(this.favorites);
+    saveFavorites(this.favorites, this.djStore.scope.scopeId);
     this.renderAll();
   }
 
   syncListeningScope() {
+    const snap = this.syncClient.getPublicSnapshot();
+    if (this.djStore.setScope(snap)) {
+      this.favorites = loadFavorites(this.djStore.scope.scopeId);
+      if (this.queue.temporaryPlayback) this.restoreDjQueue({ load: false });
+    }
     const cur = this.queue.current;
     const track = cur ? (this.byRecordingId.get(cur.recordingId) || cur) : null;
     const isPlaying = this.playbackStatus === 'playing' && !this.audio.paused;
     const posMs = this.audio.currentUrl ? this.audio.positionMs : (this.queue.positionMs || 0);
-    const snap = this.syncClient.getPublicSnapshot();
     const res = this.listening.setScope(snap, {
       currentTrack: track,
       isPlaying,
@@ -1063,7 +1195,7 @@ class OuviraWebApp {
       this.reevaluateIntegrations({ render: false });
       this.updateBadges();
       this.renderNowPlaying();
-      if (['songs', 'albums', 'artists', 'folders', 'favorites', 'queue', 'integrations', 'downloads'].includes(this.activeView)) {
+      if (['songs', 'albums', 'artists', 'folders', 'favorites', 'queue', 'integrations', 'downloads', 'dj'].includes(this.activeView)) {
         this.renderView();
       }
     }
@@ -1128,7 +1260,7 @@ class OuviraWebApp {
   handleOfflineDownloadsChange() {
     this.reconcileLibraryWithOfflineCopies();
     this.updateBadges();
-    if (this.activeView === 'downloads' || this.activeView === 'songs' || this.activeView === 'integrations') {
+    if (['downloads', 'songs', 'integrations', 'dj'].includes(this.activeView)) {
       this.renderView();
     }
   }
@@ -1249,6 +1381,7 @@ class OuviraWebApp {
   }
 
   persistCheckpoint(force) {
+    if (this.queue.temporaryPlayback) return;
     const now = Date.now();
     if (!force && now - this.lastCheckpointSave < 1800) return;
     this.lastCheckpointSave = now;
@@ -1818,6 +1951,13 @@ class OuviraWebApp {
       return;
     }
 
+    if (this.activeView === 'dj') {
+      this.el.viewTitle.textContent = 'Ouvira DJ';
+      this.el.viewMeta.textContent = `${this.djStore.scope.label} · Recomendações neste navegador`;
+      this.djView.render(this.el.viewContent);
+      return;
+    }
+
     if (this.activeView === 'listening') {
       this.renderListeningView();
       return;
@@ -2056,11 +2196,15 @@ class OuviraWebApp {
 
   renderQueueView() {
     this.el.viewTitle.textContent = 'Fila atual';
-    this.el.viewMeta.textContent = `${this.queue.queue.length} ocorrência(s) · versão v${this.queue.queueVersion} · suporta repetições A, B, A`;
+    this.el.viewMeta.textContent = this.queue.temporaryPlayback
+      ? `${this.queue.temporaryPlayback.label} · ${this.queue.queue.length} faixa(s) · Ouvira DJ`
+      : `${this.queue.queue.length} ocorrência(s) · versão v${this.queue.queueVersion} · suporta repetições A, B, A`;
 
     const controls = `
       <div class="action-row" style="margin-bottom:12px">
-        <button type="button" class="btn btn-sm btn-primary" id="btn-save-session">Salvar fila como sessão</button>
+        ${this.queue.temporaryPlayback
+          ? '<button type="button" class="btn btn-sm btn-primary" id="btn-restore-dj-queue">Voltar à fila anterior</button>'
+          : '<button type="button" class="btn btn-sm btn-primary" id="btn-save-session">Salvar fila como sessão</button>'}
         <button type="button" class="btn btn-sm" id="btn-open-sync-from-queue">Sincronizar fila</button>
         <button type="button" class="btn btn-sm" id="btn-open-groups-from-queue">Compartilhar em grupo</button>
         <button type="button" class="btn btn-sm" id="btn-clear-queue">Limpar fila</button>
@@ -2095,6 +2239,7 @@ class OuviraWebApp {
       `;
     }
 
+    document.getElementById('btn-restore-dj-queue')?.addEventListener('click', () => this.restoreDjQueue());
     document.getElementById('btn-save-session')?.addEventListener('click', () => {
       if (!this.queue.queue.length) return this.toast('Fila vazia.');
       const label = `Fila ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
@@ -2171,8 +2316,9 @@ class OuviraWebApp {
               : 'Nenhum checkpoint gravado ainda.'}
           </div>
           <div class="action-row">
-            <button type="button" class="btn btn-primary btn-sm" id="btn-save-named-snap">Salvar sessão atual com nome</button>
-            <button type="button" class="btn btn-sm" id="btn-force-cp">Gravar checkpoint agora</button>
+            ${this.queue.temporaryPlayback ? '<span class="sync-note">O checkpoint mantém a fila anterior ao DJ.</span>' : `
+              <button type="button" class="btn btn-primary btn-sm" id="btn-save-named-snap">Salvar sessão atual com nome</button>
+              <button type="button" class="btn btn-sm" id="btn-force-cp">Gravar checkpoint agora</button>`}
           </div>
         </div>
 
@@ -2797,7 +2943,7 @@ class OuviraWebApp {
     }
     this.syncListeningScope();
     this.updateBadges();
-    if (this.activeView === 'sync' || this.activeView === 'listening' || this.activeView === 'integrations' || this.activeView === 'downloads') {
+    if (['sync', 'listening', 'integrations', 'downloads', 'dj'].includes(this.activeView)) {
       this.renderView();
     }
   }
@@ -2818,6 +2964,7 @@ class OuviraWebApp {
       || this.activeView === 'listening'
       || this.activeView === 'integrations'
       || this.activeView === 'downloads'
+      || this.activeView === 'dj'
     ) {
       this.renderView();
     }
@@ -2921,7 +3068,7 @@ class OuviraWebApp {
     const snap = this.syncClient.getPublicSnapshot();
     this.el.viewTitle.textContent = 'Conta e sincronização';
     this.el.viewMeta.textContent = snap.linked
-      ? `Perfil "${snap.activeProfile.name}" · Cursor ${snap.cursor} · Filas pessoais (piloto 0.3.0)`
+      ? `Perfil "${snap.activeProfile.name}" · Cursor ${snap.cursor} · Filas pessoais (piloto ${WEB_VERSION})`
       : 'Modo visitante 100% offline ou conta Supabase privada opcional (independente do Google Drive)';
 
     if (!snap.configured) {
@@ -3643,7 +3790,7 @@ class OuviraWebApp {
 
     this.el.viewTitle.textContent = 'Grupos e compartilhamento';
     this.el.viewMeta.textContent = snap.linked
-      ? `Perfil "${snap.activeProfile.name}" · Metadados revisados somente em memória (piloto 0.3.0)`
+      ? `Perfil "${snap.activeProfile.name}" · Metadados revisados somente em memória (piloto ${WEB_VERSION})`
       : 'Cada integrante usa sua própria fonte de áudio autorizada · Sem consultas em segundo plano';
 
     const hybridNoticeHtml = `
@@ -4235,7 +4382,7 @@ class OuviraWebApp {
     const status = this.listening.getStatusSnapshot();
 
     this.el.viewTitle.textContent = 'Minha escuta e Replay';
-    this.el.viewMeta.textContent = `${report.scope.label} · ${report.enabled ? 'Medição local ativa' : 'Opt-in desativado por padrão'} · 100% neste navegador (piloto 0.3.0)`;
+    this.el.viewMeta.textContent = `${report.scope.label} · ${report.enabled ? 'Medição local ativa' : 'Opt-in desativado por padrão'} · 100% neste navegador (piloto ${WEB_VERSION})`;
 
     const periodButtonsHtml = [
       { id: '7d', label: 'Últimos 7 dias' },
@@ -4746,7 +4893,7 @@ class OuviraWebApp {
     const { playlist: selected, saved: isSelectedSaved } = this._getSelectedIntegrationPlaylist();
 
     this.el.viewTitle.textContent = 'Integrações';
-    this.el.viewMeta.textContent = `${scope.label} · ${savedLists.length} playlist(s) salva(s) · 100% local neste navegador (piloto 0.3.0)`;
+    this.el.viewMeta.textContent = `${scope.label} · ${savedLists.length} playlist(s) salva(s) · 100% local neste navegador (piloto ${WEB_VERSION})`;
 
     const noteHtml = this.integrationNote
       ? `<div class="banner"><div><strong>Aviso das Integrações</strong><span>${escapeHtml(this.integrationNote)}</span></div></div>`
@@ -5346,7 +5493,7 @@ class OuviraWebApp {
     const managedCopies = filterManagedCopies(this.offlineDownloads.listManagedCopies(), this.searchQuery);
 
     this.el.viewTitle.textContent = 'Downloads e Modo Viagem 2.0';
-    this.el.viewMeta.textContent = `${scope.label} · ${report.managedCopiesCount} cópia(s) offline (${formatBytesPt(report.managedBytes)}) · 100% local no IndexedDB (piloto 0.3.0)`;
+    this.el.viewMeta.textContent = `${scope.label} · ${report.managedCopiesCount} cópia(s) offline (${formatBytesPt(report.managedBytes)}) · 100% local no IndexedDB (piloto ${WEB_VERSION})`;
 
     const noteHtml = this.downloadsNote
       ? `<div class="banner" role="status"><div><strong>Aviso dos Downloads</strong><span>${escapeHtml(this.downloadsNote)}</span></div></div>`
@@ -6025,4 +6172,4 @@ class OuviraWebApp {
   }
 }
 
-window.ouviraWeb = new OuviraWebApp();
+if (typeof window !== 'undefined') window.ouviraWeb = new OuviraWebApp();

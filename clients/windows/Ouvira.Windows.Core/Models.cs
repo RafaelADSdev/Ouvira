@@ -71,7 +71,10 @@ public sealed class QueueOccurrence
     public bool Available { get; set; } = true;
     public bool HasLyrics { get; set; }
 
-    public QueueOccurrence Clone() => new()
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ManagedCopyScopeKey { get; set; }
+
+    public QueueOccurrence Clone(bool includeLocalPlayback = true) => new()
     {
         OccurrenceId = OccurrenceId,
         RecordingId = RecordingId,
@@ -82,6 +85,7 @@ public sealed class QueueOccurrence
         DurationMs = DurationMs,
         Available = Available,
         HasLyrics = HasLyrics,
+        ManagedCopyScopeKey = includeLocalPlayback ? ManagedCopyScopeKey : null,
     };
 }
 

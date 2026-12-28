@@ -135,6 +135,7 @@ import androidx.media3.common.MediaItem
     ItemRow(if(s.favorite)I.Favorite else I.FavoriteBorder,if(s.favorite)"Remover das favoritas" else "Favoritar"){
         vm.task { vm.dao.like(s.id) };close()
     }
+    ItemRow(I.Radio,"Rádio da faixa"){vm.openRadio(s.id)}
     ItemRow(I.PlaylistAdd,"Adicionar à playlist"){ vm.panel=Panel("list",s.id) }
     ItemRow(I.Image,if(s.art.isBlank()) "Escolher capa" else "Trocar capa"){close();actions.cover(s.id)}
     val name=vm.selection

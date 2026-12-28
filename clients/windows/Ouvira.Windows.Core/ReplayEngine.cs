@@ -194,7 +194,7 @@ public static partial class ReplaySanitizer
         if (string.IsNullOrWhiteSpace(raw)) return ReplayScope.GuestScopeKey;
         var trimmed = raw.Trim().ToLowerInvariant();
         if (trimmed == ReplayScope.GuestScopeKey) return ReplayScope.GuestScopeKey;
-        if (Regex.IsMatch(trimmed, @"^acct_[0-9a-f]{16}(?:_prof_[0-9a-f]{16})?$"))
+        if (Regex.IsMatch(trimmed, @"^(?:acct_[0-9a-f]{16}(?:_prof_[0-9a-f]{16})?|scope_[0-9a-f]{16})$"))
         {
             return trimmed;
         }

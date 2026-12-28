@@ -1,7 +1,7 @@
 {
   "name": "Ouvira Web",
   "short_name": "Ouvira",
-  "description": "Player local e Ouvira Connect 0.3.0 com identidade Ouvira",
+  "description": "Ouvira Web 0.4.0 com Ouvira DJ, playlists por regras e reprodução local",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#101016",

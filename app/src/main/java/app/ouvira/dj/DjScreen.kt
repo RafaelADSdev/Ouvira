@@ -96,11 +96,16 @@ fun DjScreen(
     }
 
     val library by vm.library.collectAsStateWithLifecycle()
-    val listening by remember(vm) { vm.dao.listening() }.collectAsStateWithLifecycle(emptyList())
+    val profile = remember(vm) { vm.app.profiles.active }
+    val preferences = remember(profile) { DjPreferences(vm.app,profile) }
+    val taste = rememberTaste(preferences,profile,library)
+    val listening by remember(vm,taste.history) {
+        if (taste.history) vm.dao.listening() else kotlinx.coroutines.flow.flowOf(emptyList<Listening>())
+    }.collectAsStateWithLifecycle(emptyList())
     val online = remember(vm.app, refreshSeed, offlineOnly, section, resumeTick) { vm.app.online() }
     val effectiveOffline = offlineOnly || !online
 
-    val songs = library.songs
+    val songs = remember(library,taste) { taste.candidates(library.songs) }
     val seeds = remember(songs, effectiveOffline) {
         DjEngine.radioSeeds(songs, offlineOnly = effectiveOffline)
     }
@@ -113,13 +118,16 @@ fun DjScreen(
 
     val now = remember(refreshSeed, section, profileId) { System.currentTimeMillis() }
     val hour = remember(refreshSeed, section, profileId) { LocalTime.now().hour }
-    val ctx = remember(profileId, now, hour, effectiveOffline, recentIds, refreshSeed) {
+    val ctx = remember(profileId, now, hour, effectiveOffline, recentIds, refreshSeed, taste) {
         DjContext(
             profileId = profileId,
             nowMillis = now,
             hour = hour,
             offlineOnly = effectiveOffline,
-            recentIds = recentIds,
+            recentIds = if(taste.history) recentIds else emptyList(),
+            useHistory = taste.history,
+            boostedIds = taste.boosted,
+            excludedIds = taste.hidden,
             maxItems = 25,
             randomSeed = refreshSeed
         )
@@ -138,10 +146,7 @@ fun DjScreen(
     fun playSelection(target: DjSelection, startIndex: Int) {
         if (target.songs.isEmpty()) return
         val start = startIndex.coerceIn(0, target.songs.lastIndex)
-        val recorded = listOf(target.songs[start].id) +
-            if (target.mode == DjMode.SHUFFLE) target.songs.take(5).map { it.id } else emptyList()
-        recentIds = store.recordShuffleMemory(profileId, recorded)
-        vm.play(target.songs, start)
+        vm.playDj(target.picks,start,effectiveOffline,if(target.mode==DjMode.SHUFFLE)5 else 1)
     }
 
     fun toggleOfflineFilter() {
@@ -151,7 +156,12 @@ fun DjScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Top("DJ Ouvira", onBack)
+        Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)){ Top("DJ Ouvira",onBack) }
+            Action(I.Radio,"Rádio da faixa",lilac){vm.openRadio()}
+            Action(I.PlaylistAdd,"Playlists por regras"){vm.go("smartlists")}
+            Action(I.Tune,"Ajustar DJ"){vm.go("djPreferences")}
+        }
 
         // Barra de perfil e filtro offline
         Row(
@@ -241,6 +251,7 @@ fun DjScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (section == DjSection.RADIO) {
+                item { TextButton(onClick={vm.openRadio()}) { Text("Criar rádio a partir de uma faixa") } }
                 item {
                     RadioControls(
                         seedType = seedType,
@@ -257,7 +268,7 @@ fun DjScreen(
 
             if (section == DjSection.LYRICS) {
                 lyricsSection(
-                    songs = songs,
+                    songs = library.songs,
                     currentId = vm.current,
                     profileId = profileName,
                     savedOffsets = savedOffsets,
@@ -270,10 +281,10 @@ fun DjScreen(
                 item {
                     HeroSelectionCard(
                         selection = selection,
-                        memoryCount = recentIds.size,
+                        memoryCount = ctx.recentIds.size,
                         onPlay = { playSelection(selection, 0) },
                         onRemix = { refreshSeed += 1L },
-                        onClearMemory = if (selection.mode == DjMode.SHUFFLE && recentIds.isNotEmpty()) {
+                        onClearMemory = if (selection.mode == DjMode.SHUFFLE && ctx.recentIds.isNotEmpty()) {
                             {
                                 store.clearShuffleMemory(profileId)
                                 recentIds = emptyList()
@@ -293,6 +304,7 @@ fun DjScreen(
                         selected = vm.isCurrent(pick.song.id),
                         playing = vm.playing,
                         onPlay = { playSelection(selection, index) },
+                        feedback = { DjFeedback(pick.song,preferences,taste,library) },
                         onMore = { vm.panel = Panel("song", pick.song.id) }
                     )
                 }
@@ -430,11 +442,12 @@ private fun RadioControls(
 }
 
 @Composable
-private fun DjPickRow(
+internal fun DjPickRow(
     pick: DjPick,
     selected: Boolean,
     playing: Boolean,
     onPlay: () -> Unit,
+    feedback: @Composable () -> Unit,
     onMore: () -> Unit
 ) {
     val song = pick.song
@@ -478,11 +491,8 @@ private fun DjPickRow(
                 }
                 Label(pick.reason, 12, lilac, FontWeight.Medium, lines = 2)
             }
-            if (selected && playing) {
-                Bars()
-            } else if (song.duration > 0) {
-                Label(millisText(song.duration), 12, muted)
-            }
+            if (selected && playing) Bars()
+            feedback()
             Action(I.MoreVert, "Opções de ${song.title}", muted, 20, onMore)
         }
     }

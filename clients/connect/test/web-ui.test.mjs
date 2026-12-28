@@ -85,8 +85,8 @@ test('Gerador QR SVG local offline funciona sem dependências externas', () => {
   assert.match(svg, /<\/svg>$/);
 });
 
-test('Web 0.3.0: versionamento, Downloads e Modo Viagem 2.0 PT-BR, preservação da 0.2.6/0.2.5/0.2.4 e regressão de versão', async () => {
-  assert.equal(WEB_VERSION, '0.3.0');
+test('Web 0.4.0: versionamento e preservação de Downloads e Modo Viagem 2.0 e das funções anteriores', async () => {
+  assert.equal(WEB_VERSION, '0.4.0');
 
   const [indexHtml, manifestRaw, syncCfgRaw, appSource, groupShareSource, audioEngineSource, listeningSource, integrationsSource, offlineSource] = await Promise.all([
     fs.readFile(path.join(WEB_DIR, 'index.html'), 'utf8'),
@@ -100,14 +100,11 @@ test('Web 0.3.0: versionamento, Downloads e Modo Viagem 2.0 PT-BR, preservação
     fs.readFile(path.join(WEB_DIR, 'src', 'offline-downloads.mjs'), 'utf8'),
   ]);
 
-  // Regressão de versão: Web 0.3.0 em todos os pontos visíveis e zero banners antigos 0.2.6/0.2.5/0.2.4
-  assert.match(indexHtml, /Connect 0\.3\.0/);
-  assert.match(indexHtml, /Web 0\.3\.0 · Local/);
-  assert.equal(/Connect 0\.2\.6|Web 0\.2\.6|Connect 0\.2\.5|Web 0\.2\.5|Connect 0\.2\.4|Web 0\.2\.4/.test(indexHtml), false);
-  assert.match(manifestRaw, /0\.3\.0/);
-  assert.equal(/0\.2\.6|0\.2\.5|0\.2\.4/.test(manifestRaw), false);
-  assert.match(appSource, /piloto 0\.3\.0/);
-  assert.equal(/piloto 0\.2\.6|piloto 0\.2\.5|piloto 0\.2\.4/.test(appSource), false);
+  assert.match(indexHtml, /Web 0\.4\.0 · Local/);
+  assert.match(indexHtml, /data-nav="dj"/);
+  assert.equal(/(?:Connect|Web) 0\.(?:3\.0|2\.[456])/.test(indexHtml), false);
+  assert.match(JSON.parse(manifestRaw).description, /0\.4\.0.*Ouvira DJ/);
+  assert.doesNotMatch(appSource, /piloto 0\.(?:3\.0|2\.[456])/);
 
   // UI 0.3.0 PT-BR acessível: Downloads e Modo Viagem 2.0, consentimento, cota, lote, listas Sempre offline, relatório e remoção gerenciada
   assert.match(indexHtml, /data-nav="downloads"/);

@@ -204,7 +204,8 @@ export class AudioEngine {
     }
   }
 
-  async play() {
+  async play(canPlay = () => true) {
+    if (!canPlay()) return { ok: false, status: 'aborted' };
     this._ensureEqGraph();
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       try {
@@ -213,11 +214,14 @@ export class AudioEngine {
         // Segue tentando reproduzir
       }
     }
+    if (!canPlay()) return { ok: false, status: 'aborted' };
     try {
       await this.audio.play();
+      if (!canPlay()) return { ok: false, status: 'aborted' };
       this.awaitingInteraction = false;
       return { ok: true, status: 'playing' };
     } catch (err) {
+      if (!canPlay()) return { ok: false, status: 'aborted' };
       if (err?.name === 'NotAllowedError') {
         this.awaitingInteraction = true;
         this.callbacks.onPlayState?.('awaiting_interaction');

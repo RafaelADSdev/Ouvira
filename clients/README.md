@@ -1,4 +1,6 @@
-# Ouvira 0.3.0 — Clientes Web, Windows e Connect Local (`clients/`)
+# Ouvira 0.4.0 — Clientes Web, Windows e Connect Local (`clients/`)
+
+Abra [Ouvira DJ e playlists por regras](../docs/piloto-0.4.0.md) para gerar sugestões locais e ajustar as escolhas por perfil.
 
 Veja como usar [Downloads e Modo Viagem 2.0](../docs/piloto-0.3.0.md) para manter cópias locais por perfil no navegador e no Windows.
 

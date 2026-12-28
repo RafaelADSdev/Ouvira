@@ -99,6 +99,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     var queue by mutableStateOf(emptyList<String>())
     var index by mutableIntStateOf(0)
     var panel by mutableStateOf<Panel?>(null)
+    internal var radioSource by mutableStateOf<String?>(null)
     var linkDraft by mutableStateOf<String?>(null)
     internal var sharedMusicPage by mutableStateOf<MusicPage?>(null)
     var selectingTarget by mutableStateOf(false)
@@ -373,6 +374,9 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                             "shared"->SharedScreen(vm,vm::back)
                                             "storage"->StorageScreen(vm,vm::back)
                                             "dj"->DjScreen(vm,vm::back)
+                                            "trackRadio"->TrackRadioScreen(vm)
+                                            "djPreferences"->DjPreferencesScreen(vm)
+                                            "smartlists"->SmartListsScreen(vm,vm::back)
                                             "groups"->ParentArea(vm) { AccessScreen(vm::back) }
                                             "connect"->ConnectScreen(vm)
                                             "party"->LocalPartyScreen(vm)
