@@ -1,0 +1,9 @@
+.env
+*.dpapi
+client.json
+invite.json
+interop.json
+__pycache__/
+recovery.*/
+*.dump
+route.ready

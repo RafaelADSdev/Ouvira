@@ -1,0 +1,5145 @@
+import {
+  QueueEngine,
+  activeLyricIndex,
+  filterTracks,
+  folded,
+  makeRecordingId,
+  millisText,
+  parseLyrics,
+  parseTrackFilename,
+} from './logic.mjs';
+import {
+  AudioEngine,
+  EQ_BANDS,
+  EQ_PRESETS,
+  synthesizeDemoWavBlob,
+} from './audio-engine.mjs';
+import {
+  listSavedDirectoryHandles,
+  loadCheckpoint,
+  loadFavorites,
+  loadHostSessionMeta,
+  loadPrefs,
+  removeDirectoryHandle,
+  saveCheckpoint,
+  saveDirectoryHandle,
+  saveFavorites,
+  saveHostSessionMeta,
+  savePrefs,
+} from './storage.mjs';
+import {
+  ConnectHostClient,
+  ConnectRemoteClient,
+  makeCommandId,
+} from './connect-client.mjs';
+import { renderQrSvg } from './qr.mjs';
+import {
+  applyConfirmedQueueRecovery,
+  buildQueueDocumentFromEngine,
+  planQueueRecovery,
+  redactSecrets,
+  repeatFromMedia3,
+} from './sync-contract.mjs';
+import {
+  OuviraSyncClient,
+  loadTrustedSyncConfig,
+} from './sync-client.mjs';
+import {
+  OuviraCloudRemoteClient,
+  buildCloudPlaybackState,
+} from './cloud-remote.mjs';
+import {
+  OuviraGroupShareClient,
+  SHARE_MAX_BODY_BYTES,
+  SHARE_MAX_NAME_LEN,
+  buildShareDraftFromQueue,
+  formatShareErrorPt,
+  groupRoleLabel,
+  isTrackLocallyAuthorized,
+  planShareRecovery,
+  validateShareBody,
+  validateShareName,
+} from './group-share.mjs';
+import {
+  ListeningInsightsManager,
+  formatDurationPt,
+} from './listening-insights.mjs';
+import {
+  CSV_FIELDS,
+  ImportFileError,
+  ImportMatchKind,
+  ImportMatcher,
+  PlaylistIntegrationsStore,
+  applyConfirmedImportPlayback,
+  filterPlaylistEntries,
+  filterSavedPlaylists,
+  parseImportFile,
+  planImportedPlaylistPlayback,
+  readImportBackup,
+  sanitizeImportFileName,
+  songAsImportChoice,
+  trackDisplayLabel,
+} from './playlist-integrations.mjs';
+
+const AUDIO_EXTS = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.webm']);
+const COVER_GRADIENTS = [
+  'linear-gradient(135deg,#5a3e9e,#1f1b38)',
+  'linear-gradient(135deg,#8d5fb5,#2c234d)',
+  'linear-gradient(135deg,#3e649e,#1c213c)',
+  'linear-gradient(135deg,#9b4d7c,#2b1c39)',
+  'linear-gradient(135deg,#4f7a85,#1b2833)',
+  'linear-gradient(135deg,#7658c7,#21183c)',
+];
+
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function tintFor(id) {
+  let n = 0;
+  for (const ch of String(id || 'o')) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+  return COVER_GRADIENTS[n % COVER_GRADIENTS.length];
+}
+
+function extOf(name) {
+  const idx = String(name || '').lastIndexOf('.');
+  return idx >= 0 ? name.slice(idx).toLowerCase() : '';
+}
+
+function baseNameOf(name) {
+  const clean = String(name || '').replace(/^.*[\\/]/, '');
+  const idx = clean.lastIndexOf('.');
+  return idx >= 0 ? clean.slice(0, idx) : clean;
+}
+
+class OuviraWebApp {
+  constructor() {
+    this.prefs = loadPrefs();
+    this.favorites = loadFavorites();
+    this.savedCheckpoint = loadCheckpoint();
+    this.queue = new QueueEngine(this.savedCheckpoint || {});
+
+    this.library = [];            // { recordingId, title, artist, album, folder, durationMs, file, lyrics, coverTint }
+    this.byRecordingId = new Map();
+    this.pendingLrc = new Map();  // foldedBaseName -> lrcText
+    this.savedDirs = [];
+
+    this.activeView = 'songs';
+    this.selectedGroup = null;    // { kind: 'album'|'artist'|'folder', key }
+    this.searchQuery = '';
+    this.playbackStatus = 'idle';
+    this.sleepTimeout = null;
+    this.sleepEndOfTrack = false;
+    this.lastCheckpointSave = 0;
+    this.lastStatePush = 0;
+
+    // Connect Host (este player recebe controle remoto)
+    this.hostClient = null;
+    this.currentPairCode = null;
+    this.pairings = [];
+    this.commandLog = [];
+
+    // Connect Remote embutido (este player também pode controlar outro aparelho, ex.: Windows)
+    this.remoteClient = null;
+    this.remoteSession = null;
+
+    // Conta Supabase e sincronização de filas pessoais (0.2.6 · desativada por padrão)
+    this.syncClient = new OuviraSyncClient({
+      config: null,
+      onChange: () => this.handleSyncStateChange(),
+    });
+    this.syncBusy = false;
+    this.syncEmailDraft = '';
+    this.syncSelectedProfileId = '';
+    this.syncPushTargetDocId = '';
+    this.syncQueueNameDraft = 'Fila Web';
+    this.syncRecoveryPreview = null; // { docId, resolutions: {} }
+
+    // Grupos e compartilhamento de seleções por metadados revisados (0.2.4 preservada · somente em memória)
+    this.groupShare = new OuviraGroupShareClient({
+      syncClient: this.syncClient,
+      onChange: () => this.handleGroupShareChange(),
+    });
+    this.groupShareBusy = false;
+    this.shareDraft = null; // { name, items: [{ title, artist, album, durationMs }], confirmed: false }
+    this.sharePreviewResolutions = {}; // index -> recordingId
+
+    // Minha escuta e Replay local (0.2.5 preservada · opt-in explícito desativado por padrão, isolado por perfil/visitante)
+    this.listeningPeriod = '7d';
+    this.listeningClearConfirmOpen = false;
+    this.listening = new ListeningInsightsManager({
+      initialScope: this.syncClient.getPublicSnapshot(),
+      onChange: () => this.handleListeningChange(),
+    });
+
+    // Integrações e importação/exportação de playlists por arquivo (0.2.6 · 100% local e isolado por escopo)
+    this.integrations = new PlaylistIntegrationsStore({
+      initialScope: this.syncClient.getPublicSnapshot(),
+      onChange: () => this.handleIntegrationsChange(),
+    });
+    this.integrationMatcher = new ImportMatcher(this.library);
+    this.integrationDrafts = [];
+    this.integrationCsv = null;
+    this.integrationCsvMapping = null;
+    this.integrationCsvName = '';
+    this.integrationRestorePending = null;
+    this.integrationSelectedId = null;
+    this.integrationReviewPosition = null;
+    this.integrationReviewQuery = '';
+    this.integrationPendingOnly = false;
+    this.integrationPlayConfirmOpen = false;
+    this.integrationDeleteConfirmId = null;
+    this.integrationNote = '';
+    this.integrationScopeWhenPicked = null;
+
+    // Ouvira Connect Remoto pela Conta (0.2.2 · frente Neon · opt-in voluntário em 1º plano)
+    this.cloudRemote = new OuviraCloudRemoteClient({
+      syncClient: this.syncClient,
+      platform: 'web',
+      getPlaybackState: () => this.buildCloudPlaybackState(),
+      onExecuteCommand: (cmd) => this.handleCloudRemoteCommand(cmd),
+      onChange: () => this.handleCloudRemoteChange(),
+      onError: (msg) => this.toast(msg),
+      onRevoked: (msg) => this.toast(msg),
+    });
+    this.cloudRemoteBusy = false;
+
+    this.audio = new AudioEngine({
+      onTimeUpdate: (posMs, durMs) => this.handleTimeUpdate(posMs, durMs),
+      onEnded: () => this.handleTrackEnded(),
+      onPlayState: (state) => this.handlePlayState(state),
+      onMetadata: (durMs) => this.handleMetadata(durMs),
+      onError: (msg) => this.toast(msg),
+      onSeeking: (posMs) => this.listening.onSeekStart(posMs),
+      onSeeked: (posMs) => this.listening.onSeekEnd(posMs),
+      onBuffering: (isBuffering, posMs) => this.listening.onBuffering(isBuffering, posMs),
+    });
+
+    this.bindDom();
+    this.applyTheme(this.prefs.theme);
+    this.initEqUi();
+    this.audio.setVolume(this.prefs.volume);
+    this.el.volumeBar.value = String(Math.round(this.prefs.volume * 100));
+    this.el.volumeLabel.textContent = `${Math.round(this.prefs.volume * 100)}%`;
+
+    this.loadSavedFolders();
+    this.checkResumeBanner();
+    this.renderAll();
+    this.initConnectHost();
+    this.initSync();
+  }
+
+  bindDom() {
+    const q = (id) => document.getElementById(id);
+    this.el = {
+      mainArea: q('main-area'),
+      viewTitle: q('view-title'),
+      viewMeta: q('view-meta'),
+      viewContent: q('view-content'),
+      searchWrap: q('search-wrap'),
+      searchInput: q('search-input'),
+      filePicker: q('file-picker'),
+      folderPicker: q('folder-picker'),
+      importPlaylistPicker: q('import-playlist-picker'),
+      importBackupPicker: q('import-backup-picker'),
+      lrcPicker: q('lrc-picker'),
+      autoplayBanner: q('autoplay-banner'),
+      btnUnlockAudio: q('btn-unlock-audio'),
+      resumeBanner: q('resume-banner'),
+      resumeBannerText: q('resume-banner-text'),
+      btnResumeNow: q('btn-resume-now'),
+      nowCover: q('now-cover'),
+      nowTitle: q('now-title'),
+      nowArtist: q('now-artist'),
+      btnNowFav: q('btn-now-fav'),
+      seekBar: q('seek-bar'),
+      timeCurrent: q('time-current'),
+      timeTotal: q('time-total'),
+      btnShuffle: q('btn-shuffle'),
+      btnPrev: q('btn-prev'),
+      btnPlayPause: q('btn-play-pause'),
+      playPauseIcon: q('play-pause-icon'),
+      btnNext: q('btn-next'),
+      btnRepeat: q('btn-repeat'),
+      volumeBar: q('volume-bar'),
+      volumeLabel: q('volume-label'),
+      sleepTimer: q('sleep-timer'),
+      lyricsBox: q('lyrics-box'),
+      eqPreset: q('eq-preset'),
+      eqSliders: q('eq-sliders'),
+      statsBox: q('stats-box'),
+      miniTitle: q('mini-title'),
+      miniArtist: q('mini-artist'),
+      miniToggle: q('mini-toggle'),
+      miniPrev: q('mini-prev'),
+      miniNext: q('mini-next'),
+      sidebarConnectPill: q('sidebar-connect-pill'),
+      toast: q('toast'),
+      badges: {
+        songs: q('badge-songs'),
+        albums: q('badge-albums'),
+        artists: q('badge-artists'),
+        folders: q('badge-folders'),
+        favorites: q('badge-favorites'),
+        listening: q('badge-listening'),
+        queue: q('badge-queue'),
+        sessions: q('badge-sessions'),
+        connect: q('badge-connect'),
+        sync: q('badge-sync'),
+        groups: q('badge-groups'),
+        integrations: q('badge-integrations'),
+      },
+    };
+
+    document.querySelectorAll('[data-nav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.navigateTo(btn.dataset.nav);
+      });
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      this.cloudRemote?.handleVisibilityChange();
+      if (document.hidden) {
+        this.listening?.flush();
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      this.listening?.flush();
+    });
+    window.addEventListener('beforeunload', () => {
+      this.listening?.flush();
+    });
+
+    document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => this.applyTheme(btn.dataset.themePick));
+    });
+
+    document.querySelectorAll('[data-rail-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.railTab;
+        document.querySelectorAll('[data-rail-tab]').forEach((b) => {
+          b.setAttribute('aria-selected', String(b === btn));
+        });
+        q('rail-lyrics').hidden = target !== 'lyrics';
+        q('rail-eq').hidden = target !== 'eq';
+        q('rail-stats').hidden = target !== 'stats';
+        if (target === 'stats') this.renderStats();
+      });
+    });
+
+    q('btn-add-files').addEventListener('click', () => this.el.filePicker.click());
+    q('btn-add-folder').addEventListener('click', () => this.pickFolder());
+    q('btn-demo-tracks').addEventListener('click', () => this.loadLocalDemoTracks());
+    q('btn-load-lrc').addEventListener('click', () => this.el.lrcPicker.click());
+
+    this.el.filePicker.addEventListener('change', (e) => {
+      if (e.target.files?.length) this.ingestFiles([...e.target.files]);
+      e.target.value = '';
+    });
+    this.el.folderPicker.addEventListener('change', (e) => {
+      if (e.target.files?.length) this.ingestFiles([...e.target.files]);
+      e.target.value = '';
+    });
+    this.el.importPlaylistPicker?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (file) await this.handleImportPlaylistFile(file);
+    });
+    this.el.importBackupPicker?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (file) await this.handleImportBackupFile(file);
+    });
+    this.el.lrcPicker.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      const cur = this.queue.current;
+      if (cur && this.byRecordingId.has(cur.recordingId)) {
+        const track = this.byRecordingId.get(cur.recordingId);
+        track.lyrics = parseLyrics(text);
+        this.renderLyrics();
+        this.toast(`Letra associada a "${track.title}".`);
+      } else {
+        this.toast('Escolha uma música antes de carregar uma letra .lrc.');
+      }
+      e.target.value = '';
+    });
+
+    this.el.searchInput.addEventListener('input', (e) => {
+      this.searchQuery = e.target.value;
+      this.renderView();
+    });
+
+    this.el.btnPlayPause.addEventListener('click', () => this.togglePlayPause());
+    this.el.miniToggle.addEventListener('click', () => this.togglePlayPause());
+    this.el.btnNext.addEventListener('click', () => this.nextTrack());
+    this.el.miniNext.addEventListener('click', () => this.nextTrack());
+    this.el.btnPrev.addEventListener('click', () => this.previousTrack());
+    this.el.miniPrev.addEventListener('click', () => this.previousTrack());
+    this.el.btnShuffle.addEventListener('click', () => {
+      this.queue.setShuffle(!this.queue.shuffle);
+      this.renderNowPlaying();
+      this.persistCheckpoint(true);
+      this.pushConnectState(true);
+    });
+    this.el.btnRepeat.addEventListener('click', () => {
+      const mode = this.queue.cycleRepeat();
+      const label = mode === 'one' ? 'Repetir faixa atual' : mode === 'all' ? 'Repetir fila' : 'Repetição desligada';
+      this.toast(label);
+      this.renderNowPlaying();
+      this.persistCheckpoint(true);
+      this.pushConnectState(true);
+    });
+    this.el.btnNowFav.addEventListener('click', () => {
+      const cur = this.queue.current;
+      if (cur) this.toggleFavorite(cur.recordingId);
+    });
+
+    this.el.seekBar.addEventListener('input', () => {
+      const dur = this.audio.durationMs || this.queue.current?.durationMs || 0;
+      const pos = Math.round((Number(this.el.seekBar.value) / 1000) * dur);
+      this.el.timeCurrent.textContent = millisText(pos);
+    });
+    this.el.seekBar.addEventListener('change', () => {
+      const dur = this.audio.durationMs || this.queue.current?.durationMs || 0;
+      const pos = Math.round((Number(this.el.seekBar.value) / 1000) * dur);
+      this.seekTo(pos);
+    });
+
+    this.el.volumeBar.addEventListener('input', (e) => {
+      const vol = Number(e.target.value) / 100;
+      this.setVolume(vol);
+    });
+
+    this.el.sleepTimer.addEventListener('change', (e) => this.configureSleepTimer(e.target.value));
+
+    this.el.btnUnlockAudio.addEventListener('click', async () => {
+      const res = await this.audio.play();
+      if (res.ok) {
+        this.el.autoplayBanner.hidden = true;
+        this.toast('Áudio liberado nesta aba.');
+        this.pushConnectState(true);
+      }
+    });
+
+    this.el.btnResumeNow.addEventListener('click', () => this.tryResumeSavedCheckpoint());
+
+    // Drag & Drop de arquivos locais
+    window.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      this.el.mainArea.classList.add('drop-active');
+    });
+    window.addEventListener('dragleave', (e) => {
+      if (e.target === document.documentElement || e.target === document.body) {
+        this.el.mainArea.classList.remove('drop-active');
+      }
+    });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.el.mainArea.classList.remove('drop-active');
+      if (e.dataTransfer?.files?.length) {
+        this.ingestFiles([...e.dataTransfer.files]);
+      }
+    });
+
+    // Atalhos de teclado (quando não digitando em input)
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.togglePlayPause();
+      } else if (e.code === 'ArrowRight' && e.altKey) {
+        this.nextTrack();
+      } else if (e.code === 'ArrowLeft' && e.altKey) {
+        this.previousTrack();
+      }
+    });
+
+    // MediaSession do navegador / sistema operacional
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.setActionHandler('play', () => this.playCurrent());
+      navigator.mediaSession.setActionHandler('pause', () => this.pauseCurrent());
+      navigator.mediaSession.setActionHandler('nexttrack', () => this.nextTrack());
+      navigator.mediaSession.setActionHandler('previoustrack', () => this.previousTrack());
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (details.seekTime != null) this.seekTo(details.seekTime * 1000);
+      });
+    }
+  }
+
+  applyTheme(theme) {
+    const valid = ['escuro', 'amoled', 'claro'].includes(theme) ? theme : 'escuro';
+    this.prefs.theme = valid;
+    savePrefs(this.prefs);
+    document.documentElement.setAttribute('data-theme', valid);
+    document.querySelectorAll('[data-theme-pick]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.themePick === valid));
+    });
+  }
+
+  initEqUi() {
+    this.el.eqPreset.innerHTML = Object.keys(EQ_PRESETS)
+      .map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+      .join('');
+    this.el.eqPreset.value = EQ_PRESETS[this.prefs.eqPreset] ? this.prefs.eqPreset : 'Padrão';
+    this.audio.setEqGains(this.prefs.eqGains);
+
+    this.el.eqPreset.addEventListener('change', () => {
+      const preset = this.el.eqPreset.value;
+      this.prefs.eqPreset = preset;
+      if (preset !== 'Personalizado' && EQ_PRESETS[preset]) {
+        this.prefs.eqGains = [...EQ_PRESETS[preset]];
+      }
+      this.audio.setEqGains(this.prefs.eqGains);
+      savePrefs(this.prefs);
+      this.renderEqSliders();
+    });
+    this.renderEqSliders();
+  }
+
+  renderEqSliders() {
+    const labels = ['60 Hz', '230 Hz', '910 Hz', '3,6 kHz', '14 kHz'];
+    this.el.eqSliders.innerHTML = EQ_BANDS.map((_, i) => {
+      const val = this.prefs.eqGains[i] || 0;
+      return `
+        <label class="eq-col">
+          <span>${val > 0 ? `+${val}` : val} dB</span>
+          <input type="range" min="-12" max="12" step="1" value="${val}" data-eq-idx="${i}">
+          <span>${labels[i]}</span>
+        </label>
+      `;
+    }).join('');
+    this.el.eqSliders.querySelectorAll('[data-eq-idx]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const idx = Number(input.dataset.eqIdx);
+        this.prefs.eqGains[idx] = Number(input.value);
+        this.prefs.eqPreset = 'Personalizado';
+        this.el.eqPreset.value = 'Personalizado';
+        this.audio.setEqGains(this.prefs.eqGains);
+        savePrefs(this.prefs);
+        input.previousElementSibling.textContent = `${this.prefs.eqGains[idx] > 0 ? `+${this.prefs.eqGains[idx]}` : this.prefs.eqGains[idx]} dB`;
+      });
+    });
+  }
+
+  async loadSavedFolders() {
+    try {
+      this.savedDirs = await listSavedDirectoryHandles();
+      if (this.savedDirs.length && this.activeView === 'folders') this.renderView();
+    } catch {
+      this.savedDirs = [];
+    }
+  }
+
+  async pickFolder() {
+    if (typeof window.showDirectoryPicker === 'function') {
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+        const id = `dir_${folded(dirHandle.name)}_${Date.now().toString(36)}`;
+        await saveDirectoryHandle(id, dirHandle.name, dirHandle);
+        await this.loadSavedFolders();
+        const files = await this.readDirectoryRecursive(dirHandle, dirHandle.name);
+        await this.ingestFiles(files);
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+    this.el.folderPicker.click();
+  }
+
+  async reopenSavedFolder(saved) {
+    try {
+      const perm = await saved.handle.requestPermission({ mode: 'read' });
+      if (perm !== 'granted') {
+        this.toast('Permissão de leitura da pasta não concedida.');
+        return;
+      }
+      const files = await this.readDirectoryRecursive(saved.handle, saved.name);
+      await this.ingestFiles(files);
+      this.tryResumeSavedCheckpoint();
+    } catch {
+      this.toast('Não foi possível reabrir esta pasta; selecione-a novamente.');
+    }
+  }
+
+  async readDirectoryRecursive(dirHandle, folderPath) {
+    const out = [];
+    for await (const entry of dirHandle.values()) {
+      if (entry.kind === 'file') {
+        const ext = extOf(entry.name);
+        if (AUDIO_EXTS.has(ext) || ext === '.lrc') {
+          const file = await entry.getFile();
+          file._ouviraFolder = folderPath;
+          out.push(file);
+        }
+      } else if (entry.kind === 'directory') {
+        const nested = await this.readDirectoryRecursive(entry, `${folderPath}/${entry.name}`);
+        out.push(...nested);
+      }
+    }
+    return out;
+  }
+
+  async ingestFiles(files) {
+    let addedAudio = 0;
+    let addedLrc = 0;
+
+    // Primeiro lê arquivos .lrc para associar às faixas
+    for (const file of files) {
+      if (extOf(file.name) === '.lrc') {
+        const text = await file.text().catch(() => '');
+        if (text) {
+          this.pendingLrc.set(folded(baseNameOf(file.name)), text);
+          addedLrc += 1;
+        }
+      }
+    }
+
+    for (const file of files) {
+      const ext = extOf(file.name);
+      if (!AUDIO_EXTS.has(ext) && !(file.type || '').startsWith('audio/')) continue;
+      const rel = file.webkitRelativePath || '';
+      const folder = file._ouviraFolder || (rel.includes('/') ? rel.split('/').slice(0, -1).join('/') : 'Arquivos locais');
+      const parsed = parseTrackFilename(file.name, folder);
+      const recordingId = makeRecordingId(file.name, file.size, file.lastModified);
+      const baseKey = folded(baseNameOf(file.name));
+      const lrcText = this.pendingLrc.get(baseKey);
+
+      const existing = this.byRecordingId.get(recordingId);
+      if (existing) {
+        existing.file = file;
+        if (lrcText) existing.lyrics = parseLyrics(lrcText);
+        continue;
+      }
+
+      const track = {
+        recordingId,
+        sourceRefId: `web-local:${recordingId}`,
+        title: parsed.title,
+        artist: parsed.artist,
+        album: parsed.album,
+        folder,
+        fileName: sanitizeImportFileName(file.name),
+        durationMs: 0,
+        file,
+        lyrics: lrcText ? parseLyrics(lrcText) : [],
+        coverTint: tintFor(recordingId),
+        available: true,
+      };
+      this.library.push(track);
+      this.byRecordingId.set(recordingId, track);
+      addedAudio += 1;
+      this.probeDuration(track);
+    }
+
+    // Associa .lrc pendentes a faixas já existentes
+    for (const track of this.library) {
+      if (!track.lyrics?.length) {
+        const lrc = this.pendingLrc.get(folded(track.title));
+        if (lrc) track.lyrics = parseLyrics(lrc);
+      }
+    }
+
+    if (addedAudio > 0 || addedLrc > 0) {
+      this.toast(`Importado: ${addedAudio} música(s)${addedLrc ? ` e ${addedLrc} letra(s) .lrc` : ''}.`);
+    } else {
+      this.toast('Nenhum arquivo de áudio compatível encontrado na seleção.');
+    }
+
+    if (this.queue.queue.length === 0 && this.library.length > 0) {
+      this.queue.setQueue(this.library.map((t) => this.trackToQueueItem(t)), 0);
+      await this.loadCurrentTrack({ autoplay: false });
+    } else if (this.savedCheckpoint?.queue?.length) {
+      this.tryResumeSavedCheckpoint({ silentIfMissing: true });
+    }
+
+    this.reevaluateIntegrations({ render: false });
+    this.renderAll();
+    this.pushConnectState(true);
+  }
+
+  probeDuration(track) {
+    const temp = new Audio();
+    const url = URL.createObjectURL(track.file);
+    temp.preload = 'metadata';
+    temp.src = url;
+    const cleanup = () => URL.revokeObjectURL(url);
+    temp.addEventListener('loadedmetadata', () => {
+      if (Number.isFinite(temp.duration)) {
+        track.durationMs = Math.round(temp.duration * 1000);
+        for (const item of this.queue.queue) {
+          if (item.recordingId === track.recordingId) item.durationMs = track.durationMs;
+        }
+        this.reevaluateIntegrations({ render: false });
+        this.renderView();
+        this.renderNowPlaying();
+        this.pushConnectState(false);
+      }
+      cleanup();
+    }, { once: true });
+    temp.addEventListener('error', cleanup, { once: true });
+  }
+
+  /**
+   * Cria 4 faixas PCM sintetizadas localmente em memória (zero áudio de terceiros)
+   * com letras sincronizadas .lrc para validação completa de fila, retomada e Ouvira Connect.
+   */
+  async loadLocalDemoTracks() {
+    const specs = [
+      {
+        id: 'rec_demo_aurora',
+        title: 'Aurora em Lilás (Teste Local)',
+        artist: 'Sintetizador Ouvira',
+        album: 'Estúdio Local 0.2.0',
+        frequencies: [261.63, 329.63, 392.0, 493.88],
+        durationSec: 16,
+        lrc: '[00:00.00]Ouvira 0.2.0 · Faixa de teste sintetizada localmente\n[00:04.00]Primeiro acorde em Dó maior (261 Hz)\n[00:08.00]Harmonia lilás pronta para fila e retomada\n[00:12.00]Teste o controle remoto pelo navegador ou Android',
+      },
+      {
+        id: 'rec_demo_estrada',
+        title: 'Modo Viagem Offline (Teste Local)',
+        artist: 'Sintetizador Ouvira',
+        album: 'Estúdio Local 0.2.0',
+        frequencies: [293.66, 369.99, 440.0, 587.33],
+        durationSec: 16,
+        lrc: '[00:00.00]Sem áudio de terceiros · PCM gerado no navegador\n[00:04.00]Segunda faixa independente da fila local\n[00:08.00]Busque sem acentos e teste a repetição A, B, A\n[00:12.00]Retomada salva automaticamente a cada segundo',
+      },
+      {
+        id: 'rec_demo_ondas',
+        title: 'Ondas do Connect (Teste Local)',
+        artist: 'Laboratório Ouvira',
+        album: 'Sessões Pareadas',
+        frequencies: [220.0, 277.18, 329.63, 440.0],
+        durationSec: 16,
+        lrc: '[00:00.00]Pareamento revogável com código temporário\n[00:04.00]Cada comando leva commandId e validade\n[00:08.00]Reenvios na rede móvel não pulam duas faixas\n[00:12.00]Você pode revogar o acesso a qualquer momento',
+      },
+      {
+        id: 'rec_demo_noite',
+        title: 'Preto AMOLED (Teste Local)',
+        artist: 'Laboratório Ouvira',
+        album: 'Sessões Pareadas',
+        frequencies: [246.94, 311.13, 369.99, 493.88],
+        durationSec: 16,
+        lrc: '[00:00.00]Tema Escuro, AMOLED e Claro com fonte Manrope\n[00:04.00]Equalizador real de 5 bandas no navegador\n[00:08.00]Controle pelo celular via URL segura (/remote)\n[00:12.00]Pronto para integrar com Windows, Android e TV',
+      },
+    ];
+
+    let added = 0;
+    for (const spec of specs) {
+      if (this.byRecordingId.has(spec.id)) continue;
+      const blob = synthesizeDemoWavBlob({ frequencies: spec.frequencies, durationSec: spec.durationSec });
+      const file = new File([blob], `${spec.artist} - ${spec.title}.wav`, { type: 'audio/wav' });
+      const track = {
+        recordingId: spec.id,
+        sourceRefId: `local-synth:${spec.id}`,
+        title: spec.title,
+        artist: spec.artist,
+        album: spec.album,
+        folder: 'Demonstração Local',
+        fileName: sanitizeImportFileName(file.name),
+        durationMs: spec.durationSec * 1000,
+        file,
+        lyrics: parseLyrics(spec.lrc),
+        coverTint: tintFor(spec.id),
+        available: true,
+      };
+      this.library.push(track);
+      this.byRecordingId.set(spec.id, track);
+      added += 1;
+    }
+
+    if (this.queue.queue.length === 0 && this.library.length > 0) {
+      this.queue.setQueue(this.library.map((t) => this.trackToQueueItem(t)), 0);
+      await this.loadCurrentTrack({ autoplay: false });
+    } else if (this.savedCheckpoint?.queue?.length) {
+      this.tryResumeSavedCheckpoint({ silentIfMissing: true });
+    }
+
+    this.reevaluateIntegrations({ render: false });
+    this.toast(added ? `${added} faixas locais de teste geradas em memória.` : 'As faixas locais de teste já estão carregadas.');
+    this.renderAll();
+    this.pushConnectState(true);
+  }
+
+  trackToQueueItem(track) {
+    return {
+      recordingId: track.recordingId,
+      sourceRefId: track.sourceRefId,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      durationMs: track.durationMs || 0,
+      available: true,
+      hasLyrics: Boolean(track.lyrics?.length),
+      coverTint: track.coverTint,
+    };
+  }
+
+  checkResumeBanner() {
+    const cp = this.savedCheckpoint;
+    if (!cp || !cp.queue?.length) return;
+    const item = cp.queue[cp.currentIndex] || cp.queue[0];
+    if (!item) return;
+    this.el.resumeBannerText.textContent =
+      `Última sessão: "${item.title}" em ${millisText(cp.positionMs || 0)} (${cp.queue.length} na fila).`;
+    this.el.resumeBanner.hidden = false;
+  }
+
+  async tryResumeSavedCheckpoint({ silentIfMissing = false } = {}) {
+    const cp = this.savedCheckpoint;
+    if (!cp?.queue?.length) return;
+    const targetItem = cp.queue[cp.currentIndex] || cp.queue[0];
+    const hasFile = targetItem && this.byRecordingId.has(targetItem.recordingId);
+    if (!hasFile) {
+      if (!silentIfMissing) {
+        this.toast('Carregue a pasta/arquivos originais (ou as faixas locais de teste) para retomar o áudio.');
+      }
+      return;
+    }
+    this.queue = new QueueEngine(cp);
+    this.el.resumeBanner.hidden = true;
+    await this.loadCurrentTrack({ autoplay: false, startPositionMs: cp.positionMs || 0 });
+    this.renderAll();
+    this.toast(`Retomado em "${targetItem.title}" (${millisText(cp.positionMs || 0)}).`);
+    this.pushConnectState(true);
+  }
+
+  async loadCurrentTrack({ autoplay = false, startPositionMs = 0 } = {}) {
+    const cur = this.queue.current;
+    if (!cur) {
+      this.playbackStatus = 'idle';
+      this.renderNowPlaying();
+      return { ok: false, status: 'idle', message: 'Fila vazia.' };
+    }
+    const track = this.byRecordingId.get(cur.recordingId);
+    if (!track || !track.file) {
+      this.playbackStatus = 'unavailable';
+      this.renderNowPlaying();
+      return {
+        ok: false,
+        status: 'unavailable',
+        message: `Arquivo local de "${cur.title}" precisa ser reaberto nesta aba.`,
+      };
+    }
+
+    await this.audio.loadBlobOrFile(track.file, startPositionMs);
+    this.queue.positionMs = startPositionMs;
+    this.listening.onTrackChange(track, { startPositionMs, isPlaying: false });
+    this.updateMediaSession(track);
+    this.renderAll();
+
+    if (autoplay) {
+      return this.playCurrent();
+    }
+    this.playbackStatus = 'paused';
+    this.renderNowPlaying();
+    this.persistCheckpoint(true);
+    return { ok: true, status: 'paused' };
+  }
+
+  async playCurrent() {
+    const cur = this.queue.current;
+    if (!cur) {
+      if (this.library.length > 0) {
+        this.queue.setQueue(this.library.map((t) => this.trackToQueueItem(t)), 0);
+        return this.loadCurrentTrack({ autoplay: true });
+      }
+      return { ok: false, status: 'idle', message: 'Adicione músicas locais antes de reproduzir.' };
+    }
+    if (!this.audio.currentUrl) {
+      return this.loadCurrentTrack({ autoplay: true, startPositionMs: this.queue.positionMs });
+    }
+    const res = await this.audio.play();
+    this.el.autoplayBanner.hidden = res.status !== 'awaiting_interaction';
+    this.playbackStatus = res.status;
+    this.renderNowPlaying();
+    this.pushConnectState(true);
+    return res;
+  }
+
+  pauseCurrent() {
+    this.listening.onPause(this.audio.positionMs);
+    this.audio.pause();
+    this.el.autoplayBanner.hidden = true;
+    this.playbackStatus = 'paused';
+    this.persistCheckpoint(true);
+    this.renderNowPlaying();
+    this.pushConnectState(true);
+  }
+
+  async togglePlayPause() {
+    if (this.playbackStatus === 'playing' && !this.audio.paused) {
+      this.pauseCurrent();
+      return { ok: true, status: 'paused' };
+    }
+    return this.playCurrent();
+  }
+
+  async nextTrack({ automatic = false } = {}) {
+    const wasPlaying = this.playbackStatus === 'playing' || automatic;
+    const item = this.queue.next({ automatic });
+    if (!item) {
+      this.pauseCurrent();
+      return { ok: true, status: 'paused', message: 'Fim da fila.' };
+    }
+    const res = await this.loadCurrentTrack({ autoplay: wasPlaying });
+    this.persistCheckpoint(true);
+    this.pushConnectState(true);
+    return res;
+  }
+
+  async previousTrack() {
+    const wasPlaying = this.playbackStatus === 'playing';
+    this.queue.positionMs = this.audio.positionMs;
+    const prevId = this.queue.current?.occurrenceId;
+    const item = this.queue.previous();
+    if (!item) return { ok: false, status: 'idle' };
+    if (item.occurrenceId === prevId) {
+      this.seekTo(0);
+      return { ok: true, status: this.playbackStatus };
+    }
+    const res = await this.loadCurrentTrack({ autoplay: wasPlaying });
+    this.persistCheckpoint(true);
+    this.pushConnectState(true);
+    return res;
+  }
+
+  seekTo(positionMs) {
+    const clamped = Math.max(0, Math.round(Number(positionMs) || 0));
+    this.listening.onSeekStart(this.audio.positionMs);
+    this.audio.seek(clamped);
+    this.listening.onSeekEnd(clamped);
+    this.queue.positionMs = clamped;
+    this.renderProgress();
+    this.persistCheckpoint(true);
+    this.pushConnectState(true);
+  }
+
+  setVolume(vol) {
+    const clamped = Math.max(0, Math.min(1, Number(vol) || 0));
+    this.prefs.volume = clamped;
+    this.audio.setVolume(clamped);
+    this.el.volumeBar.value = String(Math.round(clamped * 100));
+    this.el.volumeLabel.textContent = `${Math.round(clamped * 100)}%`;
+    savePrefs(this.prefs);
+    this.pushConnectState(false);
+  }
+
+  toggleFavorite(recordingId) {
+    if (this.favorites.has(recordingId)) this.favorites.delete(recordingId);
+    else this.favorites.add(recordingId);
+    saveFavorites(this.favorites);
+    this.renderAll();
+  }
+
+  syncListeningScope() {
+    const cur = this.queue.current;
+    const track = cur ? (this.byRecordingId.get(cur.recordingId) || cur) : null;
+    const isPlaying = this.playbackStatus === 'playing' && !this.audio.paused;
+    const posMs = this.audio.currentUrl ? this.audio.positionMs : (this.queue.positionMs || 0);
+    const snap = this.syncClient.getPublicSnapshot();
+    const res = this.listening.setScope(snap, {
+      currentTrack: track,
+      isPlaying,
+      positionMs: posMs,
+    });
+    if (res.changed) {
+      this.listeningClearConfirmOpen = false;
+    }
+    const intRes = this.integrations.setScope(snap);
+    if (intRes.changed) {
+      this.resetIntegrationTransientState();
+    }
+  }
+
+  resetIntegrationTransientState() {
+    this.integrationDrafts = [];
+    this.integrationCsv = null;
+    this.integrationCsvMapping = null;
+    this.integrationCsvName = '';
+    this.integrationRestorePending = null;
+    this.integrationSelectedId = null;
+    this.integrationReviewPosition = null;
+    this.integrationReviewQuery = '';
+    this.integrationPendingOnly = false;
+    this.integrationPlayConfirmOpen = false;
+    this.integrationDeleteConfirmId = null;
+    this.integrationNote = '';
+    this.integrationScopeWhenPicked = null;
+  }
+
+  reevaluateIntegrations({ render = true } = {}) {
+    this.integrationMatcher = new ImportMatcher(this.library);
+    this.integrationPlayConfirmOpen = false;
+    this.updateBadges();
+    if (render && this.activeView === 'integrations') {
+      this.renderView();
+    }
+  }
+
+  handleIntegrationsChange() {
+    this.updateBadges();
+    if (this.activeView === 'integrations') {
+      this.renderView();
+    }
+  }
+
+  handleListeningChange() {
+    this.updateBadges();
+    this.renderStats();
+    if (this.activeView === 'listening' && !this.listeningClearConfirmOpen) {
+      this.renderView();
+    }
+  }
+
+  configureSleepTimer(val) {
+    clearTimeout(this.sleepTimeout);
+    this.sleepTimeout = null;
+    this.sleepEndOfTrack = false;
+    if (val === '0') {
+      this.toast('Temporizador para dormir desligado.');
+    } else if (val === 'track') {
+      this.sleepEndOfTrack = true;
+      this.toast('A reprodução pausará ao fim desta faixa.');
+    } else {
+      const minutes = Number(val);
+      this.sleepTimeout = setTimeout(() => {
+        this.pauseCurrent();
+        this.el.sleepTimer.value = '0';
+        this.toast('Temporizador para dormir concluído.');
+      }, minutes * 60 * 1000);
+      this.toast(`Temporizador definido para ${minutes} min.`);
+    }
+  }
+
+  handleTimeUpdate(posMs, durMs) {
+    this.queue.positionMs = posMs;
+    if (durMs > 0 && this.queue.current && !this.queue.current.durationMs) {
+      this.queue.current.durationMs = durMs;
+    }
+    this.listening.onTimeUpdate(posMs, durMs || this.queue.current?.durationMs || 0);
+    this.renderProgress();
+    this.renderLyrics();
+    const now = Date.now();
+    if (now - this.lastCheckpointSave > 2000) {
+      this.persistCheckpoint(false);
+    }
+    if (now - this.lastStatePush > 4000) {
+      this.pushConnectState(false);
+    }
+  }
+
+  handleMetadata(durMs) {
+    if (durMs > 0 && this.queue.current) {
+      this.queue.current.durationMs = durMs;
+      const track = this.byRecordingId.get(this.queue.current.recordingId);
+      if (track) track.durationMs = durMs;
+      this.renderProgress();
+      this.pushConnectState(false);
+    }
+  }
+
+  handlePlayState(state) {
+    this.playbackStatus = state;
+    if (state === 'playing') {
+      const cur = this.queue.current;
+      const track = cur ? (this.byRecordingId.get(cur.recordingId) || cur) : null;
+      if (track) {
+        this.listening.onPlay(track, this.audio.positionMs);
+      }
+    } else if (state === 'paused' || state === 'awaiting_interaction') {
+      this.listening.onPause(this.audio.positionMs);
+    }
+    this.el.autoplayBanner.hidden = state !== 'awaiting_interaction';
+    this.renderNowPlaying();
+    this.pushConnectState(true);
+  }
+
+  handleTrackEnded() {
+    this.listening.onEnded(this.audio.durationMs || this.audio.positionMs);
+    if (this.sleepEndOfTrack) {
+      this.sleepEndOfTrack = false;
+      this.el.sleepTimer.value = '0';
+      this.pauseCurrent();
+      this.toast('Reprodução pausada ao fim da faixa.');
+      return;
+    }
+    this.nextTrack({ automatic: true });
+  }
+
+  persistCheckpoint(force) {
+    const now = Date.now();
+    if (!force && now - this.lastCheckpointSave < 1800) return;
+    this.lastCheckpointSave = now;
+    if (this.queue.queue.length > 0) {
+      const cp = this.queue.toCheckpoint();
+      this.savedCheckpoint = cp;
+      saveCheckpoint(cp);
+    }
+  }
+
+  updateMediaSession(track) {
+    if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+    });
+  }
+
+  // ===== Ouvira Connect (Host + Remote) =====
+  buildPublicState() {
+    const cur = this.queue.current;
+    return {
+      queueVersion: this.queue.queueVersion,
+      queue: this.queue.queue.map((item) => ({
+        occurrenceId: item.occurrenceId,
+        recordingId: item.recordingId,
+        sourceRefId: item.sourceRefId,
+        title: item.title,
+        artist: item.artist,
+        album: item.album,
+        durationMs: item.durationMs || 0,
+        available: this.byRecordingId.has(item.recordingId),
+        hasLyrics: Boolean(this.byRecordingId.get(item.recordingId)?.lyrics?.length),
+        coverTint: item.coverTint || null,
+      })),
+      currentIndex: this.queue.currentIndex,
+      playing: this.playbackStatus === 'playing',
+      playbackStatus: this.playbackStatus,
+      positionMs: this.audio.positionMs || this.queue.positionMs || 0,
+      durationMs: this.audio.durationMs || cur?.durationMs || 0,
+      volume: this.prefs.volume,
+      shuffle: this.queue.shuffle,
+      shuffleOrder: this.queue.shuffleOrder,
+      repeat: this.queue.repeat,
+      availableRecordingIds: this.library.map((t) => t.recordingId),
+    };
+  }
+
+  async initConnectHost(customBaseUrl = null) {
+    if (this.hostClient) {
+      this.hostClient.stopListening();
+    }
+    const baseUrl = customBaseUrl || this.prefs.connectBaseUrl || window.location.origin;
+    if (!baseUrl.startsWith('http')) {
+      this.updateConnectBadge(false, 'Arquivo local');
+      return;
+    }
+
+    const client = new ConnectHostClient(baseUrl);
+    try {
+      await client.checkHealth();
+      const savedMeta = loadHostSessionMeta();
+      const reg = await client.register({
+        sessionId: savedMeta?.sessionId,
+        deviceName: this.prefs.deviceName || 'Ouvira Web',
+        platform: 'web',
+        profileId: 'visitante',
+        profileName: 'Visitante local',
+        state: this.buildPublicState(),
+      });
+      saveHostSessionMeta({ sessionId: reg.session.sessionId });
+      this.hostClient = client;
+      this.prefs.connectBaseUrl = baseUrl;
+      savePrefs(this.prefs);
+
+      const pairingsData = await client.listPairings();
+      this.pairings = pairingsData.pairings || [];
+
+      client.startListening({
+        onCommand: (cmd) => this.handleRemoteCommand(cmd),
+        onPairingChange: async (evName, pairing) => {
+          const data = await client.listPairings();
+          this.pairings = data.pairings || [];
+          if (evName === 'pairing_created') {
+            this.currentPairCode = null;
+            this.toast(`Pareado com "${pairing.controllerName}".`);
+          } else if (evName === 'pairing_revoked') {
+            this.toast(`Pareamento revogado: ${pairing.controllerName}.`);
+          }
+          if (this.activeView === 'connect') this.renderView();
+        },
+        onTransfer: async ({ targetState }) => {
+          await this.applyTransferredState(targetState);
+        },
+        onStatusChange: (ok) => {
+          this.updateConnectBadge(ok, ok ? 'Online' : 'Reconectando');
+        },
+      });
+
+      this.updateConnectBadge(true, 'Online');
+      if (this.activeView === 'connect') this.renderView();
+    } catch {
+      this.hostClient = null;
+      this.updateConnectBadge(false, 'Offline');
+      if (this.activeView === 'connect') this.renderView();
+    }
+  }
+
+  updateConnectBadge(online, label) {
+    this.el.badges.connect.textContent = label;
+    this.el.sidebarConnectPill.className = `status-pill ${online ? 'ok' : ''}`;
+    this.el.sidebarConnectPill.innerHTML = `<span class="dot"></span><span>${escapeHtml(label)}</span>`;
+  }
+
+  async pushConnectState(force = false) {
+    if (this.cloudRemote?.hostEnabled) {
+      this.cloudRemote.scheduleStatePush(force ? 350 : 2500);
+    }
+    if (!this.hostClient?.connected) return;
+    const now = Date.now();
+    if (!force && now - this.lastStatePush < 1200) return;
+    this.lastStatePush = now;
+    try {
+      await this.hostClient.pushState(this.buildPublicState());
+    } catch {
+      // Silencioso em quedas momentâneas
+    }
+  }
+
+  buildCloudPlaybackState() {
+    const cur = this.queue.current;
+    return buildCloudPlaybackState({
+      playing: this.playbackStatus === 'playing',
+      playbackStatus: this.playbackStatus,
+      title: cur?.title || '',
+      artist: cur?.artist || '',
+      album: cur?.album || '',
+      positionMs: this.audio.currentUrl ? this.audio.positionMs : (this.queue.positionMs || 0),
+      durationMs: this.audio.durationMs || cur?.durationMs || 0,
+      volumePct: Math.round((this.prefs.volume ?? 0.85) * 100),
+      shuffle: this.queue.shuffle,
+      repeat: this.queue.repeat,
+      queueSize: this.queue.queue.length,
+      currentIndex: this.queue.queue.length ? this.queue.currentIndex : -1,
+    });
+  }
+
+  async handleCloudRemoteCommand(cmd) {
+    let status = 'executed';
+    let message = 'Executado com sucesso.';
+    try {
+      switch (cmd.type) {
+        case 'play': {
+          const res = await this.playCurrent();
+          status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : (res.ok ? 'executed' : 'rejected');
+          message = res.message || 'Reprodução iniciada.';
+          break;
+        }
+        case 'pause':
+          this.pauseCurrent();
+          message = 'Reprodução pausada.';
+          break;
+        case 'toggle': {
+          const res = await this.togglePlayPause();
+          status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : (res.ok ? 'executed' : 'rejected');
+          message = res.message || (this.playbackStatus === 'playing' ? 'Tocando.' : 'Pausado.');
+          break;
+        }
+        case 'next': {
+          const res = await this.nextTrack();
+          status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : 'executed';
+          message = `Avançado para "${this.queue.current?.title || 'fim da fila'}".`;
+          break;
+        }
+        case 'previous': {
+          const res = await this.previousTrack();
+          status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : 'executed';
+          message = `Voltou para "${this.queue.current?.title || 'início'}".`;
+          break;
+        }
+        case 'seek':
+          this.seekTo(cmd.payload?.positionMs ?? 0);
+          message = `Posição ajustada para ${millisText(cmd.payload?.positionMs ?? 0)}.`;
+          break;
+        case 'set_volume': {
+          const pct = Math.max(0, Math.min(100, Math.round(Number(cmd.payload?.volumePct ?? 85))));
+          this.setVolume(pct / 100);
+          message = `Volume ajustado para ${pct}%.`;
+          break;
+        }
+        case 'set_shuffle':
+          this.queue.setShuffle(Boolean(cmd.payload?.enabled));
+          this.renderNowPlaying();
+          this.persistCheckpoint(true);
+          message = this.queue.shuffle ? 'Aleatório ligado.' : 'Aleatório desligado.';
+          break;
+        case 'set_repeat': {
+          const mode = repeatFromMedia3(cmd.payload?.mode);
+          this.queue.setRepeat(mode);
+          this.renderNowPlaying();
+          this.persistCheckpoint(true);
+          message = `Repetição: ${this._repeatLabel(cmd.payload?.mode)}.`;
+          break;
+        }
+        default:
+          status = 'rejected';
+          message = `Comando não suportado: ${cmd.type}`;
+      }
+    } catch (err) {
+      status = 'rejected';
+      message = err?.message || 'Erro ao executar comando remoto.';
+    }
+
+    this.commandLog.unshift({
+      commandId: cmd.id,
+      type: cmd.type,
+      controllerName: 'Conta (Remoto)',
+      status,
+      message,
+      at: Date.now(),
+    });
+    if (this.commandLog.length > 30) this.commandLog.length = 30;
+    if (this.activeView === 'connect') this.renderView();
+    return { status, message };
+  }
+
+  handleCloudRemoteChange() {
+    if (this.activeView === 'connect') {
+      this.renderView();
+    }
+  }
+
+  async handleRemoteCommand(cmd) {
+    let status = 'executed';
+    let message = 'Executado com sucesso.';
+    try {
+      switch (cmd.type) {
+        case 'play': {
+          const res = await this.playCurrent();
+          status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : (res.ok ? 'executed' : 'rejected');
+          message = res.message || 'Reprodução iniciada.';
+          break;
+        }
+        case 'pause':
+          this.pauseCurrent();
+          message = 'Reprodução pausada.';
+          break;
+        case 'toggle': {
+          const res = await this.togglePlayPause();
+          status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : (res.ok ? 'executed' : 'rejected');
+          message = res.message || (this.playbackStatus === 'playing' ? 'Tocando.' : 'Pausado.');
+          break;
+        }
+        case 'next': {
+          const res = await this.nextTrack();
+          status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : 'executed';
+          message = `Avançado para "${this.queue.current?.title || 'fim da fila'}".`;
+          break;
+        }
+        case 'previous': {
+          const res = await this.previousTrack();
+          status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : 'executed';
+          message = `Voltou para "${this.queue.current?.title || 'início'}".`;
+          break;
+        }
+        case 'seek':
+          this.seekTo(cmd.payload?.positionMs ?? 0);
+          message = `Posição ajustada para ${millisText(cmd.payload?.positionMs ?? 0)}.`;
+          break;
+        case 'set_volume':
+          this.setVolume(cmd.payload?.volume ?? this.prefs.volume);
+          message = `Volume ajustado para ${Math.round(this.prefs.volume * 100)}%.`;
+          break;
+        case 'set_shuffle':
+          this.queue.setShuffle(Boolean(cmd.payload?.enabled));
+          this.renderNowPlaying();
+          this.persistCheckpoint(true);
+          message = this.queue.shuffle ? 'Aleatório ligado.' : 'Aleatório desligado.';
+          break;
+        case 'set_repeat':
+          this.queue.setRepeat(cmd.payload?.mode || 'off');
+          this.renderNowPlaying();
+          this.persistCheckpoint(true);
+          message = `Repetição: ${this.queue.repeat}.`;
+          break;
+        case 'play_occurrence': {
+          const selected = this.queue.selectOccurrence(cmd.payload?.occurrenceId);
+          if (!selected) {
+            status = 'rejected';
+            message = 'Ocorrência não encontrada na fila.';
+          } else {
+            const res = await this.loadCurrentTrack({ autoplay: true });
+            status = res.status === 'awaiting_interaction' ? 'awaiting_interaction' : (res.ok ? 'executed' : 'rejected');
+            message = res.message || `Tocando "${selected.title}".`;
+          }
+          break;
+        }
+        case 'queue_remove':
+          this.queue.removeOccurrence(cmd.payload?.occurrenceId);
+          this.renderAll();
+          this.persistCheckpoint(true);
+          message = 'Ocorrência removida da fila.';
+          break;
+        case 'queue_move':
+          this.queue.moveOccurrence(cmd.payload?.occurrenceId, Number(cmd.payload?.delta) || 0);
+          this.renderAll();
+          this.persistCheckpoint(true);
+          message = 'Fila reordenada.';
+          break;
+        case 'restore_previous_session':
+          if (cmd.payload?.restoredState) {
+            await this.applyTransferredState(cmd.payload.restoredState);
+            message = 'Sessão anterior restaurada.';
+          } else if (this.queue.restoreSnapshot(cmd.payload?.snapshotId)) {
+            await this.loadCurrentTrack({ autoplay: false, startPositionMs: this.queue.positionMs });
+            message = 'Sessão anterior restaurada localmente.';
+          } else {
+            status = 'rejected';
+            message = 'Nenhuma sessão anterior disponível.';
+          }
+          break;
+        default:
+          status = 'rejected';
+          message = `Comando não tratado: ${cmd.type}`;
+      }
+    } catch (err) {
+      status = 'error';
+      message = err?.message || 'Erro ao executar comando remoto.';
+    }
+
+    this.commandLog.unshift({
+      commandId: cmd.commandId,
+      type: cmd.type,
+      controllerName: cmd.controllerName || 'Remoto',
+      status,
+      message,
+      at: Date.now(),
+    });
+    if (this.commandLog.length > 30) this.commandLog.length = 30;
+
+    await this.hostClient?.acknowledgeCommand(cmd.commandId, {
+      status,
+      message,
+      state: this.buildPublicState(),
+    });
+    if (this.activeView === 'connect') this.renderView();
+  }
+
+  async applyTransferredState(targetState) {
+    if (!targetState) return;
+    if (this.queue.queue.length > 0) {
+      this.queue.saveSnapshot('Antes da transferência');
+    }
+    this.queue = new QueueEngine({
+      queueVersion: targetState.queueVersion,
+      queue: targetState.queue,
+      currentIndex: targetState.currentIndex,
+      positionMs: targetState.positionMs,
+      shuffle: targetState.shuffle,
+      shuffleOrder: targetState.shuffleOrder,
+      repeat: targetState.repeat,
+      savedSessions: this.queue.savedSessions,
+    });
+    const res = await this.loadCurrentTrack({
+      autoplay: Boolean(targetState.playing),
+      startPositionMs: targetState.positionMs || 0,
+    });
+    this.toast(
+      res.status === 'awaiting_interaction'
+        ? 'Sessão recebida! Clique em "Liberar áudio nesta aba" para tocar.'
+        : 'Sessão recebida via Ouvira Connect.',
+    );
+    this.renderAll();
+    this.pushConnectState(true);
+  }
+
+  // ===== Renderização =====
+  renderAll() {
+    this.updateBadges();
+    this.renderNowPlaying();
+    this.renderView();
+  }
+
+  updateBadges() {
+    const albums = new Set(this.library.map((t) => t.album));
+    const artists = new Set(this.library.map((t) => t.artist));
+    const folders = new Set(this.library.map((t) => t.folder));
+    this.el.badges.songs.textContent = String(this.library.length);
+    this.el.badges.albums.textContent = String(albums.size);
+    this.el.badges.artists.textContent = String(artists.size);
+    this.el.badges.folders.textContent = String(folders.size + this.savedDirs.length);
+    this.el.badges.favorites.textContent = String(this.favorites.size);
+    if (this.el.badges.listening) {
+      const lSnap = this.listening.getStatusSnapshot();
+      this.el.badges.listening.textContent = !lSnap.enabled
+        ? 'Desativada'
+        : (lSnap.totalMsAll > 0 ? formatDurationPt(lSnap.totalMsAll) : 'Ativa');
+    }
+    this.el.badges.queue.textContent = String(this.queue.queue.length);
+    this.el.badges.sessions.textContent = String(this.queue.savedSessions.length);
+    if (this.el.badges.sync) {
+      const snap = this.syncClient.getPublicSnapshot();
+      if (!snap.configured || !snap.authenticated) {
+        this.el.badges.sync.textContent = 'Visitante';
+      } else if (!snap.linked) {
+        this.el.badges.sync.textContent = 'Sem vínculo';
+      } else {
+        const label = snap.activeProfile?.name || 'Ativa';
+        this.el.badges.sync.textContent = label.length > 10 ? `${label.slice(0, 9)}…` : label;
+      }
+    }
+    if (this.el.badges.groups) {
+      const snap = this.syncClient.getPublicSnapshot();
+      const gSnap = this.groupShare.getPublicSnapshot();
+      if (!snap.configured || !snap.authenticated) {
+        this.el.badges.groups.textContent = 'Visitante';
+      } else if (!snap.linked) {
+        this.el.badges.groups.textContent = 'Sem vínculo';
+      } else if (gSnap.groupsLoaded) {
+        this.el.badges.groups.textContent = String(gSnap.groups.length);
+      } else {
+        this.el.badges.groups.textContent = 'Manual';
+      }
+    }
+    if (this.el.badges.integrations) {
+      const iSnap = this.integrations.getSnapshot();
+      this.el.badges.integrations.textContent = String(iSnap.count);
+    }
+  }
+
+  renderNowPlaying() {
+    const cur = this.queue.current;
+    const isPlaying = this.playbackStatus === 'playing';
+    this.el.playPauseIcon.innerHTML = `<use href="${isPlaying ? '#ic-pause' : '#ic-play'}"/>`;
+    this.el.miniToggle.textContent = isPlaying ? 'Pausar' : 'Tocar';
+
+    this.el.btnShuffle.classList.toggle('active', this.queue.shuffle);
+    this.el.btnShuffle.setAttribute('aria-pressed', String(this.queue.shuffle));
+    this.el.btnRepeat.classList.toggle('active', this.queue.repeat !== 'off');
+    this.el.btnRepeat.title = this.queue.repeat === 'one'
+      ? 'Repetir 1 faixa'
+      : this.queue.repeat === 'all' ? 'Repetir fila' : 'Repetição desligada';
+
+    if (!cur) {
+      this.el.nowTitle.textContent = 'Escolha uma música';
+      this.el.nowArtist.textContent = 'Arraste arquivos locais ou gere faixas de teste';
+      this.el.miniTitle.textContent = 'Ouvira Web';
+      this.el.miniArtist.textContent = 'Pronto para tocar';
+      this.el.nowCover.style.background = 'linear-gradient(135deg,#332559,#171622)';
+      this.el.btnNowFav.innerHTML = '<svg width="22" height="22"><use href="#ic-heart"/></svg>';
+      this.renderProgress();
+      this.renderLyrics();
+      return;
+    }
+
+    const track = this.byRecordingId.get(cur.recordingId);
+    const fav = this.favorites.has(cur.recordingId);
+    this.el.nowTitle.textContent = cur.title;
+    this.el.nowArtist.textContent = `${cur.artist} · ${cur.album}`;
+    this.el.miniTitle.textContent = cur.title;
+    this.el.miniArtist.textContent = cur.artist;
+    this.el.nowCover.style.background = track?.coverTint || cur.coverTint || tintFor(cur.recordingId);
+    this.el.btnNowFav.classList.toggle('active', fav);
+    this.el.btnNowFav.innerHTML = `<svg width="22" height="22"><use href="${fav ? '#ic-heart-fill' : '#ic-heart'}"/></svg>`;
+    this.renderProgress();
+    this.renderLyrics();
+  }
+
+  renderProgress() {
+    const dur = this.audio.durationMs || this.queue.current?.durationMs || 0;
+    const pos = this.audio.currentUrl ? this.audio.positionMs : (this.queue.positionMs || 0);
+    this.el.timeCurrent.textContent = millisText(pos);
+    this.el.timeTotal.textContent = millisText(dur);
+    this.el.seekBar.value = dur > 0 ? String(Math.min(1000, Math.round((pos / dur) * 1000))) : '0';
+  }
+
+  renderLyrics() {
+    const cur = this.queue.current;
+    const track = cur ? this.byRecordingId.get(cur.recordingId) : null;
+    const lines = track?.lyrics || [];
+    if (!lines.length) {
+      this.el.lyricsBox.innerHTML =
+        '<span style="color:var(--dim);font-size:12.5px">Nenhuma letra sincronizada (.lrc) associada à faixa atual.</span>';
+      return;
+    }
+    const pos = this.audio.currentUrl ? this.audio.positionMs : this.queue.positionMs;
+    const activeIdx = activeLyricIndex(lines, pos);
+    this.el.lyricsBox.innerHTML = lines
+      .map((l, idx) => `<div class="lyric-line ${idx === activeIdx ? 'active' : ''}">${escapeHtml(l.line)}</div>`)
+      .join('');
+    const activeEl = this.el.lyricsBox.querySelector('.lyric-line.active');
+    if (activeEl) activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  renderStats() {
+    const report = this.listening.buildReport({
+      period: '7d',
+      library: this.library,
+      favorites: this.favorites,
+    });
+    if (!report.enabled) {
+      this.el.statsBox.innerHTML = `
+        <div style="font-size:12.5px;color:var(--dim);display:flex;flex-direction:column;gap:8px">
+          <span><strong style="color:var(--text)">Minha escuta desativada por padrão</strong> (${escapeHtml(report.scope.label)}). Nenhum tempo está sendo registrado.</span>
+          <button type="button" class="btn btn-sm btn-primary" id="btn-rail-open-listening">Abrir Minha escuta e Replay</button>
+        </div>
+      `;
+      document.getElementById('btn-rail-open-listening')?.addEventListener('click', () => this.navigateTo('listening'));
+      return;
+    }
+    if (!report.topTracks.length) {
+      this.el.statsBox.innerHTML = `
+        <div style="font-size:12.5px;color:var(--dim);display:flex;flex-direction:column;gap:8px">
+          <span>Escuta ativa em <strong style="color:var(--text)">${escapeHtml(report.scope.label)}</strong>. Ouça faixas sem pular para preencher seu Replay local.</span>
+          <button type="button" class="btn btn-sm" id="btn-rail-open-listening">Ver Minha escuta e Replay</button>
+        </div>
+      `;
+      document.getElementById('btn-rail-open-listening')?.addEventListener('click', () => this.navigateTo('listening'));
+      return;
+    }
+    this.el.statsBox.innerHTML = `
+      <div style="font-size:12px;color:var(--dim);margin-bottom:4px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span>${escapeHtml(report.scope.label)} · 7 dias</span>
+        <strong style="color:var(--text)">${escapeHtml(formatDurationPt(report.summary.totalMs))}</strong>
+      </div>
+      ${report.topTracks.slice(0, 4).map((t, i) => `
+        <div class="log-item">
+          <span><strong>#${i + 1}</strong> ${escapeHtml(t.title)} · ${escapeHtml(t.artist)}</span>
+          <span style="color:var(--primary);font-weight:750">${escapeHtml(formatDurationPt(t.listenedMs))}</span>
+        </div>
+      `).join('')}
+      <button type="button" class="btn btn-sm" id="btn-rail-open-listening" style="margin-top:4px">Abrir Replay completo</button>
+    `;
+    document.getElementById('btn-rail-open-listening')?.addEventListener('click', () => this.navigateTo('listening'));
+  }
+
+  renderView() {
+    const showSearch = ['songs', 'albums', 'artists', 'folders', 'favorites'].includes(this.activeView)
+      || (this.activeView === 'integrations' && this.integrationReviewPosition === null && !this.integrationCsv);
+    this.el.searchWrap.hidden = !showSearch;
+    this.el.searchInput.placeholder = this.activeView === 'integrations'
+      ? 'Buscar em playlists importadas, faixas ou pendências (ignora acentos)'
+      : 'Buscar por música, artista, álbum ou pasta (ignora acentos)';
+
+    if (this.activeView === 'favorites' || this.activeView === 'songs') {
+      const favOnly = this.activeView === 'favorites';
+      this.el.viewTitle.textContent = favOnly ? 'Favoritas' : 'Músicas';
+      const list = filterTracks(this.library, this.searchQuery, {
+        favoritesOnly: favOnly,
+        favoriteIds: this.favorites,
+      });
+      this.el.viewMeta.textContent = `${list.length} ${list.length === 1 ? 'música' : 'músicas'} · 100% local neste navegador`;
+      this.renderTrackList(list, { emptyTitle: favOnly ? 'Nenhuma música favorita ainda' : 'Sua biblioteca local está pronta' });
+      return;
+    }
+
+    if (this.activeView === 'listening') {
+      this.renderListeningView();
+      return;
+    }
+
+    if (this.activeView === 'albums' || this.activeView === 'artists' || this.activeView === 'folders') {
+      this.renderGroupedView(this.activeView);
+      return;
+    }
+
+    if (this.activeView === 'queue') {
+      this.renderQueueView();
+      return;
+    }
+
+    if (this.activeView === 'sessions') {
+      this.renderSessionsView();
+      return;
+    }
+
+    if (this.activeView === 'connect') {
+      this.renderConnectView();
+      return;
+    }
+
+    if (this.activeView === 'sync') {
+      this.renderSyncView();
+      return;
+    }
+
+    if (this.activeView === 'groups') {
+      this.renderGroupsView();
+      return;
+    }
+
+    if (this.activeView === 'integrations') {
+      this.renderIntegrationsView();
+    }
+  }
+
+  renderTrackList(tracks, { emptyTitle = 'Nenhuma música encontrada', headerExtra = '' } = {}) {
+    if (!tracks.length) {
+      this.el.viewContent.innerHTML = `
+        ${headerExtra}
+        <div class="panel empty-state">
+          <h3>${escapeHtml(emptyTitle)}</h3>
+          <p>Selecione arquivos locais ou pastas sincronizadas (Google Drive, Dropbox, OneDrive e NAS pelo seletor do SO), arraste para esta janela ou gere faixas de teste sintetizadas localmente (zero áudio de terceiros, sem upload silencioso).</p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" data-empty-action="files">Selecionar arquivos</button>
+            <button type="button" class="btn" data-empty-action="demo">Gerar faixas de teste (local)</button>
+          </div>
+        </div>
+      `;
+      this.el.viewContent.querySelector('[data-empty-action="files"]')?.addEventListener('click', () => this.el.filePicker.click());
+      this.el.viewContent.querySelector('[data-empty-action="demo"]')?.addEventListener('click', () => this.loadLocalDemoTracks());
+      return;
+    }
+
+    const currentRecId = this.queue.current?.recordingId;
+    this.el.viewContent.innerHTML = `
+      ${headerExtra}
+      <div class="panel">
+        <ul class="track-list">
+          ${tracks.map((t, idx) => {
+            const isCur = t.recordingId === currentRecId;
+            const fav = this.favorites.has(t.recordingId);
+            return `
+              <li class="track-row ${isCur ? 'current' : ''}">
+                <div class="cover-tile" style="background:${t.coverTint}">${escapeHtml((t.title[0] || 'O').toUpperCase())}</div>
+                <div class="track-info" data-play-idx="${idx}">
+                  <div class="track-title">${escapeHtml(t.title)}</div>
+                  <div class="track-sub">${escapeHtml(t.artist)} · ${escapeHtml(t.album)}${t.lyrics?.length ? ' · LRC' : ''}</div>
+                </div>
+                <span class="track-time">${millisText(t.durationMs)}</span>
+                <div class="track-actions">
+                  <button type="button" class="btn btn-sm" data-next-rec="${escapeHtml(t.recordingId)}" title="Tocar a seguir">A seguir</button>
+                  <button type="button" class="btn btn-sm" data-add-rec="${escapeHtml(t.recordingId)}" title="Adicionar à fila (permite repetições A, B, A)">+ Fila</button>
+                  <button type="button" class="icon-btn ${fav ? 'active' : ''}" data-fav-rec="${escapeHtml(t.recordingId)}" aria-label="Favoritar">
+                    <svg width="18" height="18"><use href="${fav ? '#ic-heart-fill' : '#ic-heart'}"/></svg>
+                  </button>
+                </div>
+              </li>
+            `;
+          }).join('')}
+        </ul>
+      </div>
+    `;
+
+    this.el.viewContent.querySelectorAll('[data-play-idx]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        const idx = Number(el.dataset.playIdx);
+        this.queue.setQueue(tracks.map((t) => this.trackToQueueItem(t)), idx);
+        await this.loadCurrentTrack({ autoplay: true });
+        this.persistCheckpoint(true);
+        this.pushConnectState(true);
+      });
+    });
+    this.el.viewContent.querySelectorAll('[data-next-rec]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const track = this.byRecordingId.get(btn.dataset.nextRec);
+        if (!track) return;
+        this.queue.playNext(this.trackToQueueItem(track));
+        this.toast(`"${track.title}" tocará a seguir.`);
+        this.updateBadges();
+        this.persistCheckpoint(true);
+        this.pushConnectState(true);
+      });
+    });
+    this.el.viewContent.querySelectorAll('[data-add-rec]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const track = this.byRecordingId.get(btn.dataset.addRec);
+        if (!track) return;
+        this.queue.append(this.trackToQueueItem(track));
+        this.toast(`"${track.title}" adicionada à fila (ocorrência própria).`);
+        this.updateBadges();
+        this.persistCheckpoint(true);
+        this.pushConnectState(true);
+      });
+    });
+    this.el.viewContent.querySelectorAll('[data-fav-rec]').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleFavorite(btn.dataset.favRec));
+    });
+  }
+
+  renderGroupedView(kind) {
+    const field = kind === 'albums' ? 'album' : kind === 'artists' ? 'artist' : 'folder';
+    const titles = { albums: 'Álbuns', artists: 'Artistas', folders: 'Pastas' };
+    this.el.viewTitle.textContent = this.selectedGroup ? this.selectedGroup.key : titles[kind];
+
+    if (this.selectedGroup) {
+      const subset = filterTracks(
+        this.library.filter((t) => t[field] === this.selectedGroup.key),
+        this.searchQuery,
+      );
+      this.el.viewMeta.textContent = `${subset.length} música(s) em ${this.selectedGroup.key}`;
+      const backBar = `<div style="margin-bottom:10px"><button type="button" class="btn btn-sm" id="btn-back-groups">← Voltar para ${titles[kind]}</button></div>`;
+      this.renderTrackList(subset, { headerExtra: backBar });
+      document.getElementById('btn-back-groups')?.addEventListener('click', () => {
+        this.selectedGroup = null;
+        this.renderView();
+      });
+      return;
+    }
+
+    const groups = new Map();
+    for (const t of filterTracks(this.library, this.searchQuery)) {
+      const k = t[field] || 'Sem categoria';
+      const arr = groups.get(k) || [];
+      arr.push(t);
+      groups.set(k, arr);
+    }
+    this.el.viewMeta.textContent = `${groups.size} ${titles[kind].toLowerCase()} na biblioteca atual`;
+
+    const hybridStorageHtml = kind === 'folders'
+      ? `
+        <div class="connect-card" style="margin-bottom:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3>Armazenamento híbrido: pastas sincronizadas e seletor do SO</h3>
+            <span class="sync-tag">Leitura local · sem OAuth direto</span>
+          </div>
+          <p class="sync-note">
+            Abra músicas de <strong>arquivos locais</strong>, <strong>Google Drive</strong>, <strong>Dropbox</strong>, <strong>OneDrive</strong> e <strong>NAS</strong> montados na rede apontando para as <strong>pastas sincronizadas</strong> no seu sistema operacional ou escolhendo faixas pelo <strong>seletor de documentos do SO</strong>.
+          </p>
+          <p class="sync-note">
+            Este acesso pelo sistema operacional é distinto do OAuth direto: o Ouvira Web não pede tokens de nuvem, nunca exclui arquivos originais e nunca inicia upload silencioso.
+          </p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-hybrid-open-folder">Abrir pasta sincronizada / NAS</button>
+            <button type="button" class="btn btn-sm" id="btn-hybrid-open-files">Selecionar arquivos pelo SO</button>
+          </div>
+        </div>
+      `
+      : '';
+
+    const savedFolderHtml = kind === 'folders' && this.savedDirs.length
+      ? `
+        <div class="connect-card" style="margin-bottom:14px">
+          <h3>Pastas lembradas neste navegador (IndexedDB)</h3>
+          <div class="action-row">
+            ${this.savedDirs.map((d) => `
+              <button type="button" class="btn btn-sm" data-reopen-dir="${escapeHtml(d.id)}">Reabrir "${escapeHtml(d.name)}"</button>
+              <button type="button" class="btn btn-sm btn-danger" data-del-dir="${escapeHtml(d.id)}" title="Esquecer pasta">×</button>
+            `).join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+    if (!groups.size) {
+      this.el.viewContent.innerHTML = `${hybridStorageHtml}${savedFolderHtml}<div class="panel empty-state"><h3>Nenhum item em ${titles[kind]}</h3><p>Adicione arquivos ou pastas locais, de nuvem sincronizada (Drive, Dropbox, OneDrive) ou NAS para organizar sua biblioteca.</p></div>`;
+    } else {
+      this.el.viewContent.innerHTML = `
+        ${hybridStorageHtml}
+        ${savedFolderHtml}
+        <div class="card-grid">
+          ${[...groups.entries()].map(([name, items]) => `
+            <button type="button" class="group-card" data-open-group="${escapeHtml(name)}">
+              <div class="cover-tile" style="background:${items[0].coverTint}">${escapeHtml((name[0] || 'O').toUpperCase())}</div>
+              <h4>${escapeHtml(name)}</h4>
+              <p>${items.length} ${items.length === 1 ? 'música' : 'músicas'}</p>
+            </button>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    document.getElementById('btn-hybrid-open-folder')?.addEventListener('click', () => this.pickFolder());
+    document.getElementById('btn-hybrid-open-files')?.addEventListener('click', () => this.el.filePicker.click());
+
+    this.el.viewContent.querySelectorAll('[data-open-group]').forEach((card) => {
+      card.addEventListener('click', () => {
+        this.selectedGroup = { kind, key: card.dataset.openGroup };
+        this.renderView();
+      });
+    });
+    this.el.viewContent.querySelectorAll('[data-reopen-dir]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const found = this.savedDirs.find((d) => d.id === btn.dataset.reopenDir);
+        if (found) this.reopenSavedFolder(found);
+      });
+    });
+    this.el.viewContent.querySelectorAll('[data-del-dir]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await removeDirectoryHandle(btn.dataset.delDir);
+        await this.loadSavedFolders();
+        this.renderView();
+      });
+    });
+  }
+
+  renderQueueView() {
+    this.el.viewTitle.textContent = 'Fila atual';
+    this.el.viewMeta.textContent = `${this.queue.queue.length} ocorrência(s) · versão v${this.queue.queueVersion} · suporta repetições A, B, A`;
+
+    const controls = `
+      <div class="action-row" style="margin-bottom:12px">
+        <button type="button" class="btn btn-sm btn-primary" id="btn-save-session">Salvar fila como sessão</button>
+        <button type="button" class="btn btn-sm" id="btn-open-sync-from-queue">Sincronizar fila</button>
+        <button type="button" class="btn btn-sm" id="btn-open-groups-from-queue">Compartilhar em grupo</button>
+        <button type="button" class="btn btn-sm" id="btn-clear-queue">Limpar fila</button>
+      </div>
+    `;
+
+    if (!this.queue.queue.length) {
+      this.el.viewContent.innerHTML = `${controls}<div class="panel empty-state"><h3>Fila vazia</h3><p>Clique em qualquer música da biblioteca ou use "+ Fila" para montar uma sequência (inclusive com repetições intencionais).</p></div>`;
+    } else {
+      const curOcc = this.queue.current?.occurrenceId;
+      this.el.viewContent.innerHTML = `
+        ${controls}
+        <div class="panel">
+          <ul class="track-list">
+            ${this.queue.queue.map((item, idx) => `
+              <li class="track-row ${item.occurrenceId === curOcc ? 'current' : ''}">
+                <span style="min-width:24px;color:var(--dim);font-variant-numeric:tabular-nums;font-weight:700">${idx + 1}</span>
+                <div class="track-info" data-sel-occ="${escapeHtml(item.occurrenceId)}">
+                  <div class="track-title">${escapeHtml(item.title)}</div>
+                  <div class="track-sub">${escapeHtml(item.artist)} · ID ocorrência: ${escapeHtml(item.occurrenceId.slice(0, 14))}</div>
+                </div>
+                <span class="track-time">${millisText(item.durationMs)}</span>
+                <div class="track-actions">
+                  <button type="button" class="btn btn-sm" data-move-up="${escapeHtml(item.occurrenceId)}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                  <button type="button" class="btn btn-sm" data-move-down="${escapeHtml(item.occurrenceId)}" ${idx === this.queue.queue.length - 1 ? 'disabled' : ''}>↓</button>
+                  <button type="button" class="btn btn-sm btn-danger" data-rem-occ="${escapeHtml(item.occurrenceId)}">Remover</button>
+                </div>
+              </li>
+            `).join('')}
+          </ul>
+        </div>
+      `;
+    }
+
+    document.getElementById('btn-save-session')?.addEventListener('click', () => {
+      if (!this.queue.queue.length) return this.toast('Fila vazia.');
+      const label = `Fila ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+      this.queue.saveSnapshot(label);
+      this.persistCheckpoint(true);
+      this.updateBadges();
+      this.toast(`Sessão "${label}" salva para restauração.`);
+    });
+    document.getElementById('btn-open-sync-from-queue')?.addEventListener('click', () => {
+      this.navigateTo('sync');
+    });
+    document.getElementById('btn-open-groups-from-queue')?.addEventListener('click', () => {
+      if (this.queue.queue.length > 0) {
+        this._prepareShareDraftFromQueue();
+      }
+      this.navigateTo('groups');
+    });
+    document.getElementById('btn-clear-queue')?.addEventListener('click', () => {
+      this.pauseCurrent();
+      this.queue.setQueue([], -1);
+      this.persistCheckpoint(true);
+      this.renderAll();
+      this.pushConnectState(true);
+    });
+    this.el.viewContent.querySelectorAll('[data-sel-occ]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        this.queue.selectOccurrence(el.dataset.selOcc);
+        await this.loadCurrentTrack({ autoplay: true });
+        this.persistCheckpoint(true);
+        this.pushConnectState(true);
+      });
+    });
+    this.el.viewContent.querySelectorAll('[data-move-up]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.queue.moveOccurrence(btn.dataset.moveUp, -1);
+        this.persistCheckpoint(true);
+        this.renderView();
+        this.pushConnectState(true);
+      });
+    });
+    this.el.viewContent.querySelectorAll('[data-move-down]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.queue.moveOccurrence(btn.dataset.moveDown, 1);
+        this.persistCheckpoint(true);
+        this.renderView();
+        this.pushConnectState(true);
+      });
+    });
+    this.el.viewContent.querySelectorAll('[data-rem-occ]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.queue.removeOccurrence(btn.dataset.remOcc);
+        this.persistCheckpoint(true);
+        this.renderAll();
+        this.pushConnectState(true);
+      });
+    });
+  }
+
+  renderSessionsView() {
+    this.el.viewTitle.textContent = 'Sessões e retomada';
+    this.el.viewMeta.textContent = 'Filas independentes, checkpoints locais e restauração de sessões anteriores';
+    const cp = this.savedCheckpoint;
+
+    this.el.viewContent.innerHTML = `
+      <div class="connect-grid">
+        <div class="connect-card">
+          <h3>Checkpoint de retomada atual</h3>
+          <p style="margin:0;color:var(--dim);font-size:13px">
+            Salvo automaticamente no navegador para retomar faixa, ocorrência e posição exata após recarregar.
+          </p>
+          <div class="mono-box">
+            ${cp?.queue?.length
+              ? `Faixa: ${escapeHtml((cp.queue[cp.currentIndex] || cp.queue[0])?.title)}<br>Posição: ${millisText(cp.positionMs)} · Fila: ${cp.queue.length} itens · Aleatório: ${cp.shuffle ? 'sim' : 'não'} · Repetição: ${cp.repeat}`
+              : 'Nenhum checkpoint gravado ainda.'}
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-save-named-snap">Salvar sessão atual com nome</button>
+            <button type="button" class="btn btn-sm" id="btn-force-cp">Gravar checkpoint agora</button>
+          </div>
+        </div>
+
+        <div class="connect-card">
+          <h3>Sessões anteriores salvas (${this.queue.savedSessions.length})</h3>
+          ${!this.queue.savedSessions.length
+            ? '<p style="margin:0;color:var(--dim);font-size:13px">Salve uma fila antes de trocar para poder restaurá-la depois.</p>'
+            : `<ul class="log-list">
+                ${this.queue.savedSessions.map((s) => `
+                  <li class="log-item" style="align-items:center">
+                    <div>
+                      <strong>${escapeHtml(s.label)}</strong><br>
+                      <span style="color:var(--dim)">${s.queue.length} faixas · ${millisText(s.positionMs || 0)}</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-primary" data-restore-snap="${escapeHtml(s.snapshotId)}">Restaurar</button>
+                  </li>
+                `).join('')}
+              </ul>`}
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btn-save-named-snap')?.addEventListener('click', () => {
+      if (!this.queue.queue.length) return this.toast('Carregue faixas na fila primeiro.');
+      const name = window.prompt('Nome para esta sessão:', `Sessão ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
+      if (!name) return;
+      this.queue.saveSnapshot(name);
+      this.persistCheckpoint(true);
+      this.updateBadges();
+      this.renderView();
+      this.toast(`Sessão "${name}" salva.`);
+    });
+    document.getElementById('btn-force-cp')?.addEventListener('click', () => {
+      this.persistCheckpoint(true);
+      this.renderView();
+      this.toast('Checkpoint atualizado.');
+    });
+    this.el.viewContent.querySelectorAll('[data-restore-snap]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const snap = this.queue.restoreSnapshot(btn.dataset.restoreSnap);
+        if (!snap) return;
+        await this.loadCurrentTrack({ autoplay: false, startPositionMs: snap.positionMs || 0 });
+        this.persistCheckpoint(true);
+        this.renderAll();
+        this.pushConnectState(true);
+        this.toast(`Sessão "${snap.label}" restaurada.`);
+      });
+    });
+  }
+
+  renderConnectView() {
+    this.el.viewTitle.textContent = 'Ouvira Connect';
+    this.el.viewMeta.textContent = 'Controle local (LAN/pareamento) e controle remoto opcional pela Conta Ouvira';
+
+    const hostOnline = Boolean(this.hostClient?.connected);
+    const cloudCardHtml = this._buildCloudConnectCardHtml();
+    const pairHtml = this.currentPairCode
+      ? `
+        <div class="pair-box">
+          <div class="qr-frame">${renderQrSvg(this.currentPairCode.remoteUrl, { size: 152 })}</div>
+          <div style="flex:1;min-width:210px;display:flex;flex-direction:column;gap:8px">
+            <div style="font-size:12px;color:var(--dim);font-weight:700">CÓDIGO TEMPORÁRIO (USO ÚNICO)</div>
+            <div class="pair-code">${escapeHtml(this.currentPairCode.code)}</div>
+            <div style="font-size:12px;color:var(--dim)">Expira às ${new Date(this.currentPairCode.expiresAt).toLocaleTimeString('pt-BR')}</div>
+            <div class="mono-box">${escapeHtml(this.currentPairCode.remoteUrl)}</div>
+            <div class="action-row">
+              <button type="button" class="btn btn-sm btn-primary" id="btn-copy-remote-url">Copiar URL segura</button>
+              <a href="${escapeHtml(this.currentPairCode.remoteUrl)}" target="_blank" rel="noopener" class="btn btn-sm" style="text-decoration:none">Testar em nova aba</a>
+            </div>
+          </div>
+        </div>
+      `
+      : '';
+
+    const activePairings = this.pairings.filter((p) => p.active);
+
+    this.el.viewContent.innerHTML = `
+      <div class="sync-stack">
+        ${cloudCardHtml}
+        <div class="connect-grid">
+        <!-- Cartão 1: Receber controle remoto local (LAN) -->
+        <div class="connect-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <h3>1. Receber controle neste player</h3>
+            <span class="status-pill ${hostOnline ? 'ok' : 'warn'}"><span class="dot"></span><span>${hostOnline ? 'Conectado ao Connect local' : 'Desconectado'}</span></span>
+          </div>
+
+          <div class="field-row">
+            <input id="connect-url-input" class="text-input" type="url" value="${escapeHtml(this.prefs.connectBaseUrl)}" placeholder="http://127.0.0.1:47821">
+            <input id="device-name-input" class="text-input" type="text" value="${escapeHtml(this.prefs.deviceName)}" placeholder="Nome deste player">
+            <button type="button" class="btn btn-sm" id="btn-reconnect-host">Reconectar</button>
+          </div>
+
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="btn-gen-pair" ${hostOnline ? '' : 'disabled'}>Gerar código e URL segura</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btn-revoke-all" ${hostOnline ? '' : 'disabled'}>Revogar todos</button>
+          </div>
+
+          ${pairHtml}
+
+          <div style="font-size:12.5px;color:var(--dim)">
+            <strong>Sessão atual:</strong> ${escapeHtml(this.hostClient?.sessionId || 'não registrada')} ·
+            <strong>Controladores ativos:</strong> ${activePairings.length}
+          </div>
+
+          <ul class="log-list">
+            ${this.pairings.length === 0
+              ? '<li class="log-item"><span style="color:var(--dim)">Nenhum controlador pareado ainda.</span></li>'
+              : this.pairings.map((p) => `
+                  <li class="log-item" style="align-items:center">
+                    <div>
+                      <strong>${escapeHtml(p.controllerName)}</strong> (${escapeHtml(p.controllerPlatform)})<br>
+                      <span style="color:var(--dim)">${p.active ? `Ativo até ${new Date(p.expiresAt).toLocaleTimeString('pt-BR')}` : (p.revokedAt ? 'Revogado' : 'Expirado')}</span>
+                    </div>
+                    ${p.active
+                      ? `<button type="button" class="btn btn-sm btn-danger" data-revoke-pair="${escapeHtml(p.pairingId)}">Revogar</button>`
+                      : '<span style="color:var(--dim)">Inativo</span>'}
+                  </li>
+                `).join('')}
+          </ul>
+        </div>
+
+        <!-- Cartão 2: Controlar outro cliente (ex.: Windows ou outra aba) -->
+        <div class="connect-card">
+          <h3>2. Controlar outro cliente Ouvira</h3>
+          <p style="margin:0;color:var(--dim);font-size:13px">
+            Pareie com o cliente <strong>Ouvira Windows</strong> ou outra aba do navegador usando o endereço local e o código temporário.
+          </p>
+          <div class="field-row">
+            <input id="other-base-url" class="text-input" type="url" value="${escapeHtml(this.remoteClient?.baseUrl || this.prefs.connectBaseUrl)}" placeholder="http://127.0.0.1:47821">
+            <input id="other-code" class="text-input" type="text" maxlength="9" placeholder="Código (ABC-234)" style="text-transform:uppercase;font-weight:750">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-pair-other">Parear</button>
+          </div>
+
+          ${this.remoteSession ? `
+            <div class="pair-box" style="flex-direction:column;align-items:stretch;gap:10px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <div>
+                  <strong style="color:var(--primary)">${escapeHtml(this.remoteSession.deviceName)}</strong>
+                  <div style="font-size:12px;color:var(--dim)">${escapeHtml(this.remoteSession.state.queue[this.remoteSession.state.currentIndex]?.title || 'Sem faixa selecionada')}</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger" id="btn-unpair-other">Desconectar</button>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn-sm" data-remote-cmd="previous">⏮ Anterior</button>
+                <button type="button" class="btn btn-sm btn-primary" data-remote-cmd="toggle">${this.remoteSession.state.playing ? '⏸ Pausar' : '▶ Tocar'}</button>
+                <button type="button" class="btn btn-sm" data-remote-cmd="next">⏭ Próxima</button>
+                ${this.hostClient?.connected && this.remoteClient?.baseUrl === this.hostClient.baseUrl
+                  ? '<button type="button" class="btn btn-sm" id="btn-transfer-to-other">Transferir minha fila →</button>'
+                  : ''}
+              </div>
+            </div>
+          ` : '<div class="mono-box">Nenhum cliente remoto conectado neste painel. Para controle em tela cheia ou Android, use /remote.</div>'}
+
+          <h3 style="margin-top:6px">Comandos recebidos neste player</h3>
+          <ul class="log-list">
+            ${this.commandLog.length === 0
+              ? '<li class="log-item"><span style="color:var(--dim)">Nenhum comando remoto recebido ainda.</span></li>'
+              : this.commandLog.slice(0, 8).map((c) => `
+                  <li class="log-item">
+                    <span><strong>${escapeHtml(c.type)}</strong> · ${escapeHtml(c.controllerName)}<br><small style="color:var(--dim)">${escapeHtml(c.commandId)} · ${escapeHtml(c.message)}</small></span>
+                    <span style="color:var(--primary);font-weight:750">${escapeHtml(c.status)}</span>
+                  </li>
+                `).join('')}
+          </ul>
+        </div>
+      </div>
+      </div>
+    `;
+
+    this._bindCloudConnectEvents();
+
+    document.getElementById('btn-reconnect-host')?.addEventListener('click', () => {
+      const nextUrl = document.getElementById('connect-url-input').value.trim();
+      const nextName = document.getElementById('device-name-input').value.trim();
+      if (nextName) this.prefs.deviceName = nextName;
+      savePrefs(this.prefs);
+      this.initConnectHost(nextUrl);
+    });
+
+    document.getElementById('btn-gen-pair')?.addEventListener('click', async () => {
+      try {
+        this.currentPairCode = await this.hostClient.createPairCode();
+        this.renderView();
+        this.toast(`Código ${this.currentPairCode.code} gerado (válido por 5 minutos).`);
+      } catch (err) {
+        this.toast(err.message);
+      }
+    });
+
+    document.getElementById('btn-copy-remote-url')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(this.currentPairCode.remoteUrl);
+        this.toast('URL segura copiada!');
+      } catch {
+        this.toast('Copie manualmente a URL exibida no quadro.');
+      }
+    });
+
+    document.getElementById('btn-revoke-all')?.addEventListener('click', async () => {
+      await this.hostClient?.revokeAllPairings();
+      this.currentPairCode = null;
+      const data = await this.hostClient.listPairings();
+      this.pairings = data.pairings || [];
+      this.renderView();
+      this.toast('Todos os pareamentos e códigos foram revogados.');
+    });
+
+    this.el.viewContent.querySelectorAll('[data-revoke-pair]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await this.hostClient?.revokePairing(btn.dataset.revokePair);
+        const data = await this.hostClient.listPairings();
+        this.pairings = data.pairings || [];
+        this.renderView();
+      });
+    });
+
+    document.getElementById('btn-pair-other')?.addEventListener('click', async () => {
+      const url = document.getElementById('other-base-url').value.trim();
+      const code = document.getElementById('other-code').value.trim();
+      if (!url || !code) return this.toast('Informe o endereço local e o código de pareamento.');
+      try {
+        this.remoteClient?.disconnect();
+        const rc = new ConnectRemoteClient(url);
+        const res = await rc.claimPairCode({
+          code,
+          controllerName: this.prefs.deviceName || 'Ouvira Web',
+          controllerPlatform: 'web',
+        });
+        this.remoteClient = rc;
+        this.remoteSession = res.targetSession;
+        rc.startListening({
+          onSessionUpdate: (sess) => {
+            this.remoteSession = sess;
+            if (this.activeView === 'connect') this.renderView();
+          },
+          onRevoked: (msg) => {
+            this.remoteSession = null;
+            this.toast(msg);
+            if (this.activeView === 'connect') this.renderView();
+          },
+        });
+        this.toast(`Pareado com "${res.targetSession.deviceName}".`);
+        this.renderView();
+      } catch (err) {
+        this.toast(err.message);
+      }
+    });
+
+    document.getElementById('btn-unpair-other')?.addEventListener('click', async () => {
+      await this.remoteClient?.revokeSelf();
+      this.remoteClient = null;
+      this.remoteSession = null;
+      this.renderView();
+    });
+
+    this.el.viewContent.querySelectorAll('[data-remote-cmd]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await this.remoteClient.sendCommand(btn.dataset.remoteCmd, {}, { commandId: makeCommandId('web') });
+        } catch (err) {
+          this.toast(err.message);
+        }
+      });
+    });
+
+    document.getElementById('btn-transfer-to-other')?.addEventListener('click', async () => {
+      if (!this.hostClient || !this.remoteClient?.controlToken || !this.remoteSession) return;
+      const res = await this.hostClient.transferTo({
+        targetSessionId: this.remoteSession.sessionId,
+        targetControlToken: this.remoteClient.controlToken,
+        mode: 'replace_save_previous',
+      });
+      if (!res.ok) {
+        this.toast(res.message || 'Transferência recusada.');
+      } else {
+        if (res.transfer?.sourcePaused) this.pauseCurrent();
+        this.toast('Transferência enviada ao destino (sessão anterior do destino foi preservada).');
+      }
+    });
+  }
+
+  _buildCloudConnectCardHtml() {
+    const syncSnap = this.syncClient.getPublicSnapshot();
+    const snap = this.cloudRemote.getPublicSnapshot();
+
+    if (!syncSnap.configured || !syncSnap.authenticated || !syncSnap.linked) {
+      return `
+        <div class="connect-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3>Ouvira Connect remoto pela conta (Opcional)</h3>
+            <span class="status-pill"><span class="dot"></span><span>Conta não vinculada</span></span>
+          </div>
+          <p class="sync-note">
+            Vincule este navegador a uma Conta Ouvira para controlar ou receber comandos de seus outros aparelhos (Android, Web, Windows) pela conta, com ativação voluntária, expiração curta e revogação instantânea.
+          </p>
+          <p class="sync-note">
+            Sem conta, o player e o Ouvira Connect local (LAN) abaixo continuam funcionando normalmente.
+          </p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-cloud-open-sync">Abrir Conta e sincronização</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const target = snap.selectedTarget;
+    const targetState = target?.state || null;
+    const statusLabel = (s) => ({
+      pending: 'Aguardando',
+      sending: 'Enviando',
+      executed: 'Executado',
+      awaiting_interaction: 'Aguardando áudio',
+      rejected: 'Recusado',
+      expired: 'Expirado',
+      failed: 'Falhou',
+    }[s] || s);
+
+    return `
+      <div class="connect-card" style="border-color:var(--line-strong)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div>
+            <h3>Ouvira Connect remoto pela conta · ${escapeHtml(syncSnap.activeProfile.name)}</h3>
+            <p class="sync-note">
+              Ativação voluntária em 1º plano (pausa automaticamente ao ocultar a aba). Presença expira em 45 s; comandos são idempotentes e expiram em 30 s.
+            </p>
+          </div>
+          <span class="status-pill ${snap.hostEnabled ? 'ok' : ''}">
+            <span class="dot"></span>
+            <span>${snap.hostEnabled ? 'Aceitando comandos (1º plano)' : 'Recebimento desligado'}</span>
+          </span>
+        </div>
+
+        <div class="action-row">
+          <button type="button" class="btn ${snap.hostEnabled ? 'btn-danger' : 'btn-primary'} btn-sm" id="btn-cloud-toggle-host" ${this.cloudRemoteBusy ? 'disabled' : ''}>
+            ${snap.hostEnabled ? 'Desativar controle neste navegador' : 'Aceitar controle neste navegador'}
+          </button>
+          <button type="button" class="btn btn-sm" id="btn-cloud-refresh-devices" ${this.cloudRemoteBusy ? 'disabled' : ''}>
+            Atualizar aparelhos
+          </button>
+          ${snap.hostEnabled && snap.hostExpiresAt
+            ? `<span class="sync-note">Presença renovada até ${new Date(snap.hostExpiresAt).toLocaleTimeString('pt-BR')}</span>`
+            : ''}
+        </div>
+
+        ${snap.lastError ? `<div class="mono-box" style="color:var(--danger)">${escapeHtml(snap.lastError)}</div>` : ''}
+
+        <ul class="log-list">
+          ${snap.devices.length === 0
+            ? '<li class="log-item"><span style="color:var(--dim)">Clique em "Atualizar aparelhos" para ver os dispositivos do perfil.</span></li>'
+            : snap.devices.map((d) => {
+                const isSelected = d.id === snap.selectedTargetId;
+                const stateLine = d.online && d.state
+                  ? `${d.state.title || 'Sem faixa ativa'}${d.state.artist ? ` · ${d.state.artist}` : ''} (${d.state.playing ? 'Tocando' : 'Pausado'} · Vol ${d.state.volumePct}%)`
+                  : (d.revoked ? 'Vínculo revogado' : 'Offline ou recebimento desativado');
+                return `
+                  <li class="log-item" style="align-items:center">
+                    <div style="min-width:0;flex:1">
+                      <strong>${escapeHtml(d.label)}</strong>
+                      ${d.platform ? ` <span class="sync-tag">${escapeHtml(d.platform)}</span>` : ''}
+                      ${d.self ? ' <span class="sync-tag ok">Este navegador</span>' : ''}
+                      ${d.online ? ' <span class="sync-tag ok">Online</span>' : (d.revoked ? ' <span class="sync-tag danger">Revogado</span>' : ' <span class="sync-tag">Offline</span>')}
+                      <br><span style="color:var(--dim)">${escapeHtml(stateLine)}</span>
+                    </div>
+                    <div class="action-row">
+                      ${!d.self && d.online && d.acceptCommands
+                        ? `<button type="button" class="btn btn-sm ${isSelected ? 'btn-primary' : ''}" data-cloud-select="${escapeHtml(d.id)}">${isSelected ? 'Controlando' : 'Controlar'}</button>`
+                        : ''}
+                      ${!d.revoked
+                        ? `<button type="button" class="btn btn-sm btn-danger" data-cloud-revoke="${escapeHtml(d.id)}" ${this.cloudRemoteBusy ? 'disabled' : ''}>Revogar</button>`
+                        : ''}
+                    </div>
+                  </li>
+                `;
+              }).join('')}
+        </ul>
+
+        ${target ? `
+          <div class="pair-box" style="flex-direction:column;align-items:stretch;gap:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <div>
+                <strong style="color:var(--primary)">Controlando: ${escapeHtml(target.label)} (${escapeHtml(target.platform || 'remoto')})</strong>
+                <div style="font-size:12.5px;color:var(--dim)">
+                  ${target.online && targetState
+                    ? `${escapeHtml(targetState.title || 'Fila vazia')}${targetState.artist ? ` · ${escapeHtml(targetState.artist)}` : ''} · ${millisText(targetState.positionMs)} / ${millisText(targetState.durationMs)}`
+                    : 'Aparelho ficou offline ou desativou o controle remoto.'}
+                </div>
+              </div>
+              <button type="button" class="btn btn-sm" id="btn-cloud-close-target">Fechar controle</button>
+            </div>
+
+            ${targetState?.playbackStatus === 'awaiting_interaction'
+              ? '<div class="mono-box" style="color:var(--warn)">O aparelho de destino aguarda interação para liberar o áudio.</div>'
+              : ''}
+
+            <div class="action-row">
+              <button type="button" class="btn btn-sm" data-cloud-cmd="previous" ${target.online ? '' : 'disabled'}>⏮ Anterior</button>
+              <button type="button" class="btn btn-sm btn-primary" data-cloud-cmd="toggle" ${target.online ? '' : 'disabled'}>
+                ${targetState?.playing ? '⏸ Pausar' : '▶ Tocar'}
+              </button>
+              <button type="button" class="btn btn-sm" data-cloud-cmd="next" ${target.online ? '' : 'disabled'}>⏭ Próxima</button>
+              <button type="button" class="btn btn-sm" id="btn-cloud-shuffle" ${target.online ? '' : 'disabled'}>
+                Aleatório: ${targetState?.shuffle ? 'Ligado' : 'Desligado'}
+              </button>
+              <button type="button" class="btn btn-sm" id="btn-cloud-repeat" ${target.online ? '' : 'disabled'}>
+                ${escapeHtml(this._repeatLabel(targetState?.repeat ?? 0))}
+              </button>
+            </div>
+
+            ${target.online && targetState ? `
+              <div class="field-row" style="align-items:center">
+                <label style="font-size:12px;color:var(--dim);display:flex;align-items:center;gap:8px;flex:1">
+                  <span>Volume</span>
+                  <input id="cloud-vol-slider" class="range-slider" type="range" min="0" max="100" value="${targetState.volumePct ?? 85}">
+                  <span style="min-width:34px;text-align:right">${targetState.volumePct ?? 85}%</span>
+                </label>
+                ${targetState.durationMs > 0 ? `
+                  <label style="font-size:12px;color:var(--dim);display:flex;align-items:center;gap:8px;flex:1">
+                    <span>Posição</span>
+                    <input id="cloud-seek-slider" class="range-slider" type="range" min="0" max="1000" value="${Math.min(1000, Math.round((targetState.positionMs / targetState.durationMs) * 1000))}">
+                    <span>${millisText(targetState.positionMs)}</span>
+                  </label>
+                ` : ''}
+              </div>
+            ` : ''}
+
+            ${snap.sentCommands.length > 0 ? `
+              <ul class="log-list" style="max-height:140px">
+                ${snap.sentCommands.slice(0, 6).map((c) => `
+                  <li class="log-item" style="align-items:center">
+                    <span>
+                      <strong>${escapeHtml(c.type)}</strong>${c.deduplicated ? ' <span class="sync-tag">idempotente</span>' : ''}<br>
+                      <small style="color:var(--dim)">${escapeHtml(c.id.slice(0, 8))}… · ${escapeHtml(c.message)}</small>
+                    </span>
+                    <div class="action-row">
+                      ${c.retryable ? `<button type="button" class="btn btn-sm" data-cloud-retry="${escapeHtml(c.id)}">Reenviar</button>` : ''}
+                      <span style="color:var(--primary);font-weight:750">${escapeHtml(statusLabel(c.status))}</span>
+                    </div>
+                  </li>
+                `).join('')}
+              </ul>
+            ` : ''}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  _bindCloudConnectEvents() {
+    document.getElementById('btn-cloud-open-sync')?.addEventListener('click', () => {
+      this.navigateTo('sync');
+    });
+
+    document.getElementById('btn-cloud-toggle-host')?.addEventListener('click', async () => {
+      if (this.cloudRemoteBusy) return;
+      this.cloudRemoteBusy = true;
+      this.renderView();
+      try {
+        const next = !this.cloudRemote.hostEnabled;
+        await this.cloudRemote.setHostEnabled(next);
+        await this.cloudRemote.refreshDevices().catch(() => {});
+        this.toast(next
+          ? 'Controle remoto pela conta ativado neste navegador (somente em 1º plano).'
+          : 'Controle remoto pela conta desativado.');
+      } catch (err) {
+        this.toast(redactSecrets(err?.message || 'Não foi possível alterar o controle remoto.'));
+      } finally {
+        this.cloudRemoteBusy = false;
+        if (this.activeView === 'connect') this.renderView();
+      }
+    });
+
+    document.getElementById('btn-cloud-refresh-devices')?.addEventListener('click', async () => {
+      if (this.cloudRemoteBusy) return;
+      this.cloudRemoteBusy = true;
+      this.renderView();
+      try {
+        const res = await this.cloudRemote.refreshDevices();
+        this.toast(`${res.devices.length} aparelho(s) verificado(s).`);
+      } catch (err) {
+        this.toast(redactSecrets(err?.message || 'Erro ao atualizar aparelhos.'));
+      } finally {
+        this.cloudRemoteBusy = false;
+        if (this.activeView === 'connect') this.renderView();
+      }
+    });
+
+    this.el.viewContent.querySelectorAll('[data-cloud-select]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cloudRemote.selectTarget(btn.dataset.cloudSelect);
+        this.cloudRemote.startControllerPolling();
+      });
+    });
+
+    document.getElementById('btn-cloud-close-target')?.addEventListener('click', () => {
+      this.cloudRemote.selectTarget(null);
+      this.cloudRemote.stopControllerPolling();
+    });
+
+    this.el.viewContent.querySelectorAll('[data-cloud-revoke]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.cloudRevoke;
+        const dev = this.cloudRemote.devices.find((d) => d.id === id);
+        const ok = window.confirm(`Revogar "${dev?.label || 'este aparelho'}"? A presença e os comandos pendentes serão encerrados imediatamente.`);
+        if (!ok) return;
+        this.cloudRemoteBusy = true;
+        this.renderView();
+        try {
+          const res = await this.cloudRemote.revokeDevice(id);
+          this.toast(res.selfRevoked
+            ? 'Este navegador foi revogado.'
+            : 'Aparelho revogado com sucesso.');
+        } catch (err) {
+          this.toast(redactSecrets(err?.message || 'Erro ao revogar aparelho.'));
+        } finally {
+          this.cloudRemoteBusy = false;
+          if (this.activeView === 'connect') this.renderView();
+        }
+      });
+    });
+
+    const dispatchCloud = async (type, payload = {}) => {
+      const target = this.cloudRemote.selectedTarget;
+      if (!target) return;
+      try {
+        const res = await this.cloudRemote.sendCommand(target.id, type, payload);
+        if (res.command?.id) {
+          setTimeout(() => {
+            if (this.activeView === 'connect' && this.cloudRemote.isLinked) {
+              this.cloudRemote.checkCommandStatus(res.command.id).catch(() => {});
+              this.cloudRemote.refreshDevices().catch(() => {});
+            }
+          }, 900);
+        }
+      } catch (err) {
+        this.toast(redactSecrets(err?.message || 'Comando remoto recusado.'));
+      }
+    };
+
+    this.el.viewContent.querySelectorAll('[data-cloud-cmd]').forEach((btn) => {
+      btn.addEventListener('click', () => dispatchCloud(btn.dataset.cloudCmd));
+    });
+
+    document.getElementById('btn-cloud-shuffle')?.addEventListener('click', () => {
+      const cur = Boolean(this.cloudRemote.selectedTarget?.state?.shuffle);
+      dispatchCloud('set_shuffle', { enabled: !cur });
+    });
+
+    document.getElementById('btn-cloud-repeat')?.addEventListener('click', () => {
+      const cur = this.cloudRemote.selectedTarget?.state?.repeat ?? 0;
+      const next = cur === 0 ? 2 : cur === 2 ? 1 : 0;
+      dispatchCloud('set_repeat', { mode: next });
+    });
+
+    document.getElementById('cloud-vol-slider')?.addEventListener('change', (e) => {
+      dispatchCloud('set_volume', { volumePct: Number(e.target.value) });
+    });
+
+    document.getElementById('cloud-seek-slider')?.addEventListener('change', (e) => {
+      const dur = this.cloudRemote.selectedTarget?.state?.durationMs || 0;
+      const pos = Math.round((Number(e.target.value) / 1000) * dur);
+      dispatchCloud('seek', { positionMs: pos });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-cloud-retry]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await this.cloudRemote.retrySentCommand(btn.dataset.cloudRetry);
+          this.toast('Comando reenviado com o mesmo identificador idempotente.');
+        } catch (err) {
+          this.toast(redactSecrets(err?.message || 'Falha ao reenviar comando.'));
+        }
+      });
+    });
+  }
+
+  navigateTo(view) {
+    const prev = this.activeView;
+    this.activeView = view;
+    this.selectedGroup = null;
+    if (prev === 'connect' && view !== 'connect') {
+      this.cloudRemote.stopControllerPolling();
+    }
+    document.querySelectorAll('[data-nav]').forEach((b) => {
+      b.setAttribute('aria-current', b.dataset.nav === view ? 'page' : 'false');
+    });
+    this.renderView();
+    if (view === 'connect' && this.syncClient.isLinked) {
+      this.cloudRemote.refreshDevices().catch(() => {});
+      if (this.cloudRemote.selectedTargetId) {
+        this.cloudRemote.startControllerPolling();
+      }
+    }
+  }
+
+  // ===== Conta Supabase e Sincronização de Filas (Ouvira 0.2.5 · docs/sync-v1.md) =====
+
+  async initSync() {
+    const config = await loadTrustedSyncConfig({ url: '/sync-config.json' });
+    this.syncClient.setConfig(config);
+
+    // Conclui callback PKCE se a URL atual trouxe ?code=... ou erro/token
+    const callbackResult = await this.syncClient.completeOAuthPkceCallback(window.location.href);
+    if (callbackResult.handled) {
+      if (callbackResult.ok) {
+        this.toast('Sessão Ouvira conectada com PKCE.');
+        this.navigateTo('sync');
+      } else {
+        this.toast(callbackResult.error || 'Não foi possível concluir o login PKCE.');
+      }
+    }
+
+    if (this.syncClient.isAuthenticated) {
+      try {
+        await this.syncClient.listProfiles();
+        if (this.syncClient.getPublicSnapshot().activeProfile?.id) {
+          await this.syncClient.listDevices();
+        }
+      } catch {
+        // Permanece funcional mesmo offline
+      }
+    }
+    this.syncListeningScope();
+    this.updateBadges();
+    if (this.activeView === 'sync' || this.activeView === 'listening' || this.activeView === 'integrations') {
+      this.renderView();
+    }
+  }
+
+  handleSyncStateChange() {
+    if (!this.syncClient.isLinked) {
+      this.cloudRemote.stopAll();
+      this.shareDraft = null;
+      this.sharePreviewResolutions = {};
+    }
+    this.groupShare.syncWithAccountState();
+    this.syncListeningScope();
+    this.updateBadges();
+    if (
+      this.activeView === 'sync'
+      || this.activeView === 'connect'
+      || this.activeView === 'groups'
+      || this.activeView === 'listening'
+      || this.activeView === 'integrations'
+    ) {
+      this.renderView();
+    }
+  }
+
+  handleGroupShareChange() {
+    this.updateBadges();
+    if (this.activeView === 'groups') {
+      this.renderView();
+    }
+  }
+
+  _repeatLabel(code) {
+    const mode = repeatFromMedia3(code);
+    if (mode === 'one') return 'Repetir 1 faixa';
+    if (mode === 'all') return 'Repetir fila';
+    return 'Repetição desligada';
+  }
+
+  _keyKindLabel(kind) {
+    if (kind === 'anon_jwt') return 'JWT público (anon)';
+    if (kind === 'publishable') return 'Chave publishable';
+    if (kind === 'jwt') return 'JWT público';
+    return 'Chave pública';
+  }
+
+  _buildSyncDiagnosticCardHtml(snap) {
+    const diag = snap.diagnostic;
+    const pillClass = !diag ? '' : (diag.ok ? 'ok' : 'danger');
+    const pillText = !diag
+      ? 'Não verificado'
+      : (diag.ok ? `Servidor acessível (${diag.latencyMs} ms)` : 'Falha no diagnóstico');
+
+    let detailHtml = '';
+    if (diag && diag.ok && diag.settings) {
+      const checkedTime = new Date(diag.checkedAt).toLocaleTimeString('pt-BR');
+      const googleState = diag.settings.external.google
+        ? (snap.providers.google ? 'Habilitado' : 'Bloqueado na config local')
+        : 'Desativado no servidor';
+      const azureState = diag.settings.external.azure
+        ? (snap.providers.azure ? 'Habilitado' : 'Bloqueado na config local')
+        : 'Desativado no servidor';
+
+      detailHtml = `
+        <div class="sync-stack" style="gap:8px">
+          <div class="action-row">
+            <span class="sync-tag ok">HTTP ${diag.httpStatus} · ${checkedTime}</span>
+            <span class="sync-tag">${escapeHtml(this._keyKindLabel(diag.keyKind))}</span>
+            ${diag.keyExpired ? '<span class="sync-tag danger">Chave anon JWT expirada</span>' : ''}
+            <span class="sync-tag ${diag.settings.signupAllowed ? 'ok' : ''}">
+              ${diag.settings.signupAllowed ? 'Cadastro liberado' : 'Cadastro desativado (somente convidados)'}
+            </span>
+          </div>
+          <p class="sync-note">
+            Provedores: E-mail (${diag.settings.external.email ? 'ativo' : 'desativado'}) · Google (${escapeHtml(googleState)}) · Microsoft (${escapeHtml(azureState)}).
+          </p>
+        </div>
+      `;
+    } else if (diag && !diag.ok) {
+      const checkedTime = new Date(diag.checkedAt).toLocaleTimeString('pt-BR');
+      const statusSuffix = diag.httpStatus ? `HTTP ${diag.httpStatus} · ` : '';
+      detailHtml = `
+        <div class="mono-box" style="color:var(--danger)">
+          ${escapeHtml(statusSuffix)}${escapeHtml(diag.error || 'Falha ao consultar /auth/v1/settings.')} (${diag.latencyMs} ms · ${checkedTime})
+        </div>
+      `;
+    }
+
+    return `
+      <div class="connect-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3>Diagnóstico do servidor</h3>
+          <span class="status-pill ${pillClass}"><span class="dot"></span><span>${escapeHtml(pillText)}</span></span>
+        </div>
+        <p class="sync-note">
+          Consulta manual via <code>GET /auth/v1/settings</code> com chave pública (<code>apikey</code>), sem redirecionamentos e com limite de tempo. Nenhuma chamada é feita automaticamente.
+        </p>
+        <div class="action-row">
+          <button type="button" class="btn btn-sm" id="btn-sync-diagnose" ${this.syncBusy ? 'disabled' : ''}>
+            Verificar servidor
+          </button>
+        </div>
+        ${detailHtml}
+      </div>
+    `;
+  }
+
+  async _runManualDiagnostic() {
+    await this._runSyncAction(async () => {
+      const res = await this.syncClient.diagnoseServer();
+      if (res.ok) {
+        const signupText = res.settings?.signupAllowed ? 'cadastro liberado' : 'somente convidados';
+        this.toast(`Servidor verificado (HTTP ${res.httpStatus}, ${res.latencyMs} ms · ${signupText}).`);
+      } else {
+        this.toast(res.error || 'Falha no diagnóstico do servidor.');
+      }
+    });
+  }
+
+  renderSyncView() {
+    const snap = this.syncClient.getPublicSnapshot();
+    this.el.viewTitle.textContent = 'Conta e sincronização';
+    this.el.viewMeta.textContent = snap.linked
+      ? `Perfil "${snap.activeProfile.name}" · Cursor ${snap.cursor} · Filas pessoais (piloto 0.2.6)`
+      : 'Modo visitante 100% offline ou conta Supabase privada opcional (independente do Google Drive)';
+
+    if (!snap.configured) {
+      this.el.viewContent.innerHTML = `
+        <div class="sync-stack">
+          <div class="connect-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3>Modo visitante</h3>
+              <span class="status-pill"><span class="dot"></span><span>Sincronização desativada</span></span>
+            </div>
+            <p class="sync-note">
+              A Conta Ouvira está indisponível nesta instalação. Nenhuma conexão com Supabase é realizada no modo visitante.
+            </p>
+            ${snap.configError ? `<div class="mono-box" style="color:var(--danger)">${escapeHtml(snap.configError)}</div>` : ''}
+            <p class="sync-note">
+              Você pode ouvir suas músicas, montar filas e controlar a reprodução pelo Ouvira Connect local sem entrar em uma conta.
+            </p>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (!snap.authenticated) {
+      const {
+        canSignInEmail,
+        canSignUp,
+        canGoogle,
+        canMicrosoft,
+        serverChecked,
+      } = snap.capabilities;
+
+      const oauthCardHtml = (canGoogle || canMicrosoft) ? `
+        <div class="connect-card">
+          <h3>Entrar com provedor (PKCE)</h3>
+          <p class="sync-note">
+            Provedores externos confirmados no servidor e permitidos pela configuração local. Autenticação segura com PKCE (S256).
+          </p>
+          <div class="action-row">
+            ${canGoogle ? `<button type="button" class="btn btn-primary" data-sync-oauth="google" ${this.syncBusy ? 'disabled' : ''}>Entrar com Google</button>` : ''}
+            ${canMicrosoft ? `<button type="button" class="btn" data-sync-oauth="azure" ${this.syncBusy ? 'disabled' : ''}>Entrar com Microsoft</button>` : ''}
+          </div>
+        </div>
+      ` : '';
+
+      this.el.viewContent.innerHTML = `
+        <div class="sync-stack">
+          <div class="connect-grid">
+            <div class="connect-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <h3>Entrar na conta Ouvira</h3>
+                <span class="status-pill"><span class="dot"></span><span>Modo visitante</span></span>
+              </div>
+              <p class="sync-note">
+                Login de convidado: entre com e-mail e senha já cadastrados no servidor privado. A conta é opcional e independente do Google Drive.
+              </p>
+              ${canSignInEmail ? `
+                <form id="sync-email-form" class="sync-stack" style="gap:10px" autocomplete="off">
+                  <input id="sync-email" class="text-input" type="email" autocomplete="username" placeholder="E-mail de convidado" value="${escapeHtml(this.syncEmailDraft)}" required>
+                  <input id="sync-password" class="text-input" type="password" autocomplete="current-password" placeholder="Senha cadastrada" required>
+                  <div class="action-row">
+                    <button type="submit" class="btn btn-primary" id="btn-sync-signin" ${this.syncBusy ? 'disabled' : ''}>Entrar com e-mail</button>
+                    ${canSignUp ? `<button type="button" class="btn" id="btn-sync-signup" ${this.syncBusy ? 'disabled' : ''}>Criar conta</button>` : ''}
+                  </div>
+                </form>
+                ${!canSignUp ? `
+                  <p class="sync-note">
+                    ${serverChecked
+                      ? 'Cadastro público desativado neste servidor (somente contas convidadas).'
+                      : 'Cadastro e provedores externos só aparecem após o diagnóstico manual confirmar liberação no servidor.'}
+                  </p>
+                ` : ''}
+              ` : '<p class="sync-note">Login por e-mail desativado no servidor ou na configuração local.</p>'}
+            </div>
+
+            ${this._buildSyncDiagnosticCardHtml(snap)}
+          </div>
+
+          ${oauthCardHtml}
+        </div>
+      `;
+
+      document.getElementById('sync-email')?.addEventListener('input', (e) => {
+        this.syncEmailDraft = e.target.value;
+      });
+
+      document.getElementById('sync-email-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('sync-email')?.value || '';
+        const password = document.getElementById('sync-password')?.value || '';
+        this.syncEmailDraft = email;
+        await this._runSyncAction(async () => {
+          await this.syncClient.signInWithPassword(email, password);
+          this.syncEmailDraft = '';
+          try {
+            const profRes = await this.syncClient.listProfiles();
+            this.toast(`Sessão iniciada (${profRes.profiles.length} perfil(is) disponível(is)).`);
+          } catch (profErr) {
+            this.toast(`Sessão iniciada. Perfis indisponíveis no momento: ${redactSecrets(profErr?.message || 'erro')}`);
+          }
+        });
+      });
+
+      document.getElementById('btn-sync-signup')?.addEventListener('click', async () => {
+        const email = document.getElementById('sync-email')?.value || '';
+        const password = document.getElementById('sync-password')?.value || '';
+        this.syncEmailDraft = email;
+        await this._runSyncAction(async () => {
+          const res = await this.syncClient.signUpWithPassword(email, password);
+          if (res.needsConfirmation) {
+            this.toast(res.message);
+          } else {
+            this.syncEmailDraft = '';
+            await this.syncClient.listProfiles().catch(() => {});
+            this.toast('Conta criada e conectada.');
+          }
+        });
+      });
+
+      document.getElementById('btn-sync-diagnose')?.addEventListener('click', () => {
+        this._runManualDiagnostic();
+      });
+
+      this.el.viewContent.querySelectorAll('[data-sync-oauth]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const provider = btn.dataset.syncOauth;
+          await this._runSyncAction(async () => {
+            const { authorizeUrl } = await this.syncClient.beginOAuthPkce(provider);
+            window.location.assign(authorizeUrl);
+          });
+        });
+      });
+      return;
+    }
+
+    // Autenticado: mostra perfil, dispositivos revogáveis, push explícito, falhas, conflitos, pull e pré-visualização confirmada.
+    const selectedProfile = this.syncSelectedProfileId || snap.activeProfile?.id || (snap.profiles[0]?.id || '');
+    const activeDocs = snap.documents;
+    const previewDoc = this.syncRecoveryPreview
+      ? snap.allDocumentsById[this.syncRecoveryPreview.docId]
+      : null;
+    const previewPlan = previewDoc && !previewDoc.deleted
+      ? planQueueRecovery(previewDoc, this.library, { resolutions: this.syncRecoveryPreview.resolutions })
+      : null;
+
+    const previewHtml = previewPlan ? this._buildRecoveryPreviewHtml(previewPlan) : '';
+    const sessionExpiryNote = snap.sessionExpiresAt
+      ? ` · Sessão válida até ${new Date(snap.sessionExpiresAt).toLocaleTimeString('pt-BR')}`
+      : '';
+    const diagLine = snap.diagnostic
+      ? (snap.diagnostic.ok
+        ? `Diagnóstico: HTTP ${snap.diagnostic.httpStatus} (${snap.diagnostic.latencyMs} ms · ${snap.diagnostic.settings?.signupAllowed ? 'cadastro liberado' : 'somente convidados'}).`
+        : `Diagnóstico: ${snap.diagnostic.error}`)
+      : '';
+
+    this.el.viewContent.innerHTML = `
+      <div class="sync-stack">
+        <div class="connect-grid">
+          <!-- Cartão 1: Conta e Perfil Pessoal -->
+          <div class="connect-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3>1. Conta e perfil pessoal</h3>
+              <span class="status-pill ${snap.linked ? 'ok' : 'warn'}">
+                <span class="dot"></span>
+                <span>${snap.linked ? `Vinculado · ${escapeHtml(snap.activeProfile.name)}` : 'Aguardando vínculo'}</span>
+              </span>
+            </div>
+            <p class="sync-note">
+              Conta conectada: <strong>${escapeHtml(snap.user?.email || 'Conta autenticada')}</strong> · Independente do Google Drive${escapeHtml(sessionExpiryNote)}.
+            </p>
+            ${diagLine ? `<p class="sync-note">${escapeHtml(diagLine)}</p>` : ''}
+            <div class="action-row">
+              <button type="button" class="btn btn-sm" id="btn-sync-refresh-profiles" ${this.syncBusy ? 'disabled' : ''}>Atualizar perfis</button>
+              <button type="button" class="btn btn-sm" id="btn-sync-verify-session" ${this.syncBusy ? 'disabled' : ''}>Validar sessão</button>
+              <button type="button" class="btn btn-sm" id="btn-sync-diagnose" ${this.syncBusy ? 'disabled' : ''}>Verificar servidor</button>
+              <button type="button" class="btn btn-sm btn-danger" id="btn-sync-logout" ${this.syncBusy ? 'disabled' : ''}>Sair da conta (modo visitante)</button>
+            </div>
+
+            <div class="field-row">
+              <select id="sync-profile-select" class="select-input" aria-label="Escolher perfil pessoal">
+                <option value="">Criar novo perfil pessoal…</option>
+                ${snap.profiles.map((p) => `
+                  <option value="${escapeHtml(p.id)}" ${p.id === selectedProfile ? 'selected' : ''}>${escapeHtml(p.name)}</option>
+                `).join('')}
+              </select>
+              <input id="sync-new-profile-name" class="text-input" type="text" maxlength="64"
+                     placeholder="Nome do novo perfil (ex.: Principal)"
+                     value="${selectedProfile ? '' : 'Principal'}"
+                     ${selectedProfile ? 'disabled' : ''}>
+            </div>
+
+            <div class="field-row">
+              <input id="sync-device-label" class="text-input" type="text" maxlength="64"
+                     placeholder="Rótulo deste navegador"
+                     value="${escapeHtml(snap.activeDeviceLabel || this.prefs.deviceName || 'Ouvira Web')}">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-sync-register" ${this.syncBusy ? 'disabled' : ''}>
+                ${snap.linked ? 'Novo vínculo / trocar perfil' : 'Vincular este navegador'}
+              </button>
+            </div>
+            <p class="sync-note">
+              Cada vínculo gera um UUID próprio de dispositivo. Dispositivos revogados nunca são reativados.
+            </p>
+          </div>
+
+          <!-- Cartão 2: Dispositivos vinculados -->
+          <div class="connect-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3>2. Dispositivos vinculados</h3>
+              <button type="button" class="btn btn-sm" id="btn-sync-refresh-devices" ${(!snap.activeProfile || this.syncBusy) ? 'disabled' : ''}>Atualizar lista</button>
+            </div>
+            <p class="sync-note">
+              ${snap.activeDeviceId
+                ? `Este navegador: <code>${escapeHtml(snap.activeDeviceId.slice(0, 8))}…</code>`
+                : 'Este navegador não possui vínculo ativo no momento.'}
+            </p>
+            <ul class="log-list">
+              ${snap.devices.length === 0
+                ? '<li class="log-item"><span style="color:var(--dim)">Nenhum dispositivo carregado para este perfil.</span></li>'
+                : snap.devices.map((d) => {
+                    const isSelf = snap.activeDeviceId && d.id.toLowerCase() === snap.activeDeviceId.toLowerCase();
+                    return `
+                      <li class="log-item" style="align-items:center">
+                        <div>
+                          <strong>${escapeHtml(d.label)}</strong>${isSelf ? ' <span class="sync-tag ok">Este navegador</span>' : ''}<br>
+                          <span style="color:var(--dim)">${escapeHtml(d.id.slice(0, 8))}… · ${d.revoked ? 'Revogado' : 'Ativo'}</span>
+                        </div>
+                        ${d.revoked
+                          ? '<span class="sync-tag danger">Revogado</span>'
+                          : `<button type="button" class="btn btn-sm btn-danger" data-sync-revoke="${escapeHtml(d.id)}" ${this.syncBusy ? 'disabled' : ''}>Revogar</button>`}
+                      </li>
+                    `;
+                  }).join('')}
+            </ul>
+          </div>
+        </div>
+
+        ${snap.linked ? `
+          <div class="connect-grid">
+            <!-- Cartão 3: Envio explícito, reenvio seguro e conflitos -->
+            <div class="connect-card">
+              <h3>3. Enviar fila atual (explícito)</h3>
+              <p class="sync-note">
+                Envia somente metadados permitidos (título, artista, álbum, duração, ordem, repetições, posição, aleatório e repetição). Nunca envia caminhos locais, e-mails, URIs, tokens ou mídia.
+              </p>
+              <div class="field-row">
+                <input id="sync-queue-name" class="text-input" type="text" maxlength="80"
+                       value="${escapeHtml(this.syncQueueNameDraft)}" placeholder="Nome da fila (1 a 80 caracteres)">
+                <select id="sync-push-target" class="select-input" aria-label="Destino na nuvem">
+                  <option value="">Criar nova fila sincronizada</option>
+                  ${activeDocs.map((doc) => `
+                    <option value="${escapeHtml(doc.id)}" ${doc.id === this.syncPushTargetDocId ? 'selected' : ''}>
+                      Atualizar "${escapeHtml(doc.body.name)}" (v${doc.version})
+                    </option>
+                  `).join('')}
+                </select>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn-primary" id="btn-sync-push" ${(!this.queue.queue.length || this.syncBusy) ? 'disabled' : ''}>
+                  Enviar fila atual (${this.queue.queue.length} ${this.queue.queue.length === 1 ? 'faixa' : 'faixas'})
+                </button>
+              </div>
+
+              ${snap.outbox.length > 0 ? `
+                <div class="pair-box" style="flex-direction:column;align-items:stretch;gap:8px">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                    <strong>Reenvio seguro de falhas (${snap.outbox.length})</strong>
+                    <button type="button" class="btn btn-sm btn-primary" id="btn-sync-retry-all" ${this.syncBusy ? 'disabled' : ''}>Reenviar todas</button>
+                  </div>
+                  <p class="sync-note">Cada reenvio preserva exatamente o mesmo identificador de operação (p_op) e conteúdo.</p>
+                  <ul class="log-list">
+                    ${snap.outbox.map((op) => `
+                      <li class="log-item" style="align-items:center">
+                        <div>
+                          <strong>${escapeHtml(op.name)}</strong> (${op.itemCount} itens · tentativas: ${op.attempts})<br>
+                          <span style="color:var(--warn)">${escapeHtml(op.lastError || 'Aguardando reenvio')}</span>
+                        </div>
+                        <div class="action-row">
+                          <button type="button" class="btn btn-sm btn-primary" data-sync-retry="${escapeHtml(op.opId)}" ${this.syncBusy ? 'disabled' : ''}>Reenviar</button>
+                          <button type="button" class="btn btn-sm btn-danger" data-sync-discard="${escapeHtml(op.opId)}" ${this.syncBusy ? 'disabled' : ''}>Descartar</button>
+                        </div>
+                      </li>
+                    `).join('')}
+                  </ul>
+                </div>
+              ` : ''}
+
+              ${snap.conflicts.length > 0 ? `
+                <div class="pair-box" style="flex-direction:column;align-items:stretch;gap:8px;border-color:var(--warn)">
+                  <strong style="color:var(--warn)">Conflitos detectados (${snap.conflicts.length})</strong>
+                  <p class="sync-note">Um conflito nunca substitui sua fila local automaticamente. Escolha como resolver:</p>
+                  <ul class="log-list">
+                    ${snap.conflicts.map((c) => `
+                      <li class="log-item" style="flex-direction:column;gap:8px">
+                        <div>
+                          <strong>${escapeHtml(c.localName)}</strong> · Remota: ${
+                            c.remoteDocument && !c.remoteDocument.deleted
+                              ? `"${escapeHtml(c.remoteDocument.body.name)}" (v${c.remoteDocument.version}, ${c.remoteDocument.body.items.length} itens)`
+                              : (c.remoteDocument?.deleted ? `removida na nuvem (v${c.remoteDocument.version})` : 'inexistente na nuvem')
+                          }
+                        </div>
+                        <div class="action-row">
+                          <button type="button" class="btn btn-sm btn-primary" data-conflict-keep="${escapeHtml(c.docId)}" ${this.syncBusy ? 'disabled' : ''}>Manter minha fila e reenviar</button>
+                          <button type="button" class="btn btn-sm" data-conflict-remote="${escapeHtml(c.docId)}" ${this.syncBusy ? 'disabled' : ''}>Descartar envio e revisar remota</button>
+                        </div>
+                      </li>
+                    `).join('')}
+                  </ul>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- Cartão 4: Pull e Filas Sincronizadas -->
+            <div class="connect-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <h3>4. Filas na nuvem (Pull)</h3>
+                <span class="status-pill ok"><span class="dot"></span><span>Cursor ${snap.cursor}</span></span>
+              </div>
+              <p class="sync-note">
+                O cursor avança apenas no Pull (nunca no Push). Aplicar uma fila remota exige correspondência local e confirmação explícita.
+              </p>
+              <div class="action-row">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-sync-pull" ${this.syncBusy ? 'disabled' : ''}>Buscar atualizações (Pull)</button>
+                ${snap.lastPullAt ? `<span class="sync-note">Último pull: ${new Date(snap.lastPullAt).toLocaleTimeString('pt-BR')}</span>` : ''}
+              </div>
+
+              <ul class="log-list" style="max-height:260px">
+                ${activeDocs.length === 0
+                  ? '<li class="log-item"><span style="color:var(--dim)">Nenhuma fila sincronizada baixada ainda. Clique em "Buscar atualizações (Pull)".</span></li>'
+                  : activeDocs.map((doc) => `
+                      <li class="log-item" style="align-items:center">
+                        <div>
+                          <strong>${escapeHtml(doc.body.name)}</strong><br>
+                          <span style="color:var(--dim)">
+                            ${doc.body.items.length} ocorrências · v${doc.version} · seq ${doc.seq} · ${escapeHtml(this._repeatLabel(doc.body.repeat))}${doc.body.shuffle ? ' · Aleatório' : ''}
+                          </span>
+                        </div>
+                        <div class="action-row">
+                          <button type="button" class="btn btn-sm btn-primary" data-sync-preview="${escapeHtml(doc.id)}" ${this.syncBusy ? 'disabled' : ''}>Pré-visualizar</button>
+                          <button type="button" class="btn btn-sm btn-danger" data-sync-delete="${escapeHtml(doc.id)}" ${this.syncBusy ? 'disabled' : ''}>Excluir</button>
+                        </div>
+                      </li>
+                    `).join('')}
+              </ul>
+            </div>
+          </div>
+        ` : ''}
+
+        ${previewHtml}
+      </div>
+    `;
+
+    this._bindSyncAuthenticatedEvents(snap, previewPlan);
+  }
+
+  _buildRecoveryPreviewHtml(plan) {
+    return `
+      <div class="connect-card" style="border-color:var(--line-strong)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <h3>Pré-visualização de recuperação: "${escapeHtml(plan.name)}"</h3>
+            <p class="sync-note">
+              ${plan.matchedCount} encontrada(s) · ${plan.ambiguousCount} dúvida(s) · ${plan.missingCount} indisponível(is) · Posição inicial: #${plan.body.current + 1} (${millisText(plan.body.positionMs)})
+            </p>
+          </div>
+          <span class="status-pill ${plan.canApply ? 'ok' : 'warn'}">
+            <span class="dot"></span>
+            <span>${plan.canApply ? 'Pronta para confirmar' : 'Fila atual protegida'}</span>
+          </span>
+        </div>
+
+        ${!plan.canApply ? `
+          <div class="banner warn">
+            <div>
+              <strong>Substituição bloqueada por segurança</strong>
+              <span>Há faixas indisponíveis ou com dúvida na biblioteca local. O Ouvira não substitui faixas indisponíveis nem apaga a fila atual sem correspondência completa.</span>
+            </div>
+          </div>
+        ` : `
+          <p class="sync-note">
+            Todas as ocorrências (incluindo repetições) foram correspondidas na sua biblioteca local. Antes de aplicar, sua fila atual será salva nas sessões anteriores.
+          </p>
+        `}
+
+        <ul class="sync-match-list">
+          ${plan.entries.map((entry) => {
+            const isCurrent = entry.index === plan.body.current;
+            const statusTag = entry.status === 'matched'
+              ? '<span class="sync-tag ok">Encontrada</span>'
+              : entry.status === 'ambiguous'
+                ? '<span class="sync-tag warn">Dúvida</span>'
+                : '<span class="sync-tag danger">Indisponível</span>';
+            const resolverHtml = entry.status === 'ambiguous'
+              ? `
+                <select class="select-input" style="max-width:260px;min-height:34px;font-size:12px" data-resolve-occ="${escapeHtml(entry.remoteItemId)}">
+                  <option value="">Escolher faixa local…</option>
+                  ${entry.candidates.map((cand) => `
+                    <option value="${escapeHtml(cand.recordingId)}">
+                      ${escapeHtml(cand.title)} — ${escapeHtml(cand.artist)} (${millisText(cand.durationMs)})
+                    </option>
+                  `).join('')}
+                </select>
+              `
+              : '';
+
+            return `
+              <li class="sync-match-row ${isCurrent ? 'is-current' : ''}">
+                <div style="min-width:0;flex:1">
+                  <div>
+                    <strong>#${entry.index + 1} ${escapeHtml(entry.remoteItem.title)}</strong>
+                    ${isCurrent ? ' <span class="sync-tag">Faixa atual</span>' : ''}
+                  </div>
+                  <div style="font-size:12px;color:var(--dim)">
+                    Remota: ${escapeHtml(entry.remoteItem.artist || 'Sem artista')} · ${escapeHtml(entry.remoteItem.album || 'Sem álbum')} · ${millisText(entry.remoteItem.durationMs)}
+                  </div>
+                  <div style="font-size:12px;color:var(--dim)">
+                    ${entry.matchedTrack
+                      ? `Local: ${escapeHtml(entry.matchedTrack.title)} — ${escapeHtml(entry.matchedTrack.artist)}`
+                      : escapeHtml(entry.reason)}
+                  </div>
+                </div>
+                <div class="action-row">
+                  ${resolverHtml}
+                  ${statusTag}
+                </div>
+              </li>
+            `;
+          }).join('')}
+        </ul>
+
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-sync-confirm-apply" ${plan.canApply ? '' : 'disabled'}>
+            Confirmar e aplicar fila
+          </button>
+          <button type="button" class="btn" id="btn-sync-close-preview">Cancelar pré-visualização</button>
+        </div>
+      </div>
+    `;
+  }
+
+  _bindSyncAuthenticatedEvents(snap, previewPlan) {
+    document.getElementById('btn-sync-refresh-profiles')?.addEventListener('click', async () => {
+      await this._runSyncAction(async () => {
+        const res = await this.syncClient.listProfiles();
+        this.toast(`${res.profiles.length} perfil(is) carregado(s).`);
+      });
+    });
+
+    document.getElementById('btn-sync-verify-session')?.addEventListener('click', async () => {
+      await this._runSyncAction(async () => {
+        const res = await this.syncClient.fetchCurrentUser();
+        this.toast(`Sessão válida para ${res.user.email || 'a conta conectada'}.`);
+      });
+    });
+
+    document.getElementById('btn-sync-diagnose')?.addEventListener('click', () => {
+      this._runManualDiagnostic();
+    });
+
+    document.getElementById('btn-sync-logout')?.addEventListener('click', async () => {
+      await this._runSyncAction(async () => {
+        this.cloudRemote.stopAll();
+        this.groupShare.clearMemory();
+        this.shareDraft = null;
+        this.sharePreviewResolutions = {};
+        this.syncRecoveryPreview = null;
+        this.syncEmailDraft = '';
+        this.syncSelectedProfileId = '';
+        this.syncPushTargetDocId = '';
+        await this.syncClient.logout();
+        this.toast('Sessão encerrada com segurança. Você voltou ao modo visitante offline.');
+      });
+    });
+
+    document.getElementById('sync-profile-select')?.addEventListener('change', (e) => {
+      this.syncSelectedProfileId = e.target.value;
+      const nameInput = document.getElementById('sync-new-profile-name');
+      if (nameInput) {
+        nameInput.disabled = Boolean(this.syncSelectedProfileId);
+        if (!this.syncSelectedProfileId && !nameInput.value.trim()) {
+          nameInput.value = 'Principal';
+        }
+      }
+    });
+
+    document.getElementById('btn-sync-register')?.addEventListener('click', async () => {
+      const selId = document.getElementById('sync-profile-select')?.value || '';
+      const newName = (document.getElementById('sync-new-profile-name')?.value || 'Principal').trim();
+      const label = (document.getElementById('sync-device-label')?.value || this.prefs.deviceName || 'Ouvira Web').trim();
+      await this._runSyncAction(async () => {
+        const chosen = snap.profiles.find((p) => p.id === selId);
+        const res = await this.syncClient.registerDevice({
+          profileId: selId || null,
+          profileName: chosen?.name || newName || 'Principal',
+          deviceLabel: label || 'Ouvira Web',
+        });
+        this.syncSelectedProfileId = res.profile.id;
+        this.syncRecoveryPreview = null;
+        this.groupShare.clearMemory();
+        this.shareDraft = null;
+        this.sharePreviewResolutions = {};
+        await this.syncClient.listDevices().catch(() => {});
+        this.toast(`Navegador vinculado ao perfil "${res.profile.name}".`);
+      });
+    });
+
+    document.getElementById('btn-sync-refresh-devices')?.addEventListener('click', async () => {
+      await this._runSyncAction(async () => {
+        const res = await this.syncClient.listDevices();
+        this.toast(`${res.devices.length} dispositivo(s) listado(s).`);
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-sync-revoke]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const devId = btn.dataset.syncRevoke;
+        await this._runSyncAction(async () => {
+          const res = await this.syncClient.revokeDevice(devId);
+          this.toast(res.selfRevoked
+            ? 'Vínculo deste navegador revogado. Gere um novo vínculo se desejar reconectar.'
+            : 'Dispositivo revogado com sucesso.');
+        });
+      });
+    });
+
+    document.getElementById('sync-queue-name')?.addEventListener('input', (e) => {
+      this.syncQueueNameDraft = e.target.value;
+    });
+    document.getElementById('sync-push-target')?.addEventListener('change', (e) => {
+      this.syncPushTargetDocId = e.target.value;
+    });
+
+    document.getElementById('btn-sync-push')?.addEventListener('click', async () => {
+      const name = (document.getElementById('sync-queue-name')?.value || 'Fila Web').trim();
+      this.syncQueueNameDraft = name;
+      const targetId = document.getElementById('sync-push-target')?.value || '';
+      const targetDoc = targetId ? snap.allDocumentsById[targetId] : null;
+      const built = buildQueueDocumentFromEngine(this.queue, {
+        name,
+        positionMs: this.audio.currentUrl ? this.audio.positionMs : this.queue.positionMs,
+      });
+      if (!built.ok) {
+        this.toast(built.errors[0] || 'Fila inválida para sincronização.');
+        return;
+      }
+      await this._runSyncAction(async () => {
+        const res = await this.syncClient.pushQueueDocument({
+          docId: targetDoc ? targetDoc.id : null,
+          baseVersion: targetDoc ? targetDoc.version : 0,
+          body: built.document,
+          deleted: false,
+        });
+        if (res.status === 'applied') {
+          this.syncPushTargetDocId = res.document.id;
+          this.toast(`Fila "${res.document.body.name}" enviada (v${res.document.version}).`);
+        } else if (res.status === 'conflict') {
+          this.toast('Conflito detectado: sua fila local foi preservada. Revise abaixo.');
+        } else if (res.status === 'retry_pending') {
+          this.toast(`Envio falhou temporariamente e foi salvo para reenvio seguro: ${res.error}`);
+        }
+      });
+    });
+
+    document.getElementById('btn-sync-retry-all')?.addEventListener('click', async () => {
+      await this._runSyncAction(async () => {
+        const results = await this.syncClient.retryAllPendingOps();
+        const okCount = results.filter((r) => r.status === 'applied').length;
+        this.toast(`Reenvio concluído: ${okCount} de ${results.length} aplicada(s).`);
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-sync-retry]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await this._runSyncAction(async () => {
+          const res = await this.syncClient.retryPendingOp(btn.dataset.syncRetry);
+          if (res.status === 'applied') this.toast('Operação pendente reenviada com sucesso.');
+          else if (res.status === 'conflict') this.toast('Conflito detectado ao reenviar; revise abaixo.');
+          else this.toast(`Ainda pendente: ${res.error || 'sem conexão'}`);
+        });
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-sync-discard]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.syncClient.discardPendingOp(btn.dataset.syncDiscard);
+        this.toast('Operação pendente descartada.');
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-conflict-keep]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await this._runSyncAction(async () => {
+          const res = await this.syncClient.resolveConflictKeepLocal(btn.dataset.conflictKeep);
+          if (res.status === 'applied') this.toast('Sua fila local foi enviada como nova revisão.');
+          else if (res.status === 'conflict') this.toast('Novo conflito detectado; revise novamente.');
+          else this.toast('Reenvio salvo na fila de pendências.');
+        });
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-conflict-remote]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.syncClient.resolveConflictAcceptRemote(btn.dataset.conflictRemote);
+        if (res.remoteDocument && !res.remoteDocument.deleted) {
+          this.syncRecoveryPreview = { docId: res.remoteDocument.id, resolutions: {} };
+          this.toast('Fila remota pronta para pré-visualização e confirmação.');
+        } else {
+          this.toast('Conflito encerrado; a fila remota foi removida na nuvem.');
+        }
+        this.renderView();
+      });
+    });
+
+    document.getElementById('btn-sync-pull')?.addEventListener('click', async () => {
+      await this._runSyncAction(async () => {
+        const res = await this.syncClient.pull();
+        this.toast(`Pull concluído: ${res.receivedCount} atualização(ões), cursor ${res.cursor}.`);
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-sync-preview]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.syncRecoveryPreview = { docId: btn.dataset.syncPreview, resolutions: {} };
+        this.renderView();
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-sync-delete]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const doc = snap.allDocumentsById[btn.dataset.syncDelete];
+        if (!doc) return;
+        const ok = window.confirm(`Excluir a fila "${doc.body?.name || 'sincronizada'}" da nuvem? Sua fila local não será apagada.`);
+        if (!ok) return;
+        await this._runSyncAction(async () => {
+          const res = await this.syncClient.pushQueueDocument({
+            docId: doc.id,
+            baseVersion: doc.version,
+            body: null,
+            deleted: true,
+          });
+          if (res.status === 'applied') {
+            if (this.syncRecoveryPreview?.docId === doc.id) this.syncRecoveryPreview = null;
+            this.toast('Fila removida na nuvem (tombstone enviado).');
+          } else if (res.status === 'conflict') {
+            this.toast('Conflito ao excluir: revise as alterações remotas.');
+          } else {
+            this.toast('Exclusão salva para reenvio seguro.');
+          }
+        });
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-resolve-occ]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        if (!this.syncRecoveryPreview) return;
+        const occId = sel.dataset.resolveOcc;
+        if (sel.value) {
+          this.syncRecoveryPreview.resolutions[occId] = sel.value;
+        } else {
+          delete this.syncRecoveryPreview.resolutions[occId];
+        }
+        this.renderView();
+      });
+    });
+
+    document.getElementById('btn-sync-confirm-apply')?.addEventListener('click', async () => {
+      if (!previewPlan) return;
+      const applied = applyConfirmedQueueRecovery(this.queue, previewPlan, {
+        confirmed: true,
+        trackToQueueItem: (track) => this.trackToQueueItem(track),
+      });
+      if (!applied.ok) {
+        this.toast(applied.message);
+        return;
+      }
+      this.syncRecoveryPreview = null;
+      await this.loadCurrentTrack({ autoplay: false, startPositionMs: applied.positionMs });
+      this.persistCheckpoint(true);
+      this.renderAll();
+      this.pushConnectState(true);
+      this.toast(`Fila "${previewPlan.name}" aplicada (${applied.appliedCount} ocorrências).`);
+    });
+
+    document.getElementById('btn-sync-close-preview')?.addEventListener('click', () => {
+      this.syncRecoveryPreview = null;
+      this.renderView();
+    });
+  }
+
+  async _runSyncAction(fn) {
+    if (this.syncBusy) return;
+    this.syncBusy = true;
+    if (this.activeView === 'sync') this.renderView();
+    try {
+      await fn();
+    } catch (err) {
+      this.toast(redactSecrets(err?.message || 'Erro na operação de sincronização.'));
+    } finally {
+      this.syncBusy = false;
+      if (this.activeView === 'sync') this.renderView();
+    }
+  }
+
+  // ===== Grupos e Compartilhamento por Metadados Revisados (Ouvira 0.2.4 · docs/contrato-0.2.4.md) =====
+
+  _prepareShareDraftFromQueue() {
+    const built = buildShareDraftFromQueue(this.queue, {
+      name: this.shareDraft?.name || 'Seleção da fila',
+    });
+    this.shareDraft = {
+      name: built.name || 'Seleção da fila',
+      items: (built.body?.items || []).map((item) => ({ ...item })),
+      confirmed: false,
+    };
+  }
+
+  renderGroupsView() {
+    const snap = this.syncClient.getPublicSnapshot();
+    const gSnap = this.groupShare.getPublicSnapshot();
+
+    this.el.viewTitle.textContent = 'Grupos e compartilhamento';
+    this.el.viewMeta.textContent = snap.linked
+      ? `Perfil "${snap.activeProfile.name}" · Metadados revisados somente em memória (piloto 0.2.6)`
+      : 'Cada integrante usa sua própria fonte de áudio autorizada · Sem consultas em segundo plano';
+
+    const hybridNoticeHtml = `
+      <div class="connect-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3>Privacidade e armazenamento híbrido</h3>
+          <span class="sync-tag">Somente RAM · zero gravação em disco</span>
+        </div>
+        <p class="sync-note">
+          Cada integrante mantém sua própria fonte de áudio autorizada: arquivos locais ou pastas sincronizadas de <strong>Google Drive</strong>, <strong>Dropbox</strong>, <strong>OneDrive</strong> e <strong>NAS</strong> abertas pelo <strong>seletor de documentos do SO</strong> (distinto do OAuth direto).
+        </p>
+        <p class="sync-note">
+          Compartilhar envia apenas metadados revisados (título, artista, álbum e duração), sempre com sua confirmação. Nunca envia links, endereços, áudio, IDs de arquivo, tokens ou caminhos, nem exclui originais ou inicia upload silencioso. Metadados de grupos não são gravados em disco e não há consultas em segundo plano.
+        </p>
+      </div>
+    `;
+
+    if (!snap.configured) {
+      this.el.viewContent.innerHTML = `
+        <div class="sync-stack">
+          <div class="connect-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3>Modo visitante sem rede</h3>
+              <span class="status-pill"><span class="dot"></span><span>Compartilhamento desativado</span></span>
+            </div>
+            <p class="sync-note">
+              Nenhum servidor configurado nesta instalação. O Ouvira Web permanece 100% local como visitante, preservando sua biblioteca, filas e Ouvira Connect local.
+            </p>
+          </div>
+          ${hybridNoticeHtml}
+        </div>
+      `;
+      return;
+    }
+
+    if (!snap.authenticated || !snap.linked) {
+      this.el.viewContent.innerHTML = `
+        <div class="sync-stack">
+          <div class="connect-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3>Vínculo necessário para consultar grupos</h3>
+              <span class="status-pill warn"><span class="dot"></span><span>${snap.authenticated ? 'Sem vínculo ativo' : 'Visitante'}</span></span>
+            </div>
+            <p class="sync-note">
+              Entre na sua conta e vincule um perfil pessoal em <strong>Conta e sincronização</strong> para consultar seus grupos e compartilhar seleções de metadados revisados.
+            </p>
+            <div class="action-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-groups-go-sync">Abrir Conta e sincronização</button>
+            </div>
+          </div>
+          ${hybridNoticeHtml}
+        </div>
+      `;
+      document.getElementById('btn-groups-go-sync')?.addEventListener('click', () => this.navigateTo('sync'));
+      return;
+    }
+
+    const activeShare = gSnap.activeShare;
+    const sharePlan = activeShare
+      ? planShareRecovery(activeShare, this.library, {
+          resolutions: this.sharePreviewResolutions,
+          isTrackAuthorized: isTrackLocallyAuthorized,
+        })
+      : null;
+
+    const draftCardHtml = gSnap.selectedGroup
+      ? this._buildShareDraftCardHtml(gSnap.selectedGroup)
+      : '';
+
+    const sharesCardHtml = gSnap.selectedGroup
+      ? this._buildGroupSharesCardHtml(gSnap)
+      : '';
+
+    const previewCardHtml = sharePlan && activeShare
+      ? this._buildSharePreviewCardHtml(activeShare, sharePlan)
+      : '';
+
+    this.el.viewContent.innerHTML = `
+      <div class="sync-stack">
+        ${hybridNoticeHtml}
+
+        <div class="connect-grid">
+          <!-- Cartão 1: Grupos do perfil (org_list sob demanda) -->
+          <div class="connect-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3>1. Grupos do perfil</h3>
+              <span class="status-pill ${gSnap.groupsLoaded ? 'ok' : ''}">
+                <span class="dot"></span>
+                <span>${gSnap.groupsLoaded ? `${gSnap.groups.length} grupo(s)` : 'Consulta manual'}</span>
+              </span>
+            </div>
+            <p class="sync-note">
+              Lista sob demanda dos grupos acessíveis ao perfil <strong>${escapeHtml(snap.activeProfile.name)}</strong> (<code>ouvira_org_list</code>). Nenhuma consulta automática em segundo plano.
+            </p>
+            <div class="action-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-groups-load" ${this.groupShareBusy ? 'disabled' : ''}>
+                ${gSnap.groupsLoaded ? 'Atualizar grupos' : 'Carregar grupos do perfil'}
+              </button>
+            </div>
+            <ul class="log-list" style="max-height:260px">
+              ${!gSnap.groupsLoaded
+                ? '<li class="log-item"><span style="color:var(--dim)">Clique em "Carregar grupos do perfil" para consultar seus grupos.</span></li>'
+                : gSnap.groups.length === 0
+                  ? '<li class="log-item"><span style="color:var(--dim)">Nenhum grupo acessível para este perfil.</span></li>'
+                  : gSnap.groups.map((g) => {
+                      const isSel = g.id === gSnap.selectedGroupId;
+                      return `
+                        <li class="log-item" style="align-items:center">
+                          <div>
+                            <strong>${escapeHtml(g.name)}</strong>${isSel ? ' <span class="sync-tag ok">Selecionado</span>' : ''}<br>
+                            <span style="color:var(--dim)">
+                              ${escapeHtml(groupRoleLabel(g.role))}${g.members != null ? ` · ${g.members} membro(s)` : ''}
+                            </span>
+                          </div>
+                          <button type="button" class="btn btn-sm ${isSel ? 'btn-primary' : ''}" data-group-select="${escapeHtml(g.id)}" ${this.groupShareBusy ? 'disabled' : ''}>
+                            ${isSel ? 'Atualizar seleções' : 'Abrir grupo'}
+                          </button>
+                        </li>
+                      `;
+                    }).join('')}
+            </ul>
+          </div>
+
+          ${sharesCardHtml || `
+            <div class="connect-card">
+              <h3>2. Seleções do grupo</h3>
+              <p class="sync-note">
+                Carregue e selecione um grupo ao lado para listar seleções compartilhadas, revisar sua fila para publicação ou consultar metadados.
+              </p>
+            </div>
+          `}
+        </div>
+
+        ${draftCardHtml}
+        ${previewCardHtml}
+      </div>
+    `;
+
+    this._bindGroupsEvents(gSnap, activeShare, sharePlan);
+  }
+
+  _buildGroupSharesCardHtml(gSnap) {
+    const group = gSnap.selectedGroup;
+    return `
+      <div class="connect-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3>2. Seleções em "${escapeHtml(group.name)}"</h3>
+          <button type="button" class="btn btn-sm" id="btn-group-shares-refresh" ${this.groupShareBusy ? 'disabled' : ''}>Atualizar seleções</button>
+        </div>
+        <p class="sync-note">
+          Consulta sob demanda (<code>ouvira_share_list</code>). Abrir uma seleção revalida acesso no servidor (<code>ouvira_share_get</code>) e exige correspondência local completa antes de alterar a fila.
+        </p>
+        <ul class="log-list" style="max-height:260px">
+          ${gSnap.shares.length === 0
+            ? '<li class="log-item"><span style="color:var(--dim)">Nenhuma seleção publicada neste grupo.</span></li>'
+            : gSnap.shares.map((item) => `
+                <li class="log-item" style="align-items:center">
+                  <div>
+                    <strong>${escapeHtml(item.name)}</strong>${item.mine ? ' <span class="sync-tag ok">Minha</span>' : ''}<br>
+                    <span style="color:var(--dim)">${item.count} ${item.count === 1 ? 'faixa' : 'faixas'} · ordem e repetições preservadas</span>
+                  </div>
+                  <div class="action-row">
+                    <button type="button" class="btn btn-sm btn-primary" data-share-open="${escapeHtml(item.id)}" ${this.groupShareBusy ? 'disabled' : ''}>Consultar</button>
+                    ${item.canRemove
+                      ? `<button type="button" class="btn btn-sm btn-danger" data-share-remove="${escapeHtml(item.id)}" ${this.groupShareBusy ? 'disabled' : ''}>Retirar</button>`
+                      : ''}
+                  </div>
+                </li>
+              `).join('')}
+        </ul>
+      </div>
+    `;
+  }
+
+  _buildShareDraftCardHtml(group) {
+    if (!this.shareDraft) {
+      return `
+        <div class="connect-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3>3. Publicar fila revisada em "${escapeHtml(group.name)}"</h3>
+            <span class="sync-tag">Apenas metadados revisados</span>
+          </div>
+          <p class="sync-note">
+            Carregue uma cópia revisável da fila atual (${this.queue.queue.length} ocorrência(s), preservando repetições A, B, A). Você revisa título, artista e álbum antes de confirmar o envio (<code>ouvira_share_publish</code>).
+          </p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-share-prepare-draft" ${(!this.queue.queue.length || this.groupShareBusy) ? 'disabled' : ''}>
+              Preparar revisão da fila atual (${this.queue.queue.length})
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    const nameCheck = validateShareName(this.shareDraft.name);
+    const bodyCheck = validateShareBody({ items: this.shareDraft.items }, { allowExtraKeys: false });
+    const draftErrors = [
+      ...(nameCheck.error ? [nameCheck.error] : []),
+      ...bodyCheck.errors,
+    ];
+    const draftValid = nameCheck.ok && bodyCheck.ok;
+    const canPublish = draftValid && this.shareDraft.confirmed && !this.groupShareBusy;
+
+    return `
+      <div class="connect-card" style="border-color:var(--line-strong)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3>3. Revisar metadados antes de publicar em "${escapeHtml(group.name)}"</h3>
+          <span id="share-draft-status" class="status-pill ${draftValid ? 'ok' : 'warn'}">
+            <span class="dot"></span>
+            <span id="share-draft-status-text">${draftValid ? `${bodyCheck.body.items.length} item(ns) · ${bodyCheck.byteLength} B / ${SHARE_MAX_BODY_BYTES} B` : 'Revisão pendente'}</span>
+          </span>
+        </div>
+        <p class="sync-note">
+          Confira cada linha abaixo. Artista e álbum podem ficar vazios; título é obrigatório. Links, e-mails, caminhos, IDs de arquivo e tokens são bloqueados. Nunca sobrescreve publicações anteriores.
+        </p>
+
+        <div class="field-row">
+          <input id="share-draft-name" class="text-input" type="text" maxlength="${SHARE_MAX_NAME_LEN}"
+                 placeholder="Nome da seleção (1 a ${SHARE_MAX_NAME_LEN} caracteres)"
+                 value="${escapeHtml(this.shareDraft.name)}">
+          <button type="button" class="btn btn-sm" id="btn-share-reload-draft" ${(!this.queue.queue.length || this.groupShareBusy) ? 'disabled' : ''}>Recarregar da fila</button>
+          <button type="button" class="btn btn-sm" id="btn-share-cancel-draft" ${this.groupShareBusy ? 'disabled' : ''}>Fechar revisão</button>
+        </div>
+
+        <div id="share-draft-errors" class="mono-box" style="color:var(--danger)" ${draftErrors.length > 0 ? '' : 'hidden'}>
+          ${draftErrors.slice(0, 4).map((err) => `<div>${escapeHtml(err)}</div>`).join('')}
+        </div>
+
+        <ul class="sync-match-list">
+          ${this.shareDraft.items.map((item, idx) => `
+            <li class="sync-match-row" style="flex-direction:column;align-items:stretch;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <strong>#${idx + 1} · Duração: ${millisText(item.durationMs)}</strong>
+                <button type="button" class="btn btn-sm btn-danger" data-draft-remove="${idx}" ${this.groupShareBusy ? 'disabled' : ''}>Remover da seleção</button>
+              </div>
+              <div class="field-row">
+                <input class="text-input" type="text" maxlength="200" placeholder="Título (obrigatório)"
+                       value="${escapeHtml(item.title)}" data-draft-field="title" data-draft-idx="${idx}">
+                <input class="text-input" type="text" maxlength="200" placeholder="Artista (opcional)"
+                       value="${escapeHtml(item.artist)}" data-draft-field="artist" data-draft-idx="${idx}">
+                <input class="text-input" type="text" maxlength="200" placeholder="Álbum (opcional)"
+                       value="${escapeHtml(item.album)}" data-draft-field="album" data-draft-idx="${idx}">
+              </div>
+            </li>
+          `).join('')}
+        </ul>
+
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer">
+          <input type="checkbox" id="share-confirm-publish" ${this.shareDraft.confirmed ? 'checked' : ''} style="margin-top:3px">
+          <span>Confirmo que revisei os metadados acima e desejo publicar apenas título, artista, álbum e duração neste grupo (sem áudio, links, caminhos, IDs ou tokens).</span>
+        </label>
+
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-share-publish" ${canPublish ? '' : 'disabled'}>
+            Confirmar e publicar seleção no grupo
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  _buildSharePreviewCardHtml(activeShare, plan) {
+    return `
+      <div class="connect-card" style="border-color:var(--line-strong)">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <h3>Prévia de correspondência local: "${escapeHtml(plan.name)}"</h3>
+            <p class="sync-note">
+              ${plan.matchedCount} encontrada(s) · ${plan.ambiguousCount} dúvida(s) · ${plan.missingCount} indisponível(is) · ${plan.totalCount} ocorrência(s) (ordem e repetições preservadas)
+            </p>
+          </div>
+          <span class="status-pill ${plan.canApply ? 'ok' : 'warn'}">
+            <span class="dot"></span>
+            <span>${plan.canApply ? 'Pronta para revalidar e confirmar' : 'Fila atual protegida'}</span>
+          </span>
+        </div>
+
+        ${!plan.canApply ? `
+          <div class="banner warn">
+            <div>
+              <strong>Substituição da fila bloqueada por segurança</strong>
+              <span>Faltam correspondências ou há ambiguidade na biblioteca local autorizada. Carregue suas próprias pastas locais, Drive, Dropbox, OneDrive ou NAS pelo seletor do SO e resolva as dúvidas antes de confirmar.</span>
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn btn-sm" id="btn-share-preview-open-folder">Abrir pasta / NAS</button>
+              <button type="button" class="btn btn-sm" id="btn-share-preview-open-files">Abrir arquivos</button>
+            </div>
+          </div>
+        ` : `
+          <p class="sync-note">
+            Todas as faixas foram correspondidas na sua fonte de áudio local autorizada. Ao confirmar, o Ouvira revalida o acesso no servidor (<code>ouvira_share_get</code>), salva a fila atual nas sessões anteriores e aplica esta seleção.
+          </p>
+        `}
+
+        <ul class="sync-match-list">
+          ${plan.entries.map((entry) => {
+            const statusTag = entry.status === 'matched'
+              ? '<span class="sync-tag ok">Encontrada</span>'
+              : entry.status === 'ambiguous'
+                ? '<span class="sync-tag warn">Dúvida</span>'
+                : '<span class="sync-tag danger">Indisponível</span>';
+            const resolverHtml = entry.status === 'ambiguous'
+              ? `
+                <select class="select-input" style="max-width:260px;min-height:34px;font-size:12px" data-share-resolve-idx="${entry.index}">
+                  <option value="">Escolher faixa local autorizada…</option>
+                  ${entry.candidates.map((cand) => `
+                    <option value="${escapeHtml(cand.recordingId)}">
+                      ${escapeHtml(cand.title)} — ${escapeHtml(cand.artist)} (${millisText(cand.durationMs)})
+                    </option>
+                  `).join('')}
+                </select>
+              `
+              : '';
+            return `
+              <li class="sync-match-row">
+                <div style="min-width:0;flex:1">
+                  <div><strong>#${entry.index + 1} ${escapeHtml(entry.remoteItem.title)}</strong></div>
+                  <div style="font-size:12px;color:var(--dim)">
+                    Seleção: ${escapeHtml(entry.remoteItem.artist || 'Sem artista')} · ${escapeHtml(entry.remoteItem.album || 'Sem álbum')} · ${millisText(entry.remoteItem.durationMs)}
+                  </div>
+                  <div style="font-size:12px;color:var(--dim)">
+                    ${entry.matchedTrack
+                      ? `Local autorizada: ${escapeHtml(entry.matchedTrack.title)} — ${escapeHtml(entry.matchedTrack.artist)}`
+                      : escapeHtml(entry.reason)}
+                  </div>
+                </div>
+                <div class="action-row">
+                  ${resolverHtml}
+                  ${statusTag}
+                </div>
+              </li>
+            `;
+          }).join('')}
+        </ul>
+
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-share-confirm-apply" ${(plan.canApply && !this.groupShareBusy) ? '' : 'disabled'}>
+            Confirmar, revalidar no servidor e aplicar fila
+          </button>
+          ${activeShare.canRemove
+            ? `<button type="button" class="btn btn-danger" id="btn-share-preview-remove" ${this.groupShareBusy ? 'disabled' : ''}>Retirar publicação do grupo</button>`
+            : ''}
+          <button type="button" class="btn" id="btn-share-close-preview" ${this.groupShareBusy ? 'disabled' : ''}>Fechar prévia</button>
+        </div>
+      </div>
+    `;
+  }
+
+  _bindGroupsEvents(gSnap, activeShare, sharePlan) {
+    document.getElementById('btn-groups-load')?.addEventListener('click', async () => {
+      await this._runGroupShareAction(async () => {
+        const res = await this.groupShare.listGroups();
+        this.toast(`${res.groups.length} grupo(s) carregado(s) em memória.`);
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-group-select]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const groupId = btn.dataset.groupSelect;
+        this.sharePreviewResolutions = {};
+        await this._runGroupShareAction(async () => {
+          const res = await this.groupShare.listShares(groupId);
+          this.toast(`${res.items.length} seleção(ões) encontrada(s) no grupo.`);
+        });
+      });
+    });
+
+    document.getElementById('btn-group-shares-refresh')?.addEventListener('click', async () => {
+      if (!gSnap.selectedGroupId) return;
+      await this._runGroupShareAction(async () => {
+        const res = await this.groupShare.listShares(gSnap.selectedGroupId);
+        this.toast(`${res.items.length} seleção(ões) atualizada(s).`);
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-share-open]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!gSnap.selectedGroupId) return;
+        const shareId = btn.dataset.shareOpen;
+        this.sharePreviewResolutions = {};
+        await this._runGroupShareAction(async () => {
+          const res = await this.groupShare.getShare(gSnap.selectedGroupId, shareId);
+          this.toast(`Seleção "${res.name}" carregada para pré-visualização.`);
+        });
+      });
+    });
+
+    const handleRemoveShare = async (groupId, shareId, label) => {
+      const ok = window.confirm(
+        `Retirar a publicação "${label || 'selecionada'}" do grupo? Apenas a publicação será removida; seus arquivos locais e sua fila não serão alterados.`,
+      );
+      if (!ok) return;
+      await this._runGroupShareAction(async () => {
+        await this.groupShare.removeShare(groupId, shareId, { confirmed: true });
+        this.sharePreviewResolutions = {};
+        this.toast('Publicação retirada do grupo. Seus arquivos locais foram preservados.');
+      });
+    };
+
+    this.el.viewContent.querySelectorAll('[data-share-remove]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!gSnap.selectedGroupId) return;
+        const shareId = btn.dataset.shareRemove;
+        const item = gSnap.shares.find((s) => s.id === shareId);
+        await handleRemoveShare(gSnap.selectedGroupId, shareId, item?.name);
+      });
+    });
+
+    document.getElementById('btn-share-prepare-draft')?.addEventListener('click', () => {
+      this._prepareShareDraftFromQueue();
+      this.renderView();
+    });
+
+    document.getElementById('btn-share-reload-draft')?.addEventListener('click', () => {
+      this._prepareShareDraftFromQueue();
+      this.renderView();
+    });
+
+    document.getElementById('btn-share-cancel-draft')?.addEventListener('click', () => {
+      this.shareDraft = null;
+      this.renderView();
+    });
+
+    document.getElementById('share-draft-name')?.addEventListener('input', (e) => {
+      if (!this.shareDraft) return;
+      this.shareDraft.name = e.target.value;
+      this.shareDraft.confirmed = false;
+      this._refreshShareDraftValidityControls();
+    });
+
+    this.el.viewContent.querySelectorAll('[data-draft-field]').forEach((input) => {
+      input.addEventListener('input', () => {
+        if (!this.shareDraft) return;
+        const idx = Number(input.dataset.draftIdx);
+        const field = input.dataset.draftField;
+        if (this.shareDraft.items[idx] && ['title', 'artist', 'album'].includes(field)) {
+          this.shareDraft.items[idx][field] = input.value;
+          this.shareDraft.confirmed = false;
+          this._refreshShareDraftValidityControls();
+        }
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-draft-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.shareDraft) return;
+        const idx = Number(btn.dataset.draftRemove);
+        this.shareDraft.items.splice(idx, 1);
+        this.shareDraft.confirmed = false;
+        this.renderView();
+      });
+    });
+
+    document.getElementById('share-confirm-publish')?.addEventListener('change', (e) => {
+      if (!this.shareDraft) return;
+      this.shareDraft.confirmed = Boolean(e.target.checked);
+      this._refreshShareDraftValidityControls();
+    });
+
+    document.getElementById('btn-share-publish')?.addEventListener('click', async () => {
+      if (!gSnap.selectedGroupId || !this.shareDraft) return;
+      await this._runGroupShareAction(async () => {
+        const res = await this.groupShare.publishShare({
+          groupId: gSnap.selectedGroupId,
+          name: this.shareDraft.name,
+          body: { items: this.shareDraft.items },
+          confirmed: this.shareDraft.confirmed === true,
+        });
+        this.shareDraft = null;
+        await this.groupShare.listShares(gSnap.selectedGroupId).catch(() => {});
+        this.toast(`Seleção "${res.name}" publicada no grupo (${res.count} faixa(s)).`);
+      });
+    });
+
+    document.getElementById('btn-share-preview-open-folder')?.addEventListener('click', () => this.pickFolder());
+    document.getElementById('btn-share-preview-open-files')?.addEventListener('click', () => this.el.filePicker.click());
+
+    this.el.viewContent.querySelectorAll('[data-share-resolve-idx]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const idx = sel.dataset.shareResolveIdx;
+        if (sel.value) {
+          this.sharePreviewResolutions[idx] = sel.value;
+        } else {
+          delete this.sharePreviewResolutions[idx];
+        }
+        this.renderView();
+      });
+    });
+
+    document.getElementById('btn-share-confirm-apply')?.addEventListener('click', async () => {
+      if (!activeShare || !sharePlan || !sharePlan.canApply) return;
+      await this._runGroupShareAction(async () => {
+        const applied = await this.groupShare.confirmAndApplyShareSelection({
+          groupId: activeShare.groupId,
+          shareId: activeShare.id,
+          expectedDigest: activeShare.digest,
+          queueEngine: this.queue,
+          localLibrary: this.library,
+          resolutions: this.sharePreviewResolutions,
+          confirmed: true,
+          trackToQueueItem: (track) => this.trackToQueueItem(track),
+          isTrackAuthorized: isTrackLocallyAuthorized,
+        });
+        if (!applied.ok) {
+          this.toast(applied.message || 'Não foi possível aplicar a seleção.');
+          return;
+        }
+        this.groupShare.clearActiveShare();
+        this.sharePreviewResolutions = {};
+        await this.loadCurrentTrack({ autoplay: false, startPositionMs: 0 });
+        this.persistCheckpoint(true);
+        this.renderAll();
+        this.pushConnectState(true);
+        this.toast(`Seleção "${applied.share.name}" revalidada e aplicada (${applied.appliedCount} ocorrência(s)).`);
+      });
+    });
+
+    document.getElementById('btn-share-preview-remove')?.addEventListener('click', async () => {
+      if (!activeShare) return;
+      await handleRemoveShare(activeShare.groupId, activeShare.id, activeShare.name);
+    });
+
+    document.getElementById('btn-share-close-preview')?.addEventListener('click', () => {
+      this.groupShare.clearActiveShare();
+      this.sharePreviewResolutions = {};
+      this.renderView();
+    });
+  }
+
+  _refreshShareDraftValidityControls() {
+    if (!this.shareDraft) return;
+    const nameCheck = validateShareName(this.shareDraft.name);
+    const bodyCheck = validateShareBody({ items: this.shareDraft.items }, { allowExtraKeys: false });
+    const draftErrors = [
+      ...(nameCheck.error ? [nameCheck.error] : []),
+      ...bodyCheck.errors,
+    ];
+    const draftValid = nameCheck.ok && bodyCheck.ok;
+
+    const checkbox = document.getElementById('share-confirm-publish');
+    if (checkbox) checkbox.checked = Boolean(this.shareDraft.confirmed);
+    const btn = document.getElementById('btn-share-publish');
+    if (btn) {
+      btn.disabled = !(draftValid && this.shareDraft.confirmed && !this.groupShareBusy);
+    }
+    const statusPill = document.getElementById('share-draft-status');
+    const statusText = document.getElementById('share-draft-status-text');
+    if (statusPill && statusText) {
+      statusPill.className = `status-pill ${draftValid ? 'ok' : 'warn'}`;
+      statusText.textContent = draftValid
+        ? `${bodyCheck.body.items.length} item(ns) · ${bodyCheck.byteLength} B / ${SHARE_MAX_BODY_BYTES} B`
+        : 'Revisão pendente';
+    }
+    const errBox = document.getElementById('share-draft-errors');
+    if (errBox) {
+      errBox.hidden = draftErrors.length === 0;
+      errBox.innerHTML = draftErrors.slice(0, 4).map((err) => `<div>${escapeHtml(err)}</div>`).join('');
+    }
+  }
+
+  async _runGroupShareAction(fn) {
+    if (this.groupShareBusy) return;
+    this.groupShareBusy = true;
+    if (this.activeView === 'groups') this.renderView();
+    try {
+      await fn();
+    } catch (err) {
+      this.toast(formatShareErrorPt(err));
+    } finally {
+      this.groupShareBusy = false;
+      if (this.activeView === 'groups') this.renderView();
+    }
+  }
+
+  // ===== Minha escuta e Replay local (Ouvira 0.2.5) =====
+
+  _trendTagClass(trend) {
+    if (trend === 'up' || trend === 'new') return 'ok';
+    if (trend === 'down') return 'warn';
+    return '';
+  }
+
+  renderListeningView() {
+    const report = this.listening.buildReport({
+      period: this.listeningPeriod,
+      library: this.library,
+      favorites: this.favorites,
+    });
+    const status = this.listening.getStatusSnapshot();
+
+    this.el.viewTitle.textContent = 'Minha escuta e Replay';
+    this.el.viewMeta.textContent = `${report.scope.label} · ${report.enabled ? 'Medição local ativa' : 'Opt-in desativado por padrão'} · 100% neste navegador (piloto 0.2.6)`;
+
+    const periodButtonsHtml = [
+      { id: '7d', label: 'Últimos 7 dias' },
+      { id: '30d', label: 'Últimos 30 dias' },
+      { id: 'year', label: 'Último ano' },
+    ].map((p) => `
+      <button type="button"
+              role="tab"
+              aria-selected="${String(report.period === p.id)}"
+              data-listening-period="${p.id}">
+        ${escapeHtml(p.label)}
+      </button>
+    `).join('');
+
+    const clearConfirmHtml = this.listeningClearConfirmOpen ? `
+      <div id="listening-clear-confirm" class="confirm-box" role="alertdialog" aria-label="Confirmar exclusão de Minha escuta">
+        <strong>Apagar estatísticas de ${escapeHtml(report.scope.label)}?</strong>
+        <p class="sync-note" style="color:var(--text)">
+          Esta ação remove definitivamente todo o tempo ouvido e o Replay local gravados para <strong>${escapeHtml(report.scope.label)}</strong>. Outros perfis e o modo visitante permanecem intactos.
+        </p>
+        <div class="action-row">
+          <button type="button" class="btn btn-danger btn-sm" id="btn-listening-confirm-clear">Confirmar e apagar dados</button>
+          <button type="button" class="btn btn-sm" id="btn-listening-cancel-clear">Cancelar</button>
+        </div>
+      </div>
+    ` : '';
+
+    const privacyCardHtml = `
+      <div class="connect-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3>Privacidade e controle local</h3>
+          <span class="status-pill ${report.enabled ? 'ok' : ''}">
+            <span class="dot"></span>
+            <span>${report.enabled ? 'Medição ativa neste escopo' : 'Desativada por padrão'}</span>
+          </span>
+        </div>
+        <div class="optin-row">
+          <div style="flex:1;min-width:220px">
+            <strong>Escopo isolado: ${escapeHtml(report.scope.label)}</strong>
+            <p class="sync-note" style="margin-top:3px">
+              Armazenamento 100% local neste navegador, sem envio a terceiros e sem gravar caminhos de arquivo ou tokens. Cada perfil e o modo visitante ficam isolados em trocas, login e logout.
+            </p>
+          </div>
+          <button type="button"
+                  id="btn-listening-toggle-optin"
+                  class="optin-switch"
+                  role="switch"
+                  aria-checked="${String(report.enabled)}"
+                  aria-label="Ativar ou desativar medição local de Minha escuta">
+            <span class="switch-dot" aria-hidden="true"></span>
+            <span>${report.enabled ? 'Minha escuta ligada' : 'Ativar Minha escuta'}</span>
+          </button>
+        </div>
+        <p class="sync-note">
+          A medição considera somente reprodução real de áudio: pausas, avanços de faixa, seek na barra e travamentos de buffer são ignorados automaticamente.
+        </p>
+        <div class="action-row" style="justify-content:space-between">
+          <span class="sync-tag">${status.trackingActive ? 'Contando reprodução ativa agora' : 'Aguardando reprodução ativa'}</span>
+          <button type="button"
+                  class="btn btn-danger btn-sm"
+                  id="btn-listening-request-clear"
+                  ${status.hasData ? '' : 'disabled'}>
+            Apagar dados de ${escapeHtml(report.scope.label)}
+          </button>
+        </div>
+        ${clearConfirmHtml}
+      </div>
+    `;
+
+    // Série temporal acessível (barras proporcionais ao maior dia/mês do período)
+    const maxBarMs = report.series.reduce((acc, item) => Math.max(acc, item.listenedMs), 0);
+    const showEvery = report.period === '30d' ? 5 : 1;
+    const barsHtml = report.series.map((item, idx) => {
+      const pct = maxBarMs > 0 ? Math.max(item.listenedMs > 0 ? 8 : 0, Math.round((item.listenedMs / maxBarMs) * 100)) : 0;
+      const showLabel = idx % showEvery === 0 || idx === report.series.length - 1;
+      const ariaInfo = `${item.label}: ${formatDurationPt(item.listenedMs)}`;
+      return `
+        <div class="trend-col" title="${escapeHtml(ariaInfo)}" aria-label="${escapeHtml(ariaInfo)}">
+          <div class="trend-bar-wrap">
+            <div class="trend-bar-fill ${item.listenedMs > 0 ? 'has-value' : ''}" style="height:${pct}%"></div>
+          </div>
+          <span class="trend-col-label">${showLabel ? escapeHtml(item.label) : ''}</span>
+        </div>
+      `;
+    }).join('');
+
+    const replayPlayCount = report.replay.playableRecordingIds.length;
+    const replayCardHtml = `
+      <section class="replay-hero" aria-label="Resumo do Replay local">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div>
+            <h2 style="margin:0;font-size:21px;font-weight:800;letter-spacing:-0.03em">${escapeHtml(report.replay.headline)}</h2>
+            <p class="sync-note" style="margin-top:3px">${escapeHtml(report.replay.focusExplanation)}</p>
+          </div>
+          <div class="action-row">
+            <span class="sync-tag ${this._trendTagClass(report.summary.trend)}">${escapeHtml(report.summary.trendLabel)}</span>
+            ${replayPlayCount > 0 ? `
+              <button type="button" class="btn btn-primary btn-sm" id="btn-replay-play">
+                Tocar Replay na fila (${replayPlayCount})
+              </button>
+            ` : ''}
+          </div>
+        </div>
+
+        <div class="insight-kpi-grid">
+          <div class="insight-kpi">
+            <span class="insight-kpi-label">Tempo real ouvido</span>
+            <span class="insight-kpi-value">${escapeHtml(formatDurationPt(report.summary.totalMs))}</span>
+            <span class="insight-kpi-sub">${escapeHtml(report.summary.trendDescription)}</span>
+          </div>
+          <div class="insight-kpi">
+            <span class="insight-kpi-label">Faixa nº 1</span>
+            <span class="insight-kpi-value">${escapeHtml(report.replay.topTrack ? report.replay.topTrack.title : '—')}</span>
+            <span class="insight-kpi-sub">${escapeHtml(report.replay.topTrack ? `${report.replay.topTrack.artist} · ${formatDurationPt(report.replay.topTrack.listenedMs)} (${report.replay.topTrack.sharePct}%)` : 'Sem faixa registrada')}</span>
+          </div>
+          <div class="insight-kpi">
+            <span class="insight-kpi-label">Artista nº 1</span>
+            <span class="insight-kpi-value">${escapeHtml(report.replay.topArtist ? report.replay.topArtist.artist : '—')}</span>
+            <span class="insight-kpi-sub">${escapeHtml(report.replay.topArtist ? `${formatDurationPt(report.replay.topArtist.listenedMs)} · ${report.replay.topArtist.uniqueTracks} faixa(s)` : 'Sem artista registrado')}</span>
+          </div>
+          <div class="insight-kpi">
+            <span class="insight-kpi-label">Ritmo · ${escapeHtml(report.replay.focusProfile)}</span>
+            <span class="insight-kpi-value">${report.summary.activeDays} dia(s) ativo(s)</span>
+            <span class="insight-kpi-sub">Sequência: ${report.summary.streakDays} dia(s) · ${report.summary.totalPlays} escuta(s)</span>
+          </div>
+        </div>
+      </section>
+    `;
+
+    const trendsCardHtml = `
+      <div class="connect-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <h3>Tendências · ${escapeHtml(report.periodLabel)}</h3>
+          <span class="sync-tag">${report.summary.activeDays > 0 ? `Média em dia ativo: ${escapeHtml(formatDurationPt(report.summary.avgActiveDayMs))}` : 'Sem atividade no período'}</span>
+        </div>
+        <div class="trend-chart">
+          <div class="trend-bars" role="region" aria-label="Gráfico de tempo ouvido em ${escapeHtml(report.periodLabel)}">
+            ${barsHtml}
+          </div>
+          ${report.risingArtists.length > 0 ? `
+            <div class="action-row">
+              <span style="font-size:12px;font-weight:750;color:var(--dim)">Em alta:</span>
+              ${report.risingArtists.slice(0, 4).map((a) => `
+                <span class="sync-tag ok">${escapeHtml(a.artist)} (+${escapeHtml(formatDurationPt(a.deltaMs))})</span>
+              `).join('')}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    const topTracksHtml = report.topTracks.length > 0
+      ? `
+        <ol class="insight-rank-list">
+          ${report.topTracks.map((t, idx) => `
+            <li class="insight-rank-row">
+              <div class="insight-rank-head">
+                <div style="min-width:0;flex:1">
+                  <div class="track-title">#${idx + 1} · ${escapeHtml(t.title)}</div>
+                  <div class="track-sub">${escapeHtml(t.artist)} · ${escapeHtml(t.album)} · ${t.plays} escuta(s)</div>
+                </div>
+                <div class="action-row">
+                  <span class="sync-tag ${this._trendTagClass(t.trend)}">${escapeHtml(formatDurationPt(t.listenedMs))} · ${t.sharePct}%</span>
+                  ${t.inLibrary && t.recordingId ? `
+                    <button type="button" class="btn btn-sm" data-listening-play="${escapeHtml(t.recordingId)}">Tocar</button>
+                    <button type="button" class="btn btn-sm" data-listening-add="${escapeHtml(t.recordingId)}">+ Fila</button>
+                  ` : ''}
+                </div>
+              </div>
+              <div class="share-bar-track" aria-hidden="true">
+                <div class="share-bar-fill" style="width:${Math.max(4, t.sharePct)}%"></div>
+              </div>
+            </li>
+          `).join('')}
+        </ol>
+      `
+      : '<p class="sync-note">Nenhuma faixa com tempo real registrado neste período ainda.</p>';
+
+    const topArtistsHtml = report.topArtists.length > 0
+      ? `
+        <ol class="insight-rank-list">
+          ${report.topArtists.map((a, idx) => `
+            <li class="insight-rank-row">
+              <div class="insight-rank-head">
+                <div style="min-width:0;flex:1">
+                  <div class="track-title">#${idx + 1} · ${escapeHtml(a.artist)}</div>
+                  <div class="track-sub">${a.uniqueTracks} faixa(s) · ${a.plays} escuta(s) · ${escapeHtml(a.trendLabel)}</div>
+                </div>
+                <span class="sync-tag ${this._trendTagClass(a.trend)}">${escapeHtml(formatDurationPt(a.listenedMs))} · ${a.sharePct}%</span>
+              </div>
+              <div class="share-bar-track" aria-hidden="true">
+                <div class="share-bar-fill" style="width:${Math.max(4, a.sharePct)}%"></div>
+              </div>
+            </li>
+          `).join('')}
+        </ol>
+      `
+      : '<p class="sync-note">Nenhum artista com tempo real registrado neste período ainda.</p>';
+
+    const suggestionsHtml = report.suggestions.length > 0
+      ? `
+        <div class="suggestion-list">
+          ${report.suggestions.map((s) => `
+            <article class="suggestion-card">
+              <div>
+                <div class="track-title">${escapeHtml(s.title)}</div>
+                <div class="track-sub">${escapeHtml(s.artist)} · ${escapeHtml(s.album)}</div>
+              </div>
+              <p class="suggestion-reason"><strong>Por que sugerimos:</strong> ${escapeHtml(s.reason)}</p>
+              <div class="action-row">
+                ${s.factors.map((f) => `<span class="sync-tag">${escapeHtml(f)}</span>`).join('')}
+              </div>
+              ${s.inLibrary && s.recordingId ? `
+                <div class="action-row">
+                  <button type="button" class="btn btn-primary btn-sm" data-listening-play="${escapeHtml(s.recordingId)}">Tocar agora</button>
+                  <button type="button" class="btn btn-sm" data-listening-add="${escapeHtml(s.recordingId)}">+ Fila</button>
+                </div>
+              ` : '<span class="sync-note">Recarregue a pasta local para tocar esta faixa.</span>'}
+            </article>
+          `).join('')}
+        </div>
+      `
+      : '<p class="sync-note">Ative Minha escuta e reproduza músicas da sua biblioteca local para receber sugestões locais explicáveis.</p>';
+
+    this.el.viewContent.innerHTML = `
+      <div class="sync-stack">
+        ${privacyCardHtml}
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div class="period-pills" role="tablist" aria-label="Período de Minha escuta e Replay">
+            ${periodButtonsHtml}
+          </div>
+          <span class="sync-note">Período selecionado: <strong>${escapeHtml(report.periodLabel)}</strong></span>
+        </div>
+        ${replayCardHtml}
+        ${trendsCardHtml}
+        <div class="connect-grid">
+          <div class="connect-card">
+            <h3>Faixas mais ouvidas</h3>
+            ${topTracksHtml}
+          </div>
+          <div class="connect-card">
+            <h3>Artistas mais ouvidos</h3>
+            ${topArtistsHtml}
+          </div>
+        </div>
+        <div class="connect-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h3>Sugestões explicáveis locais</h3>
+            <span class="sync-tag">Cálculo 100% local · sem terceiros</span>
+          </div>
+          ${suggestionsHtml}
+        </div>
+      </div>
+    `;
+
+    this._bindListeningEvents(report);
+  }
+
+  _bindListeningEvents(report) {
+    document.getElementById('btn-listening-toggle-optin')?.addEventListener('click', () => {
+      const next = !this.listening.enabled;
+      const cur = this.queue.current;
+      const track = cur ? (this.byRecordingId.get(cur.recordingId) || cur) : null;
+      const isPlaying = this.playbackStatus === 'playing' && !this.audio.paused;
+      const posMs = this.audio.currentUrl ? this.audio.positionMs : (this.queue.positionMs || 0);
+      this.listening.setEnabled(next, { currentTrack: track, isPlaying, positionMs: posMs });
+      this.listeningClearConfirmOpen = false;
+      this.toast(next
+        ? `Minha escuta local ativada para ${this.listening.scope.label}.`
+        : `Minha escuta local desativada para ${this.listening.scope.label}.`);
+    });
+
+    document.getElementById('btn-listening-request-clear')?.addEventListener('click', () => {
+      this.listeningClearConfirmOpen = true;
+      this.renderView();
+    });
+
+    document.getElementById('btn-listening-cancel-clear')?.addEventListener('click', () => {
+      this.listeningClearConfirmOpen = false;
+      this.renderView();
+    });
+
+    document.getElementById('btn-listening-confirm-clear')?.addEventListener('click', () => {
+      const res = this.listening.clearScopeData({ confirmed: true });
+      this.listeningClearConfirmOpen = false;
+      if (res.ok) {
+        this.toast(`Dados de Minha escuta apagados para ${res.scope.label}.`);
+      }
+      this.renderView();
+    });
+
+    this.el.viewContent.querySelectorAll('[data-listening-period]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.listeningPeriod = btn.dataset.listeningPeriod;
+        this.renderView();
+      });
+    });
+
+    document.getElementById('btn-replay-play')?.addEventListener('click', async () => {
+      const tracks = report.replay.playableRecordingIds
+        .map((id) => this.byRecordingId.get(id))
+        .filter(Boolean);
+      if (!tracks.length) {
+        this.toast('Nenhuma faixa do Replay está carregada na biblioteca atual.');
+        return;
+      }
+      this.queue.setQueue(tracks.map((t) => this.trackToQueueItem(t)), 0, {
+        saveCurrentLabel: 'Antes do Replay',
+      });
+      await this.loadCurrentTrack({ autoplay: true });
+      this.persistCheckpoint(true);
+      this.pushConnectState(true);
+      this.toast(`Replay iniciado com ${tracks.length} faixa(s) locais.`);
+    });
+
+    this.el.viewContent.querySelectorAll('[data-listening-play]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const track = this.byRecordingId.get(btn.dataset.listeningPlay);
+        if (!track) {
+          this.toast('Recarregue a pasta local para tocar esta faixa.');
+          return;
+        }
+        this.queue.setQueue([this.trackToQueueItem(track)], 0, {
+          saveCurrentLabel: 'Antes de Minha escuta',
+        });
+        await this.loadCurrentTrack({ autoplay: true });
+        this.persistCheckpoint(true);
+        this.pushConnectState(true);
+      });
+    });
+
+    this.el.viewContent.querySelectorAll('[data-listening-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const track = this.byRecordingId.get(btn.dataset.listeningAdd);
+        if (!track) return;
+        this.queue.append(this.trackToQueueItem(track));
+        this.toast(`"${track.title}" adicionada à fila.`);
+        this.updateBadges();
+        this.persistCheckpoint(true);
+        this.pushConnectState(true);
+      });
+    });
+  }
+
+  // ===== Integrações e Importação/Exportação de Playlists (Ouvira 0.2.6) =====
+
+  async handleImportPlaylistFile(file) {
+    const pickedScopeId = this.integrationScopeWhenPicked;
+    this.integrationScopeWhenPicked = null;
+    const currentScopeId = this.integrations.getScope().scopeId;
+    if (pickedScopeId && pickedScopeId !== currentScopeId) {
+      this.integrationNote = 'O escopo ativo mudou. Selecione o arquivo novamente no escopo atual.';
+      this.renderView();
+      return;
+    }
+
+    try {
+      this.integrationNote = '';
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const doc = parseImportFile(file.name, bytes);
+      this.integrationRestorePending = null;
+      this.integrationPlayConfirmOpen = false;
+      this.integrationDeleteConfirmId = null;
+
+      if (doc.kind === 'csv' && doc.csv) {
+        this.integrationCsv = doc.csv;
+        this.integrationCsvMapping = { ...doc.csv.defaults };
+        this.integrationCsvName = doc.csv.name;
+        this.integrationDrafts = [];
+        this.integrationSelectedId = null;
+        this.integrationReviewPosition = null;
+      } else {
+        this.integrationCsv = null;
+        this.integrationCsvMapping = null;
+        const drafts = [];
+        const seen = new Set();
+        for (const list of doc.lists) {
+          const d = list.draft();
+          if (!seen.has(d.id)) {
+            seen.add(d.id);
+            drafts.push(d);
+          }
+        }
+        this.integrationDrafts = drafts;
+        this.integrationReviewPosition = null;
+        this.integrationPendingOnly = false;
+        if (drafts.length === 1) {
+          this.integrationSelectedId = drafts[0].id;
+          if (this.integrations.getById(drafts[0].id)) {
+            this.integrationNote = 'Esta playlist já foi importada neste escopo. As associações salvas foram mantidas.';
+          }
+        } else {
+          this.integrationSelectedId = null;
+        }
+      }
+      this.reevaluateIntegrations({ render: false });
+      this.renderView();
+    } catch (err) {
+      const msg = err instanceof ImportFileError
+        ? err.message
+        : 'Não foi possível ler este arquivo. Confira se é Spotify JSON, YouTube Takeout CSV ou M3U/M3U8 de arquivos.';
+      this.integrationNote = msg;
+      this.toast(msg);
+      this.renderView();
+    }
+  }
+
+  async handleImportBackupFile(file) {
+    const pickedScopeId = this.integrationScopeWhenPicked;
+    this.integrationScopeWhenPicked = null;
+    const currentScopeId = this.integrations.getScope().scopeId;
+    if (pickedScopeId && pickedScopeId !== currentScopeId) {
+      this.integrationNote = 'O escopo ativo mudou. Escolha o backup novamente no escopo atual.';
+      this.renderView();
+      return;
+    }
+
+    try {
+      this.integrationNote = '';
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parsed = readImportBackup(bytes);
+      this.integrationRestorePending = parsed;
+      this.integrationSelectedId = null;
+      this.integrationReviewPosition = null;
+      this.integrationCsv = null;
+      this.integrationDrafts = [];
+      this.renderView();
+    } catch (err) {
+      const msg = err instanceof ImportFileError
+        ? err.message
+        : 'Este arquivo não é um backup compatível do Ouvira.';
+      this.integrationNote = msg;
+      this.toast(msg);
+      this.renderView();
+    }
+  }
+
+  exportIntegrationsBackupFile() {
+    try {
+      const json = this.integrations.exportBackup();
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Ouvira-playlists.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.integrationNote = 'Backup Ouvira JSON v1 exportado sem caminhos locais nem segredos.';
+      this.toast('Backup de playlists exportado (Ouvira JSON v1).');
+      this.renderView();
+    } catch (err) {
+      const msg = err instanceof ImportFileError ? err.message : 'Não foi possível exportar o backup.';
+      this.integrationNote = msg;
+      this.toast(msg);
+      this.renderView();
+    }
+  }
+
+  _getSelectedIntegrationPlaylist() {
+    if (!this.integrationSelectedId) return { playlist: null, saved: false };
+    const saved = this.integrations.getById(this.integrationSelectedId);
+    if (saved) return { playlist: saved, saved: true };
+    const draft = this.integrationDrafts.find((d) => d.id === this.integrationSelectedId) || null;
+    return { playlist: draft, saved: false };
+  }
+
+  _applyIntegrationChoice(position, songOrNull) {
+    const { playlist, saved } = this._getSelectedIntegrationPlaylist();
+    if (!playlist) return;
+    const choice = songOrNull ? songAsImportChoice(songOrNull) : null;
+    const scopeId = this.integrations.getScope().scopeId;
+    try {
+      if (saved) {
+        this.integrations.choose(playlist.id, position, choice, { expectedScopeId: scopeId });
+      } else {
+        this.integrationDrafts = this.integrationDrafts.map((item) => {
+          if (item.id !== playlist.id) return item;
+          return {
+            ...item,
+            entries: item.entries.map((entry, idx) => (idx === position ? { ...entry, choice } : entry)),
+          };
+        });
+      }
+      this.integrationReviewPosition = null;
+      this.integrationReviewQuery = '';
+      this.integrationPlayConfirmOpen = false;
+      this.integrationNote = songOrNull
+        ? `Ocorrência #${position + 1} associada manualmente a "${songOrNull.title}".`
+        : `Ocorrência #${position + 1} voltou para correspondência automática.`;
+      this.renderView();
+    } catch (err) {
+      const msg = err instanceof ImportFileError ? err.message : 'Não foi possível atualizar a associação.';
+      this.integrationNote = msg;
+      this.toast(msg);
+      this.renderView();
+    }
+  }
+
+  renderIntegrationsView() {
+    const scope = this.integrations.getScope();
+    const savedLists = this.integrations.list();
+    const matcher = this.integrationMatcher || new ImportMatcher(this.library);
+    const { playlist: selected, saved: isSelectedSaved } = this._getSelectedIntegrationPlaylist();
+
+    this.el.viewTitle.textContent = 'Integrações';
+    this.el.viewMeta.textContent = `${scope.label} · ${savedLists.length} playlist(s) salva(s) · 100% local neste navegador (piloto 0.2.6)`;
+
+    const noteHtml = this.integrationNote
+      ? `<div class="banner"><div><strong>Aviso das Integrações</strong><span>${escapeHtml(this.integrationNote)}</span></div></div>`
+      : '';
+
+    // 1) Revisão e associação manual por ocorrência
+    if (selected && this.integrationReviewPosition !== null && selected.entries[this.integrationReviewPosition]) {
+      const pos = this.integrationReviewPosition;
+      const entry = selected.entries[pos];
+      const match = matcher.match(entry);
+      const trackMeta = [entry.track.artist, entry.track.album, entry.track.reference, entry.track.fileName]
+        .filter(Boolean)
+        .join(' · ');
+
+      this.el.viewContent.innerHTML = `
+        <div class="integration-stack">
+          ${noteHtml}
+          <div class="connect-card">
+            <div class="integration-toolbar">
+              <div>
+                <h3>Associar ocorrência #${pos + 1} de ${selected.entries.length}</h3>
+                <div class="integration-entry-title">${escapeHtml(trackDisplayLabel(entry.track))}</div>
+                <div class="integration-entry-sub">${escapeHtml(trackMeta || 'Sem metadados adicionais')}</div>
+              </div>
+              <button type="button" class="btn btn-sm" id="btn-integration-review-back">← Voltar para a playlist</button>
+            </div>
+            <p class="sync-note">
+              Esta associação vale apenas para a ocorrência <strong>#${pos + 1}</strong> (preserva repetições A, B, A e versões diferentes).
+              ${match.song ? ` Associação atual: <strong>${escapeHtml(match.song.title)}</strong> · ${escapeHtml(match.song.artist)}.` : ' Nenhuma faixa associada ainda.'}
+            </p>
+            <div class="action-row">
+              ${entry.choice ? '<button type="button" class="btn btn-sm" id="btn-integration-clear-choice">Voltar à busca automática</button>' : ''}
+              <button type="button" class="btn btn-sm" id="btn-integration-review-open-files">Abrir mais músicas</button>
+            </div>
+            <div class="search-wrap" style="margin-top:4px">
+              <svg class="search-icon" width="18" height="18"><use href="#ic-search"/></svg>
+              <input id="integration-review-search" class="search-input" type="search" autocomplete="off"
+                     value="${escapeHtml(this.integrationReviewQuery)}"
+                     placeholder="Buscar na biblioteca local por título, artista, álbum ou pasta (ignora acentos)">
+            </div>
+            <div id="integration-review-results"></div>
+          </div>
+        </div>
+      `;
+
+      const renderCandidates = () => {
+        const box = document.getElementById('integration-review-results');
+        if (!box) return;
+        const query = this.integrationReviewQuery.trim();
+        const candidates = (!query && match.suggestions.length > 0)
+          ? match.suggestions
+          : matcher.search(query);
+        if (!candidates.length) {
+          box.innerHTML = '<div class="panel empty-state"><h3>Nenhuma faixa encontrada na biblioteca</h3><p>Tente outro termo sem acentos ou abra mais arquivos locais para reavaliar.</p></div>';
+          return;
+        }
+        box.innerHTML = `
+          <ul class="integration-entry-list">
+            ${candidates.map((song) => `
+              <li class="integration-entry-row">
+                <div class="integration-entry-main">
+                  <div class="integration-entry-title">${escapeHtml(song.title)}</div>
+                  <div class="integration-entry-sub">${escapeHtml(song.artist)} · ${escapeHtml(song.album)}${song.durationMs ? ` · ${escapeHtml(millisText(song.durationMs))}` : ''}</div>
+                </div>
+                <div class="integration-entry-actions">
+                  <button type="button" class="btn btn-sm" data-audition-rec="${escapeHtml(song.recordingId)}">Ouvir</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-choose-rec="${escapeHtml(song.recordingId)}">Associar</button>
+                </div>
+              </li>
+            `).join('')}
+          </ul>
+        `;
+
+        box.querySelectorAll('[data-choose-rec]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const song = this.byRecordingId.get(btn.dataset.chooseRec);
+            if (song) this._applyIntegrationChoice(pos, song);
+          });
+        });
+        box.querySelectorAll('[data-audition-rec]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const song = this.byRecordingId.get(btn.dataset.auditionRec);
+            if (!song) return;
+            this.queue.setQueue([this.trackToQueueItem(song)], 0, {
+              saveCurrentLabel: this.queue.queue.length > 0 ? 'Antes da prévia de associação' : null,
+            });
+            await this.loadCurrentTrack({ autoplay: true });
+            this.persistCheckpoint(true);
+            this.pushConnectState(true);
+            this.toast(`Prévia: "${song.title}" (fila anterior preservada em Sessões e retomada).`);
+          });
+        });
+      };
+
+      renderCandidates();
+
+      document.getElementById('btn-integration-review-back')?.addEventListener('click', () => {
+        this.integrationReviewPosition = null;
+        this.integrationReviewQuery = '';
+        this.renderView();
+      });
+      document.getElementById('btn-integration-clear-choice')?.addEventListener('click', () => {
+        this._applyIntegrationChoice(pos, null);
+      });
+      document.getElementById('btn-integration-review-open-files')?.addEventListener('click', () => {
+        this.el.filePicker.click();
+      });
+      document.getElementById('integration-review-search')?.addEventListener('input', (e) => {
+        this.integrationReviewQuery = e.target.value;
+        renderCandidates();
+      });
+      return;
+    }
+
+    // 2) Mapeamento de colunas YouTube Takeout CSV
+    if (this.integrationCsv) {
+      const csv = this.integrationCsv;
+      const mapping = this.integrationCsvMapping || { ...csv.defaults };
+      const samples = csv.sampleRows(3);
+      const identifiable = mapping.title >= 0 || mapping.videoId >= 0;
+
+      this.el.viewContent.innerHTML = `
+        <div class="integration-stack">
+          ${noteHtml}
+          <div class="connect-card">
+            <div class="integration-toolbar">
+              <div>
+                <h3>Mapear colunas do CSV (YouTube Takeout)</h3>
+                <p class="sync-note">${csv.rowCount} linha(s) detectadas · Escolha a coluna de Título ou ID do vídeo antes de gerar a prévia.</p>
+              </div>
+              <button type="button" class="btn btn-sm" id="btn-integration-csv-cancel">Cancelar</button>
+            </div>
+            <div class="integration-field">
+              <label for="integration-csv-name">Nome da playlist</label>
+              <input id="integration-csv-name" class="text-input" type="text" value="${escapeHtml(this.integrationCsvName || csv.name)}">
+            </div>
+            <div class="integration-grid">
+              ${CSV_FIELDS.map((field) => `
+                <div class="integration-field">
+                  <label for="csv-map-${field.key}">${escapeHtml(field.label)}</label>
+                  <select id="csv-map-${field.key}" class="select-input" data-csv-field="${field.key}">
+                    <option value="-1" ${mapping[field.key] < 0 ? 'selected' : ''}>Ignorar</option>
+                    ${csv.columns.map((col, idx) => `
+                      <option value="${idx}" ${mapping[field.key] === idx ? 'selected' : ''}>${escapeHtml(col || `Coluna ${idx + 1}`)}</option>
+                    `).join('')}
+                  </select>
+                </div>
+              `).join('')}
+            </div>
+            ${samples.length ? `
+              <div>
+                <div class="insight-kpi-label" style="margin-bottom:6px">Amostra das primeiras linhas</div>
+                <table class="integration-sample-table">
+                  <thead>
+                    <tr>${csv.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr>
+                  </thead>
+                  <tbody>
+                    ${samples.map((row) => `<tr>${csv.columns.map((_, idx) => `<td>${escapeHtml(row[idx] || '')}</td>`).join('')}</tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+            ` : ''}
+            <div class="action-row">
+              <button type="button" class="btn btn-primary" id="btn-integration-csv-preview" ${identifiable ? '' : 'disabled'}>Ver prévia da importação</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('integration-csv-name')?.addEventListener('input', (e) => {
+        this.integrationCsvName = e.target.value;
+      });
+      this.el.viewContent.querySelectorAll('[data-csv-field]').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          this.integrationCsvMapping = {
+            ...mapping,
+            [sel.dataset.csvField]: Number(sel.value),
+          };
+          this.renderView();
+        });
+      });
+      document.getElementById('btn-integration-csv-cancel')?.addEventListener('click', () => {
+        this.integrationCsv = null;
+        this.integrationCsvMapping = null;
+        this.integrationCsvName = '';
+        this.renderView();
+      });
+      document.getElementById('btn-integration-csv-preview')?.addEventListener('click', () => {
+        try {
+          const built = csv.buildPlaylist(this.integrationCsvMapping || mapping, this.integrationCsvName);
+          const draft = built.draft();
+          this.integrationCsv = null;
+          this.integrationCsvMapping = null;
+          this.integrationCsvName = '';
+          this.integrationDrafts = [draft];
+          this.integrationSelectedId = draft.id;
+          this.integrationPendingOnly = false;
+          this.integrationNote = this.integrations.getById(draft.id)
+            ? 'Esta playlist já foi importada neste escopo. As associações salvas foram mantidas.'
+            : 'Prévia do CSV pronta. Revise as correspondências e confirme para salvar.';
+          this.renderView();
+        } catch (err) {
+          this.integrationNote = err instanceof ImportFileError ? err.message : 'Confira o mapeamento de colunas.';
+          this.renderView();
+        }
+      });
+      return;
+    }
+
+    // 3) Detalhe / prévia de uma playlist selecionada
+    if (selected) {
+      const matches = matcher.matchAll(selected.entries);
+      const plan = planImportedPlaylistPlayback(selected, matches, this.byRecordingId);
+      const pendingCount = selected.entries.length - plan.foundCount;
+      const filteredRows = filterPlaylistEntries(selected, matches, this.searchQuery, {
+        pendingOnly: this.integrationPendingOnly,
+      });
+      const deleteConfirmOpen = this.integrationDeleteConfirmId === selected.id;
+
+      const statusMeta = (m) => {
+        if (m.kind === ImportMatchKind.FOUND) {
+          return { cls: 'found', label: 'Encontrada', detail: `${m.song.title} · ${m.song.artist}` };
+        }
+        if (m.kind === ImportMatchKind.REVIEW) {
+          return { cls: 'review', label: 'Revisar versão', detail: `${m.suggestions.length} candidata(s) — toque para associar sem confundir versões` };
+        }
+        if (m.kind === ImportMatchKind.UNAVAILABLE) {
+          return { cls: 'unavailable', label: 'Indisponível', detail: 'Abra os arquivos locais ou associe outra faixa' };
+        }
+        return { cls: 'missing', label: 'Pendente', detail: 'Ausente na biblioteca atual — toque para buscar' };
+      };
+
+      const playConfirmHtml = this.integrationPlayConfirmOpen ? `
+        <div id="integration-play-confirm" class="integration-confirm-box" role="alertdialog" aria-label="Confirmar reprodução de correspondências válidas">
+          <strong>Confirmar reprodução de ${plan.foundCount} correspondência(s) válida(s)?</strong>
+          <p class="sync-note">
+            A ordem e as repetições (A, B, A) das faixas encontradas serão mantidas.
+            ${plan.skippedCount > 0 ? `${plan.skippedCount} pendência(s)/ausente(s) serão ignoradas na fila, mas permanecem preservadas na playlist.` : 'Todas as ocorrências possuem correspondência válida.'}
+            ${this.queue.queue.length > 0 ? ' Sua fila anterior será preservada em Sessões e retomada.' : ''}
+          </p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-integration-confirm-play">Confirmar e tocar correspondências</button>
+            <button type="button" class="btn btn-sm" id="btn-integration-cancel-play">Cancelar</button>
+          </div>
+        </div>
+      ` : '';
+
+      const deleteConfirmHtml = deleteConfirmOpen ? `
+        <div id="integration-delete-confirm" class="confirm-box" role="alertdialog" aria-label="Confirmar remoção da playlist">
+          <strong>Remover "${escapeHtml(selected.name)}" de ${escapeHtml(scope.label)}?</strong>
+          <p class="sync-note">Os arquivos de áudio locais nunca são alterados nem excluídos.</p>
+          <div class="action-row">
+            <button type="button" class="btn btn-danger btn-sm" id="btn-integration-confirm-delete">Confirmar remoção</button>
+            <button type="button" class="btn btn-sm" id="btn-integration-cancel-delete">Cancelar</button>
+          </div>
+        </div>
+      ` : '';
+
+      this.el.viewContent.innerHTML = `
+        <div class="integration-stack">
+          ${noteHtml}
+          <div class="integration-hero">
+            <div class="integration-toolbar">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <h2 style="margin:0">${escapeHtml(selected.name)}</h2>
+                  <span class="sync-tag">${isSelectedSaved ? `Salva · ${escapeHtml(scope.label)}` : 'Prévia não salva'}</span>
+                </div>
+                <p class="sync-note" style="margin-top:4px">
+                  ${selected.entries.length} ocorrência(s) · ${plan.foundCount} com correspondência · ${pendingCount} pendente(s)
+                  ${plan.reviewCount ? ` (${plan.reviewCount} para revisar versão)` : ''}
+                </p>
+              </div>
+              <button type="button" class="btn btn-sm" id="btn-integration-back">← Voltar</button>
+            </div>
+            <div class="action-row">
+              ${!isSelectedSaved
+                ? '<button type="button" class="btn btn-primary" id="btn-integration-save-draft">Confirmar e salvar playlist</button>'
+                : `<button type="button" class="btn btn-primary" id="btn-integration-request-play" ${plan.foundCount === 0 ? 'disabled' : ''}>Tocar correspondências válidas (${plan.foundCount})</button>`}
+              <button type="button" class="btn btn-sm" id="btn-integration-reevaluate">Reavaliar biblioteca</button>
+              <button type="button" class="btn btn-sm" id="btn-integration-open-files">Abrir músicas</button>
+              ${pendingCount > 0 ? `<button type="button" class="integration-filter-chip" id="btn-integration-pending-only" aria-pressed="${String(this.integrationPendingOnly)}">Somente pendentes (${pendingCount})</button>` : ''}
+              ${isSelectedSaved ? '<button type="button" class="btn btn-danger btn-sm" id="btn-integration-request-delete">Remover</button>' : ''}
+            </div>
+            ${playConfirmHtml}
+            ${deleteConfirmHtml}
+          </div>
+
+          <div class="panel">
+            ${filteredRows.length === 0
+              ? '<div class="empty-state"><h3>Nenhuma ocorrência corresponde ao filtro</h3><p>Limpe a busca sem acentos ou desative "Somente pendentes" para ver toda a playlist.</p></div>'
+              : `<ul class="integration-entry-list">
+                  ${filteredRows.map(({ position, entry, match }) => {
+                    const st = statusMeta(match);
+                    const rawMeta = [entry.track.artist, entry.track.album, entry.track.reference, entry.track.fileName]
+                      .filter(Boolean)
+                      .join(' · ');
+                    return `
+                      <li class="integration-entry-row">
+                        <div class="integration-entry-main">
+                          <div class="integration-entry-title">${position + 1}. ${escapeHtml(trackDisplayLabel(entry.track))}</div>
+                          ${rawMeta ? `<div class="integration-entry-sub">${escapeHtml(rawMeta)}</div>` : ''}
+                          <div class="integration-entry-sub">${escapeHtml(st.detail)}</div>
+                        </div>
+                        <div class="integration-entry-actions">
+                          <span class="match-badge ${st.cls}">${escapeHtml(st.label)}</span>
+                          <button type="button" class="btn btn-sm" data-review-pos="${position}">
+                            ${match.kind === ImportMatchKind.FOUND ? 'Alterar' : 'Associar'}
+                          </button>
+                        </div>
+                      </li>
+                    `;
+                  }).join('')}
+                </ul>`}
+          </div>
+        </div>
+      `;
+
+      document.getElementById('btn-integration-back')?.addEventListener('click', () => {
+        if (isSelectedSaved) {
+          this.integrationDrafts = this.integrationDrafts.filter((d) => d.id !== selected.id);
+        }
+        this.integrationSelectedId = null;
+        this.integrationPlayConfirmOpen = false;
+        this.integrationDeleteConfirmId = null;
+        this.integrationNote = '';
+        this.renderView();
+      });
+      document.getElementById('btn-integration-save-draft')?.addEventListener('click', () => {
+        try {
+          const scopeId = this.integrations.getScope().scopeId;
+          const res = this.integrations.add(selected, { confirmed: true, expectedScopeId: scopeId });
+          this.integrationDrafts = this.integrationDrafts.filter((d) => d.id !== selected.id);
+          this.integrationSelectedId = res.saved.id;
+          this.integrationNote = res.alreadyExisted
+            ? 'Esta playlist já estava salva neste escopo.'
+            : `Playlist "${res.saved.name}" salva localmente em ${scope.label}.`;
+          this.toast(this.integrationNote);
+          this.renderView();
+        } catch (err) {
+          this.integrationNote = err instanceof ImportFileError ? err.message : 'Não foi possível salvar a playlist.';
+          this.toast(this.integrationNote);
+          this.renderView();
+        }
+      });
+      document.getElementById('btn-integration-request-play')?.addEventListener('click', () => {
+        this.integrationPlayConfirmOpen = true;
+        this.integrationDeleteConfirmId = null;
+        this.renderView();
+      });
+      document.getElementById('btn-integration-cancel-play')?.addEventListener('click', () => {
+        this.integrationPlayConfirmOpen = false;
+        this.renderView();
+      });
+      document.getElementById('btn-integration-confirm-play')?.addEventListener('click', async () => {
+        const res = applyConfirmedImportPlayback(this.queue, plan, {
+          confirmed: true,
+          trackToQueueItem: (song) => this.trackToQueueItem(song),
+        });
+        this.integrationPlayConfirmOpen = false;
+        if (!res.ok) {
+          this.toast('Nenhuma correspondência válida disponível na biblioteca atual.');
+          this.renderView();
+          return;
+        }
+        await this.loadCurrentTrack({ autoplay: true });
+        this.persistCheckpoint(true);
+        this.pushConnectState(true);
+        this.updateBadges();
+        this.toast(
+          res.preservedPreviousQueue
+            ? `Tocando ${res.appliedCount} correspondência(s). Fila anterior preservada em Sessões e retomada.`
+            : `Tocando ${res.appliedCount} correspondência(s) da playlist "${selected.name}".`,
+        );
+        this.renderView();
+      });
+      document.getElementById('btn-integration-reevaluate')?.addEventListener('click', () => {
+        this.reevaluateIntegrations({ render: true });
+        this.toast('Correspondências reavaliadas com a biblioteca atual.');
+      });
+      document.getElementById('btn-integration-open-files')?.addEventListener('click', () => {
+        this.el.filePicker.click();
+      });
+      document.getElementById('btn-integration-pending-only')?.addEventListener('click', () => {
+        this.integrationPendingOnly = !this.integrationPendingOnly;
+        this.renderView();
+      });
+      document.getElementById('btn-integration-request-delete')?.addEventListener('click', () => {
+        this.integrationDeleteConfirmId = selected.id;
+        this.integrationPlayConfirmOpen = false;
+        this.renderView();
+      });
+      document.getElementById('btn-integration-cancel-delete')?.addEventListener('click', () => {
+        this.integrationDeleteConfirmId = null;
+        this.renderView();
+      });
+      document.getElementById('btn-integration-confirm-delete')?.addEventListener('click', () => {
+        try {
+          this.integrations.remove(selected.id, {
+            confirmed: true,
+            expectedScopeId: this.integrations.getScope().scopeId,
+          });
+          this.integrationSelectedId = null;
+          this.integrationDeleteConfirmId = null;
+          this.integrationNote = `Playlist "${selected.name}" removida de ${scope.label}.`;
+          this.toast(this.integrationNote);
+          this.renderView();
+        } catch (err) {
+          this.toast(err instanceof ImportFileError ? err.message : 'Não foi possível remover a playlist.');
+        }
+      });
+      this.el.viewContent.querySelectorAll('[data-review-pos]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.integrationReviewPosition = Number(btn.dataset.reviewPos);
+          this.integrationReviewQuery = '';
+          this.integrationPlayConfirmOpen = false;
+          this.renderView();
+        });
+      });
+      return;
+    }
+
+    // 4) Seleção de múltiplas playlists encontradas no mesmo arquivo
+    if (this.integrationDrafts.length > 0) {
+      const visibleDrafts = filterSavedPlaylists(this.integrationDrafts, this.searchQuery);
+      this.el.viewContent.innerHTML = `
+        <div class="integration-stack">
+          ${noteHtml}
+          <div class="connect-card">
+            <div class="integration-toolbar">
+              <div>
+                <h3>Playlists encontradas no arquivo (${this.integrationDrafts.length})</h3>
+                <p class="sync-note">Abra cada playlist para ver a prévia, revisar pendências e confirmar o salvamento em ${escapeHtml(scope.label)}.</p>
+              </div>
+              <button type="button" class="btn btn-sm" id="btn-integration-clear-drafts">← Voltar</button>
+            </div>
+            <ul class="integration-entry-list">
+              ${visibleDrafts.map((draft) => `
+                <li class="integration-entry-row">
+                  <div class="integration-entry-main">
+                    <div class="integration-entry-title">${escapeHtml(draft.name)}</div>
+                    <div class="integration-entry-sub">${draft.entries.length} faixa(s) na prévia</div>
+                  </div>
+                  <div class="integration-entry-actions">
+                    <button type="button" class="btn btn-primary btn-sm" data-open-draft="${escapeHtml(draft.id)}">Ver prévia</button>
+                  </div>
+                </li>
+              `).join('')}
+            </ul>
+          </div>
+        </div>
+      `;
+      document.getElementById('btn-integration-clear-drafts')?.addEventListener('click', () => {
+        this.integrationDrafts = [];
+        this.renderView();
+      });
+      this.el.viewContent.querySelectorAll('[data-open-draft]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.integrationSelectedId = btn.dataset.openDraft;
+          this.integrationPendingOnly = false;
+          this.renderView();
+        });
+      });
+      return;
+    }
+
+    // 5) Tela inicial de Integrações
+    const filteredSaved = filterSavedPlaylists(savedLists, this.searchQuery);
+    const restoreConfirmHtml = this.integrationRestorePending ? `
+      <div id="integration-restore-confirm" class="integration-confirm-box" role="alertdialog" aria-label="Confirmar restauração de backup">
+        <strong>Restaurar ${this.integrationRestorePending.length} playlist(s) (${this.integrationRestorePending.reduce((acc, l) => acc + l.entries.length, 0)} faixa(s))?</strong>
+        <p class="sync-note">
+          As playlists existentes em <strong>${escapeHtml(scope.label)}</strong> serão mantidas, sem duplicar listas idênticas, e cada faixa será reavaliada na biblioteca local.
+        </p>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-integration-confirm-restore">Confirmar restauração</button>
+          <button type="button" class="btn btn-sm" id="btn-integration-cancel-restore">Cancelar</button>
+        </div>
+      </div>
+    ` : '';
+
+    this.el.viewContent.innerHTML = `
+      <div class="integration-stack">
+        ${noteHtml}
+        <div class="integration-hero">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <h2 style="margin:0">Importar e exportar playlists por arquivo</h2>
+            <span class="sync-tag">Escopo: ${escapeHtml(scope.label)}</span>
+          </div>
+          <p class="sync-note">
+            Importe arquivos <strong>Spotify JSON</strong>, <strong>YouTube Takeout CSV</strong> (com mapeamento de colunas) ou <strong>M3U/M3U8 de arquivos</strong>, além de importar e exportar o <strong>backup Ouvira JSON v1</strong>.
+            Processamento 100% local neste navegador, sem rede, rejeitando HLS/streaming e arquivos acima de 8 MB, sem salvar caminhos nem segredos.
+          </p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="btn-integration-pick">Escolher arquivo (JSON, CSV, M3U/M3U8)</button>
+            <button type="button" class="btn" id="btn-integration-restore-pick">Restaurar backup Ouvira (.json)</button>
+            <button type="button" class="btn" id="btn-integration-export" ${savedLists.length === 0 ? 'disabled' : ''}>Exportar backup Ouvira (.json)</button>
+            <button type="button" class="btn btn-sm" id="btn-integration-reevaluate">Reavaliar biblioteca (${this.library.length})</button>
+          </div>
+          ${restoreConfirmHtml}
+        </div>
+
+        <div class="connect-card">
+          <div class="integration-toolbar">
+            <h3>Playlists importadas neste escopo (${filteredSaved.length})</h3>
+            <span class="sync-tag">${this.library.length} faixa(s) na biblioteca atual</span>
+          </div>
+          ${filteredSaved.length === 0
+            ? `<div class="empty-state">
+                 <h3>${savedLists.length === 0 ? 'Nenhuma playlist importada neste escopo' : 'Nenhuma playlist encontrada na busca'}</h3>
+                 <p>${savedLists.length === 0 ? 'Escolha um arquivo Spotify JSON, YouTube Takeout CSV, M3U/M3U8 de arquivos ou restaure um backup Ouvira JSON v1.' : 'Tente outro termo sem acentos para localizar playlists ou pendências.'}</p>
+               </div>`
+            : `<ul class="integration-entry-list">
+                 ${filteredSaved.map((list) => {
+                   const m = matcher.matchAll(list.entries);
+                   const found = m.filter((x) => x.kind === ImportMatchKind.FOUND).length;
+                   const pending = list.entries.length - found;
+                   return `
+                     <li class="integration-entry-row">
+                       <div class="integration-entry-main">
+                         <div class="integration-entry-title">${escapeHtml(list.name)}</div>
+                         <div class="integration-entry-sub">${list.entries.length} ocorrência(s) · ${found} encontrada(s) · ${pending} pendente(s)</div>
+                       </div>
+                       <div class="integration-entry-actions">
+                         <span class="match-badge ${pending === 0 ? 'found' : 'review'}">${pending === 0 ? 'Pronta' : `${pending} pendente(s)`}</span>
+                         <button type="button" class="btn btn-primary btn-sm" data-open-saved="${escapeHtml(list.id)}">Abrir</button>
+                       </div>
+                     </li>
+                   `;
+                 }).join('')}
+               </ul>`}
+        </div>
+      </div>
+    `;
+
+    document.getElementById('btn-integration-pick')?.addEventListener('click', () => {
+      this.integrationScopeWhenPicked = this.integrations.getScope().scopeId;
+      this.el.importPlaylistPicker?.click();
+    });
+    document.getElementById('btn-integration-restore-pick')?.addEventListener('click', () => {
+      this.integrationScopeWhenPicked = this.integrations.getScope().scopeId;
+      this.el.importBackupPicker?.click();
+    });
+    document.getElementById('btn-integration-export')?.addEventListener('click', () => {
+      this.exportIntegrationsBackupFile();
+    });
+    document.getElementById('btn-integration-reevaluate')?.addEventListener('click', () => {
+      this.reevaluateIntegrations({ render: true });
+      this.toast('Playlists reavaliadas com a biblioteca atual.');
+    });
+    document.getElementById('btn-integration-cancel-restore')?.addEventListener('click', () => {
+      this.integrationRestorePending = null;
+      this.renderView();
+    });
+    document.getElementById('btn-integration-confirm-restore')?.addEventListener('click', () => {
+      try {
+        const res = this.integrations.restore(this.integrationRestorePending, {
+          confirmed: true,
+          expectedScopeId: this.integrations.getScope().scopeId,
+        });
+        this.integrationRestorePending = null;
+        this.integrationNote = `Backup restaurado: ${res.addedCount} nova(s) playlist(s) adicionada(s) em ${scope.label}.`;
+        this.toast(this.integrationNote);
+        this.renderView();
+      } catch (err) {
+        this.integrationNote = err instanceof ImportFileError ? err.message : 'Falha ao restaurar o backup.';
+        this.toast(this.integrationNote);
+        this.renderView();
+      }
+    });
+    this.el.viewContent.querySelectorAll('[data-open-saved]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.integrationSelectedId = btn.dataset.openSaved;
+        this.integrationPendingOnly = false;
+        this.integrationPlayConfirmOpen = false;
+        this.integrationDeleteConfirmId = null;
+        this.renderView();
+      });
+    });
+  }
+
+  toast(msg) {
+    this.el.toast.textContent = msg;
+    this.el.toast.hidden = false;
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => {
+      this.el.toast.hidden = true;
+    }, 3600);
+  }
+}
+
+window.ouviraWeb = new OuviraWebApp();

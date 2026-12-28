@@ -1,0 +1,17 @@
+{
+  "name": "Ouvira Web",
+  "short_name": "Ouvira",
+  "description": "Player local e Ouvira Connect 0.2.6 com identidade Ouvira",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101016",
+  "theme_color": "#101016",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

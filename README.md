@@ -9,17 +9,19 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-BOM_2026.06-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Media3](https://img.shields.io/badge/Media3-1.9.1-FF6F00?style=for-the-badge&labelColor=1B1925)](app/src/main/java/app/ouvira/MusicService.kt)
-[![Testes](https://img.shields.io/badge/Testes-61%2F61_passando-22C55E?style=for-the-badge&labelColor=1B1925)](#-qualidade-e-status-dos-testes)
+[![Testes](https://img.shields.io/badge/Testes-JUnit%20%2B%20Robolectric-22C55E?style=for-the-badge&labelColor=1B1925)](#-qualidade-e-status-dos-testes)
 
 <p align="center">
   <strong>Player de música nativo para Android</strong> com design elegante inspirado no Samsung Music / One UI,<br/>
   biblioteca híbrida (armazenamento local + Google Drive), modo viagem offline e integração com <strong>Android Auto</strong>.<br/>
-  Zero servidor intermediário: suas músicas ficam no seu celular e no seu próprio Drive.
+  Seus arquivos de música ficam nas suas fontes. A conta opcional sincroniza metadados.
 </p>
 
 [Recursos](#-recursos-principais) • [Arquitetura](#-arquitetura) • [Stack](#-stack-tecnológica) • [Primeiro Uso](#-primeiro-uso) • [Google Drive](#-configuração-do-google-drive-automático) • [Compilação](#-compilação-e-testes) • [Design System](#-design-system)
 
 </div>
+
+**Piloto privado** · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
 
 **[Baixar o APK 0.1.9 para Android](https://github.com/RafaelADSdev/Ouvira/releases/download/v0.1.9/Ouvira-0.1.9.apk)** · [Todos os arquivos e somas SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v0.1.9)
 
@@ -318,7 +320,7 @@ O script executa testes, Lint, build release, validação do AAB (`bundletool`),
 
 | Verificação | Status | Detalhes |
 | --- | :---: | --- |
-| **Testes automatizados (JUnit + Robolectric)** | ✅ **61 / 61** | Biblioteca, cópias offline, Drive com respostas simuladas, capas, equalizador, migração, estatísticas, Replay, UI Compose, catálogo e ícones automotivos |
+| **Testes automatizados (JUnit + Robolectric)** | ✅ **Validados no piloto** | Biblioteca, cópias offline, Drive com respostas simuladas, capas, equalizador, migração, estatísticas, Replay, UI Compose, catálogo e ícones automotivos |
 | **Persistência em escala** | ✅ **Aprovada** | Inserção e reabertura de **5.000 faixas** no Room preservando fila e playlists |
 | **Compilação Release (R8 minify + shrink)** | ✅ **Aprovada** | APK assinado com alinhamento de 16 KB conferido e AAB validado com a mesma assinatura |
 | **Android Lint (`lintDebug`)** | ✅ **0 erros** | Provedores privados (`exported=false`) e serviço de mídia restrito a controladores confiáveis |

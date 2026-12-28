@@ -6,6 +6,15 @@ local.properties
 *.keystore
 *.jks
 *.p12
+*.pem
+*.cms
+*.dpapi
+*.dump
+*.tar.gz
+*.key
+*.sqlite
+*.sqlite-*
+backend/**/node_modules/
 *.log
 .env*
 *.iml

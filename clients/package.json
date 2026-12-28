@@ -1,0 +1,16 @@
+{
+  "name": "ouvira-clients",
+  "version": "0.2.6-dev",
+  "private": true,
+  "type": "module",
+  "description": "Clientes Web, Windows e Ouvira Connect local para Ouvira 0.2.6 (sem dependências externas em produção)",
+  "devDependencies": { "@electric-sql/pglite": "0.6.4" },
+  "scripts": {
+    "start": "node connect/cli.mjs",
+    "start:dev": "node connect/cli.mjs --port 47821",
+    "test": "node --test connect/test/*.test.mjs",
+    "build:windows": "dotnet build windows/Ouvira.Windows.sln -c Release",
+    "test:windows": "dotnet run --project windows/Ouvira.Windows.Tests/Ouvira.Windows.Tests.csproj -c Release",
+    "package:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File windows/scripts/package-windows.ps1"
+  }
+}

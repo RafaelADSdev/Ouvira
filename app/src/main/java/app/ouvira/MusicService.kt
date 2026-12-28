@@ -33,7 +33,8 @@ class PlaybackState {
 
 class MusicService:MediaLibraryService(),Player.Listener {
     private val app get()=application as Ouvira
-    private val state get()=app.playback
+    private val profile by lazy { app.profiles.active }
+    private val state get()=profile.playback
     private val owner=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private lateinit var main:ExoPlayer
     private lateinit var library:MediaLibrarySession
@@ -48,14 +49,33 @@ class MusicService:MediaLibraryService(),Player.Listener {
     private var overlap:ExoPlayer?=null
     private var overlapId=""
     private var lastSave=0L
-    private val meter=ListeningMeter()
+    private var meter=ListeningMeter()
+    private var measuredGeneration=-1L
+    private var requestedVolume=1f
+    private val cappedVolume get()=minOf(requestedVolume,FamilyGate.volumeLimit(app,profile.id))
+    private var blend=0f
+    private fun applyVolume() {
+        val level=cappedVolume
+        val lead=level*(1f-blend)
+        if(main.volume!=lead)main.volume=lead
+        overlap?.let { if(it.volume!=level*blend)it.volume=level*blend }
+        excerptPlayer?.let { if(it.volume!=level)it.volume=level }
+    }
+    private fun canResume():Boolean {
+        if(!FamilyGate.isProtected(app,profile.id))return true
+        val song=app.library.value.byId[current] ?: return false
+        return app.permits(song)
+    }
     private var excerptPlayer:ExoPlayer?=null
     private fun measure(id:String,force:Boolean=true){
-        val rows=meter.update(id,android.os.SystemClock.elapsedRealtime(),System.currentTimeMillis(),
+        val privacy=profile.privacy
+        val generation=privacy.generation
+        if(measuredGeneration!=generation) { meter=ListeningMeter();measuredGeneration=generation }
+        val rows=meter.update(if(privacy.enabled)id else "",android.os.SystemClock.elapsedRealtime(),System.currentTimeMillis(),
             java.time.ZoneId.systemDefault(),force)
         if(rows.isNotEmpty()) app.scope.launch {
             try {
-                app.dao.record(rows)
+                privacy.save(rows,generation)
                 catalog.refresh(library,CarChange.LISTENING)
             }
             catch(e:android.database.sqlite.SQLiteException){ app.notices.tryEmit("Não foi possível salvar a escuta.") }
@@ -68,7 +88,8 @@ class MusicService:MediaLibraryService(),Player.Listener {
 
     override fun onCreate(){
         super.onCreate()
-        cache=SimpleCache(File(cacheDir,"stream"),LeastRecentlyUsedCacheEvictor(160L*1024*1024),StandaloneDatabaseProvider(this))
+        app.profiles.playerRunning.value=true
+        cache=SimpleCache(File(cacheDir,profile.prefix+"stream"),LeastRecentlyUsedCacheEvictor(160L*1024*1024),StandaloneDatabaseProvider(this))
         val net=ResolvingDataSource.Factory(DefaultHttpDataSource.Factory()) { spec ->
             try {
                 val email=spec.key?.substringAfter("g:")?.substringBefore(':') ?: throw IOException()
@@ -83,6 +104,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
             val requested=spec.uri.lastPathSegment ?: throw IOException()
             val id=app.library.value.byId[requested]?.id ?: requested
             val song=runBlocking { app.dao.find(id) } ?: throw IOException()
+            if(!app.permits(song))throw IOException("Acesso revogado")
             when {
                 song.offline && app.files.readable(song.local) -> spec.withUri(Uri.parse(song.local))
                 song.hidden || song.trashed || !song.cloud -> throw IOException("Arquivo indisponível")
@@ -92,12 +114,14 @@ class MusicService:MediaLibraryService(),Player.Listener {
             }
         }
         main=newPlayer(true)
+        applyVolume()
         main.addListener(this)
         val forwarding=object:ForwardingPlayer(main){
             override fun pause(){ cancelWait(); super.pause() }
             override fun stop(){ cancelWait(); super.stop() }
-            override fun setPlayWhenReady(value:Boolean){ if(!value) cancelWait();super.setPlayWhenReady(value) }
-            override fun play(){ waiting=false; super.play() }
+            override fun setPlayWhenReady(value:Boolean){ if(!value) cancelWait();if(!value || canResume())super.setPlayWhenReady(value) }
+            override fun setVolume(volume:Float){ requestedVolume=volume.coerceIn(0f,1f);applyVolume() }
+            override fun play(){ waiting=false; if(canResume())super.play() }
         }
         val activity=PendingIntent.getActivity(this,1,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
         catalog=MediaCatalog(app,owner)
@@ -106,10 +130,10 @@ class MusicService:MediaLibraryService(),Player.Listener {
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV,true)
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT,true)
             }).build()
-        app.scope.launch {
+        profile.finalWrites=app.scope.launch {
             var previous:Checkpoint?=null
             for(q in checkpoints) {
-                app.dao.save(q)
+                profile.db.dao().save(q)
                 val old=previous
                 if(old==null || old.current!=q.current || old.ids!=q.ids)
                     catalog.refresh(library,CarChange.QUEUE)
@@ -137,6 +161,11 @@ class MusicService:MediaLibraryService(),Player.Listener {
             if(index===app.loadingLibrary) return@collect
             val oldArt=tracks[current]?.art
             tracks=index.byId
+            if(current.isNotEmpty() && current !in tracks) { cancelWait(); main.pause(); endFade() }
+            if(overlapId !in tracks && overlap!=null)endFade()
+            for(i in main.mediaItemCount-1 downTo 0) {
+                if(main.getMediaItemAt(i).mediaId !in tracks) main.removeMediaItem(i)
+            }
             if(oldArt!=tracks[current]?.art) widget()
             catalog.refresh(library,CarChange.TRACKS)
         }}
@@ -146,9 +175,11 @@ class MusicService:MediaLibraryService(),Player.Listener {
         owner.launch {
             state.excerpt.collectLatest { request ->
                 val song=request?.song ?: return@collectLatest
+                if(!app.permits(song))return@collectLatest
                 main.pause()
                 val player=newPlayer(false)
                 excerptPlayer=player
+                player.volume=cappedVolume
                 try {
                     player.setAudioAttributes(AudioAttributes.DEFAULT,true)
                     player.setHandleAudioBecomingNoisy(true)
@@ -257,6 +288,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
         }
     }
     override fun onMediaItemTransition(item:MediaItem?,reason:Int){
+        if(item!=null && main.playWhenReady && !canResume())main.pause()
         measure(if(main.isPlaying) current else "")
         counted=null
         if(reason==Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
@@ -296,7 +328,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
             }
             val candidates=order.associateWith { main.getMediaItemAt(it).mediaId }
             val available=withContext(Dispatchers.IO) {
-                val catalog=app.dao.library().byId
+                val catalog=app.personalIndex().byId
                 val valid=mutableSetOf<Int>()
                 for((i,key) in candidates) {
                     val row=catalog[key] ?: continue
@@ -319,6 +351,12 @@ class MusicService:MediaLibraryService(),Player.Listener {
         }
     }
     private fun tick(){
+        applyVolume()
+        if(FamilyGate.isProtected(app,profile.id)) {
+            if(current.isNotEmpty() && !canResume()) { cancelWait(); main.pause(); endFade() }
+            if(overlap!=null && tracks[overlapId]?.let { app.permits(it) }!=true)endFade()
+            state.excerpt.value?.let { if(!app.permits(it.song)) excerptPlayer?.pause() }
+        }
         val now=System.currentTimeMillis()
         if(state.timer.value in 1..now){
             state.timer.value=0;cancelWait(); main.pause();endFade()
@@ -343,6 +381,7 @@ class MusicService:MediaLibraryService(),Player.Listener {
         if(duration==0L || main.repeatMode==Player.REPEAT_MODE_ONE || main.nextMediaItemIndex<0 ||
             main.duration<duration*2 || left !in 1..duration+2500) { endFade(); return }
         val item=main.getMediaItemAt(main.nextMediaItemIndex)
+        if(FamilyGate.isProtected(app,profile.id) && tracks[item.mediaId]?.let { app.permits(it) }!=true) { endFade();return }
         if(overlapId!=item.mediaId) {
             endFade()
             overlapId=item.mediaId
@@ -352,13 +391,14 @@ class MusicService:MediaLibraryService(),Player.Listener {
         if(left<=duration && preview.playbackState==Player.STATE_READY && preview.duration>duration){
             if(!preview.playWhenReady) preview.play()
             val ratio=(preview.currentPosition.toFloat()/duration).coerceIn(0f,1f)
-            preview.volume=ratio
-            main.volume=1f-ratio
+            blend=ratio
+            applyVolume()
         } else if(preview.playWhenReady) endFade()
     }
     private fun endFade(){
         overlap?.release();overlap=null;overlapId=""
-        if(main.volume!=1f) main.volume=1f
+        blend=0f
+        applyVolume()
     }
     override fun onDestroy(){
         measure("")
@@ -368,5 +408,6 @@ class MusicService:MediaLibraryService(),Player.Listener {
         state.playing.value=false
         app.scope.launch { OuviraWidget().updateAll(app) }
         super.onDestroy()
+        app.profiles.playerRunning.value=false
     }
 }

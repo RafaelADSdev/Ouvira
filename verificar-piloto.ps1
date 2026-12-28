@@ -15,9 +15,12 @@ $cert | Select-String 'certificate SHA-256 digest'
 & "$sdk\zipalign.exe" -c -P 16 4 $apk
 if ($LASTEXITCODE -ne 0) { throw 'Alinhamento do APK invalido' }
 
-$report = & "$jdk\jarsigner.exe" -verify $aab
-if ($LASTEXITCODE -ne 0) { throw 'Assinatura do AAB invalida' }
-$details = & "$jdk\keytool.exe" -printcert -jarfile $aab
+# JBR can throw MissingFormatArgumentException while formatting a certificate in pt-BR.
+# Set the locale for the two verification processes only.
+$locale = @('-J-Duser.language=en', '-J-Duser.country=US')
+$report = & "$jdk\jarsigner.exe" @locale -verify $aab
+if ($LASTEXITCODE -ne 0 -or $report -notcontains 'jar verified.') { throw 'Assinatura do AAB invalida' }
+$details = & "$jdk\keytool.exe" @locale -printcert -jarfile $aab
 if ($LASTEXITCODE -ne 0) { throw 'AAB sem certificado' }
 $sha = (($cert | Select-String 'certificate SHA-256 digest:' | Select-Object -First 1).Line -split ': ')[-1]
 if (!$sha -or !(($details -join '').Replace(':','').ToLowerInvariant().Contains($sha.ToLowerInvariant()))) {

@@ -128,6 +128,7 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
         }else{
             Mark(30)
             Label("Ouvira",22,weight=FontWeight.ExtraBold,modifier=Modifier.weight(1f).padding(start=7.dp))
+            Action(I.GraphicEq,"Ouvira DJ",lilac){vm.go("dj")}
             Action(I.Leaderboard,"Minha escuta"){vm.go("listening")}
             Action(I.Search,"Buscar músicas"){vm.searching=true}
             Action(I.MoreVert,"Mais opções"){vm.show("menu")}
@@ -185,6 +186,7 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
                 Action(I.DeleteOutline,"Excluir playlist"){vm.show("deleteList")}
         }
         LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(top=8.dp,bottom=18.dp+LocalPlayerInset.current)){
+            if(vm.tab==Section.LISTS && selection==null)item { ItemRow(I.PlaylistAdd,"Importar e revisar playlists"){vm.go("imports")} }
             if(vm.tab==Section.LISTS && selection==null)item { ItemRow(I.Add,"Nova playlist",highlight=true){vm.show("newList")} }
             if(vm.tab==Section.FOLDERS && selection==null)item { ItemRow(I.CreateNewFolder,"Gerenciar pastas",highlight=true){vm.go("sources")} }
             if(selection!=null && tracks.isNotEmpty())item { TripRow(vm,tracks) }

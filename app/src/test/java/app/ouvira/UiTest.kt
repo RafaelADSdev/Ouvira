@@ -32,6 +32,93 @@ class UiTest {
     }
     @get:Rule(order=1) val compose=createAndroidComposeRule<MainActivity>()
 
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    fun televisionStartsWithoutTouchAndOpensSessions(){
+        compose.onNodeWithText("Adicione músicas a esta TV").assertIsDisplayed()
+        compose.onNodeWithText("Sessões").performClick()
+        compose.onNodeWithText("Salvar fila atual").assertIsDisplayed()
+    }
+
+    @Test fun localPartyPickerAndRemoteAreReachable(){
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Festa local").performScrollTo().performClick()
+        compose.onNodeWithText("Novo convidado").performClick()
+        compose.onNodeWithText("Apelido").assertExists()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Ouvira Connect").performScrollTo().performClick()
+        compose.onNodeWithText("Conectar").assertIsNotEnabled()
+    }
+
+    @Test fun noCloudConfigurationKeepsVisitorAndLocalSessions(){
+        org.junit.Assume.assumeTrue(BuildConfig.OUVIRA_SUPABASE_URL.isBlank())
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Conta Ouvira").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Modo visitante").assertIsDisplayed()
+        compose.onNodeWithText("Senha").assertDoesNotExist()
+        for (label in listOf("Sincronizar biblioteca", "Organizações e grupos", "Controle pela internet", "Festa online")) {
+            compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
+        }
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Sessões salvas").performScrollTo().performClick()
+        compose.onNodeWithText("Sincronizar filas").performClick()
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Abrir conta").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Abrir conta").performClick()
+        compose.onNodeWithText("Modo visitante").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    fun televisionOffersFamilyAndReplay(){
+        compose.onNodeWithText("Perfis").performClick()
+        compose.onNodeWithText("Minha escuta").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Controle parental").performScrollTo().performClick()
+        compose.onNodeWithText("Família").assertIsDisplayed()
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Cadastrar PIN do responsável").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Cadastrar PIN do responsável").performClick()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        compose.onNodeWithText("Cancelar").performClick()
+        compose.onNodeWithText("Família").assertIsDisplayed()
+    }
+
+    @Test fun integrationCenterFindsMissingOccurrence(){
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val list=ImportedPlaylist("77777777-7777-4777-8777-777777777777","Viagem",listOf(ImportEntry(ImportTrack("Canção da noite","Lia"))))
+        ImportLibraryStore(app).add("local",list)
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Integrações e busca").performScrollTo().performClick()
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Pendências · 1").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Pendências · 1").performClick()
+        compose.onNodeWithText("Canção da noite").performClick()
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Associar faixa").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun mainMenuShowsLocalProfiles(){
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Perfis locais").performClick()
+        compose.onNodeWithText("Novo perfil").performClick()
+        compose.onNode(hasSetTextAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetText) {
+            it(androidx.compose.ui.text.AnnotatedString("Trabalho"))
+        }
+        compose.onNodeWithText("Salvar").performClick()
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Trabalho").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @Test fun downloadedDriveRecordingIsListedOnce() {
         val app=ApplicationProvider.getApplicationContext<Ouvira>()
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]

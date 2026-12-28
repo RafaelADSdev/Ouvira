@@ -1,0 +1,76 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+#ouviramapa{font:14px/1.45 var(--font-sans,system-ui);color:var(--foreground,CanvasText)}
+#ouviramapa header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+#ouviramapa h2{font-size:17px;margin:0;font-weight:600}
+#ouviramapa header span,#ouviramapa small{color:var(--muted-foreground,GrayText);font-size:12px}
+#ouviramapa label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#ouviramapa select{font:inherit;max-width:100%;padding:7px 10px;background:var(--card,Canvas);color:inherit;border:1px solid var(--border,GrayText);border-radius:var(--radius,8px)}
+#ouviramapa section{margin-top:14px}
+#ouviramapa article{display:grid;grid-template-columns:25px 1fr auto;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--border,GrayText)}
+#ouviramapa b{font-weight:550}
+#ouviramapa em{font:12px var(--font-mono,monospace);color:var(--muted-foreground,GrayText)}
+#ouviramapa article span{display:block;font-size:13px;color:var(--muted-foreground,GrayText)}
+#ouviramapa aside{display:flex;align-items:center;gap:7px;font-size:12px}
+#ouviramapa i{width:7px;height:12px;background:var(--border,GrayText);border-radius:2px}
+#ouviramapa i.on{background:var(--chart-1,Highlight)}
+#ouviramapa div.scale{display:flex;gap:3px}
+#ouviramapa footer{font-size:12px;color:var(--muted-foreground,GrayText);padding-top:6px}
+@media(max-width:480px){#ouviramapa article{grid-template-columns:20px 1fr;gap:4px 9px}#ouviramapa aside{grid-column:2}#ouviramapa select{font-size:16px;min-height:44px}}
+</style>
+<div id="ouviramapa" lang="pt-BR">
+<header><h2>30 ideias para o Ouvira</h2><span>6 áreas · 5 ideias por área</span></header>
+<label>Explorar
+<select aria-label="Área do Ouvira">
+<option>Músicas e playlists</option><option>Viagem e Android Auto</option><option>Descoberta musical</option><option>Organização e backup</option><option>Player e áudio</option><option>Outros aparelhos e serviços</option>
+</select></label>
+<section aria-live="polite"></section>
+<footer>As barras indicam o esforço estimado de desenvolvimento, de baixo a alto.</footer>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('ouviramapa'), sel=root.querySelector('select'), box=root.querySelector('section');
+const rows=[
+['Playlists do Spotify','Encontrar no celular e no Drive as faixas do arquivo exportado.',2],
+['Playlists do YouTube Music','Conferir a exportação e revisar itens que só têm ID de vídeo.',3],
+['Listas do computador','Importar e exportar listas M3U, M3U8 e CSV.',2],
+['Faixas pendentes','Completar a playlist quando o arquivo aparecer na biblioteca.',2],
+['Receber links de áudio','Baixar um arquivo autorizado pelo menu Compartilhar.',2],
+['Sempre offline','Baixar automaticamente novas faixas da playlist pelo Drive.',2],
+['Conferir antes de sair','Ver horas disponíveis sem sinal, falhas e espaço necessário.',2],
+['Mix por duração','Montar uma seleção local para o tempo da viagem.',2],
+['Preparar as próximas faixas','Antecipar parte da fila em cache antes de perder o sinal.',3],
+['Atalhos de viagem','Abrir viagens prontas e recuperar faixas puladas no carro.',2],
+['Redescobertas','Rever favoritas que ficaram 90 dias sem tocar.',1],
+['Aleatório com memória','Dar um intervalo entre músicas repetidas e artistas iguais.',2],
+['Playlists por regras','Combinar favoritos, pastas, datas e disponibilidade offline.',2],
+['Rádio da faixa','Usar uma música como ponto de partida para a próxima fila.',2],
+['Mix do momento','Sugerir faixas da coleção conforme o horário e o histórico.',2],
+['Backup portátil','Restaurar playlists, favoritas e histórico em outro aparelho.',3],
+['Correções em lote','Ajustar artista e álbum sem alterar os originais.',2],
+['Revisar duplicatas','Comparar versões e escolher qual deve ter preferência.',2],
+['Saúde da biblioteca','Localizar capas ausentes e pastas sem acesso.',2],
+['Pastas de playlists','Agrupar listas e fixar as mais usadas.',2],
+['Filas independentes','Retomar carro, casa e academia em pontos diferentes.',2],
+['Volume uniforme','Aproveitar os dados ReplayGain presentes nos arquivos.',2],
+['Som por saída','Lembrar ajustes para alto-falante, fones e Bluetooth.',2],
+['Ajuste de letras','Corrigir o atraso de cada letra sincronizada.',1],
+['Repetir trecho','Marcar início e fim para ouvir de novo.',2],
+['Biblioteca do PC','Ouvir arquivos da rede de casa sem copiar tudo para o celular.',3],
+['Ouvir na TV','Transmitir para TVs e caixas compatíveis com Google Cast.',3],
+['Identificação musical','Reconhecer a música ambiente e procurar na coleção.',3],
+['Playlist entre amigos','Enviar uma lista para cada amigo montar com seus arquivos.',2],
+['Sincronização externa','Revisar diferenças entre listas quando o serviço permitir.',3]
+];
+function draw(n){
+if(!Number.isInteger(n)||n<0||n>=sel.options.length)n=0;
+sel.selectedIndex=n;
+box.innerHTML=rows.slice(n*5,n*5+5).map(([title,detail,cost],i)=>
+'<article><em>'+String(n*5+i+1).padStart(2,'0')+'</em><div><b>'+title+'</b><span>'+detail+'</span></div><aside><div class="scale" aria-hidden="true">'+[1,2,3].map(j=>'<i class="'+(j<=cost?'on':'')+'"></i>').join('')+'</div>'+['','Baixo','Médio','Alto'][cost]+'</aside></article>').join('');
+}
+draw(window.openai?.widgetState?.privateContent?.area);
+sel.addEventListener('change',()=>{draw(sel.selectedIndex);window.openai?.setWidgetState?.({modelContent:null,privateContent:{area:sel.selectedIndex}})?.catch(()=>{});});
+window.addEventListener('openai:set_globals',e=>{const state=e.detail?.globals?.widgetState;if(state)draw(state.privateContent?.area);});
+})();
+</script>

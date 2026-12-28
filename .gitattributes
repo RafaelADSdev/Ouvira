@@ -1,0 +1,6 @@
+# Arquivos consumidos pelo servidor Linux precisam manter LF inclusive em checkouts Windows.
+backend/pilot/*.sh text eol=lf
+backend/pilot/*.py text eol=lf
+backend/pilot/*.template text eol=lf
+backend/ouvira/*.sql text eol=lf
+*.ttf binary

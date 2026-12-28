@@ -28,12 +28,16 @@ fun Ouvira.online():Boolean {
 
 // The "art" path in res/xml/paths.xml contains flat, app-generated JPEG names.
 // A stale entry or an unrelated path must not take down a whole browser page.
-private fun Ouvira.coverRoot()=Uri.parse("content://$packageName.covers/art")
+private fun Ouvira.coverRoot():Uri {
+    val id=profiles.active.id
+    return if(id=="local") Uri.parse("content://$packageName.covers/art")
+        else Uri.parse("content://$packageName.covers/profile-art").buildUpon().appendPath(id).build()
+}
 
 internal fun Song.coverUri(app:Ouvira):Uri? {
     if(art.isBlank()) return null
     val file=File(art)
-    if(file.parentFile!=File(app.filesDir,"covers") || !file.name.endsWith(".jpg")) return null
+    if(file.parentFile!=app.profiles.active.coverDirectory || !file.name.endsWith(".jpg")) return null
     return app.coverRoot().buildUpon().appendPath(file.name).build()
 }
 
@@ -107,7 +111,7 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope,
     private suspend fun catalog()=catalogLock.withLock {
         val ready=app.library.value.takeUnless { it===app.loadingLibrary }
         snapshot?.takeIf { ready==null || it.index===ready }
-            ?: CarLibrary(app,ready ?: dao.library(),dao).also { snapshot=it }
+            ?: CarLibrary(app,ready ?: app.personalIndex(),dao).also { snapshot=it }
     }
     private fun page(rows:List<MediaItem>,page:Int,size:Int,params:LibraryParams?):LibraryResult<ImmutableList<MediaItem>> {
         val start=(page.toLong()*size).coerceIn(0,rows.size.toLong()).toInt()
@@ -216,6 +220,6 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope,
 }
 
 internal suspend fun restoreQueue(app:Ouvira,q:Checkpoint,index:LibraryIndex?=null)=withContext(Dispatchers.Default) {
-    val restored=(index ?: app.dao.library()).resume(q)
+    val restored=(index ?: app.personalIndex()).resume(q)
     MediaItemsWithStartPosition(restored.songs.map {it.item(app)},restored.index,restored.position)
 }

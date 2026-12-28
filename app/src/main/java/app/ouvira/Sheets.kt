@@ -46,11 +46,20 @@ import androidx.media3.common.MediaItem
                 fun option(change:(Options)->Options){app.change(change);close()}
                 when(p.type){
                     "menu"->{
+                        ItemRow(I.CloudSync,"Conta Ouvira"){vm.go("account")}
+                        ItemRow(I.AccountCircle,"Perfis locais",app.profiles.list()[app.profiles.active.id].orEmpty()){vm.go("profiles")}
+                        ItemRow(I.Settings,"Configurações"){vm.go("settings")}
+                        ItemRow(I.Groups,"Grupos e permissões"){vm.go("groups")}
+                        ItemRow(I.Search,"Integrações e busca","Músicas, listas e pendências"){vm.go("discover")}
+                        ItemRow(I.PlaylistAdd,"Importar playlists"){vm.go("imports")}
+                        ItemRow(I.Celebration,"Festa local"){vm.go("party")}
+                        ItemRow(I.Devices,"Ouvira Connect"){vm.go("connect")}
+                        ItemRow(I.Bookmarks,"Sessões salvas"){vm.go("sessions")}
                         ItemRow(I.FolderOpen,"Pastas e contas"){vm.go("sources")}
+                        ItemRow(I.Storage,"Armazenamento e nuvens"){vm.go("storage")}
                         ItemRow(I.Download,"Downloads"){vm.go("downloads")}
                         ItemRow(I.Sync,"Atualizar biblioteca"){close();vm.task {app.files.sync();vm.message("Biblioteca atualizada.")}}
                         ItemRow(I.Bedtime,"Temporizador"){vm.show("timer")}
-                        ItemRow(I.Settings,"Configurações"){vm.go("settings")}
                     }
                     "theme"->Skin.entries.forEach { ItemRow(I.Palette,skinName(it),highlight=it==o.skin){option { old->old.copy(skin=it) }} }
                     "start"->Section.entries.forEach {ItemRow(I.Home,it.title,highlight=it==o.start){option { old->old.copy(start=it) }}}
@@ -207,17 +216,20 @@ import androidx.media3.common.MediaItem
 }
 @Composable private fun Lyrics(vm:LibraryModel,s:Song){
     val actions=LocalActions.current
-    val lines by produceState(emptyList<Lyric>(),s.lyrics) {
+    val rawLines by produceState(emptyList<Lyric>(),s.id,s.lyrics) {
         value=withContext(Dispatchers.IO) { runCatching {
             if(s.lyrics.isEmpty())emptyList() else vm.app.contentResolver.openInputStream(Uri.parse(s.lyrics))
                 ?.bufferedReader()?.use { parseLyrics(it.readText()) }.orEmpty()
         }.getOrDefault(emptyList()) }
     }
+    var offset by remember(s.id){mutableLongStateOf(lyricOffset(vm.app,s.id))}
+    val lines=remember(rawLines,offset){applyLyricOffset(rawLines,offset)}
     SheetTitle("Letra • ${s.title}")
     ItemRow(I.Lyrics,"Escolher arquivo LRC",if(lines.isEmpty())"Use uma letra com marcações de tempo." else "",true){
         actions.lyric(s.id)
     }
     if(lines.isEmpty())return
+    LyricOffsetControls(s.id){offset=it}
     val list=rememberLazyListState()
     var index by remember {mutableIntStateOf(0)}
     LaunchedEffect(lines){

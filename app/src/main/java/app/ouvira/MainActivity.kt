@@ -1,5 +1,7 @@
 package app.ouvira
 
+import app.ouvira.access.AccessScreen
+
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -47,11 +49,19 @@ class MainActivity:ComponentActivity(){
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { OuviraApp(library) }
-        if(savedInstanceState==null) voice(intent)
+        if(savedInstanceState==null)handleIntent(intent)
     }
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+    private fun handleIntent(intent:Intent) {
+        if(intent.action==Intent.ACTION_VIEW && intent.data?.scheme=="app.ouvira" && intent.data?.host=="auth" && intent.data?.path=="/callback") {
+            OuviraAccount.handleRedirect(intent,library)
+            return
+        }
         voice(intent)
+        library.acceptSharedLink(intent)
     }
     private fun voice(intent:Intent) {
         if(intent.action!=android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)return
@@ -59,7 +69,7 @@ class MainActivity:ComponentActivity(){
         val q=intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty().folded()
         vm.task {
             vm.controllerFuture.await()
-            val rows=withContext(Dispatchers.IO){vm.dao.catalog().filter {it.searchText.contains(q)}}
+            val rows=withContext(Dispatchers.IO){vm.app.personalIndex().songs.filter {it.searchText.contains(q)}}
             if(rows.isNotEmpty())vm.play(rows,0) else vm.message("Música não encontrada.")
         }
     }
@@ -72,6 +82,7 @@ data class Filters(val tab:Section,val query:String,val source:Int,val selection
 class LibraryModel(application:Application):AndroidViewModel(application) {
     val app=application as Ouvira
     val dao=app.dao
+    internal var party by mutableStateOf(LocalParty(app.profiles.active.id))
     internal val library=app.library
     val lists=combine(library,dao.lists()) { index,mixes ->
         mixes.map { it.copy(ids=index.ids(it.ids)) }
@@ -88,6 +99,10 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     var queue by mutableStateOf(emptyList<String>())
     var index by mutableIntStateOf(0)
     var panel by mutableStateOf<Panel?>(null)
+    var linkDraft by mutableStateOf<String?>(null)
+    internal var sharedMusicPage by mutableStateOf<MusicPage?>(null)
+    var selectingTarget by mutableStateOf(false)
+    var importingAudio by mutableStateOf(false)
     var tab by mutableStateOf(Section.SONGS)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
@@ -128,7 +143,14 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         if(rebuild) queue=List(p.mediaItemCount){ p.getMediaItemAt(it).mediaId }
         if(current.isBlank()) full=false
     }
-    override fun onCleared(){ MediaController.releaseFuture(controllerFuture) }
+    private var released=false
+    fun releasePlayer(){
+        if(released)return
+        released=true
+        controller=null
+        MediaController.releaseFuture(controllerFuture)
+    }
+    override fun onCleared(){ releasePlayer() }
     fun message(s:String){app.notices.tryEmit(s)}
     fun task(job:suspend ()->Unit)=viewModelScope.launch {
         try { job() } catch(e:CancellationException){ throw e }
@@ -190,9 +212,13 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     fun play(items:List<Song>,pos:Int){
         val c=controller ?: return message("Conectando ao player…")
         val s=items.getOrNull(pos) ?: return
+        if(!app.permits(s))return message("Este perfil não pode ouvir a faixa.")
         if(!s.offline && !app.online())return message("Esta música precisa de internet.")
         task {
-            val ids=withContext(Dispatchers.Default){items.map { androidx.media3.common.MediaItem.Builder().setMediaId(it.id).build() }}
+            val ids=withContext(Dispatchers.Default){
+                if(FamilyGate.isProtected(app,app.profiles.active.id) && items.any { !app.permits(it) })null
+                else items.map { androidx.media3.common.MediaItem.Builder().setMediaId(it.id).build() }
+            } ?: return@task message("A fila inclui uma faixa bloqueada para este perfil.")
             c.setMediaItems(ids,pos,0);c.prepare();c.play()
         }
     }
@@ -204,7 +230,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     }}
     fun trip(rows:List<Song>){
         if(app.options.value.target.isEmpty()) {go("downloads");message("Escolha a pasta onde salvar as músicas.");return}
-        task { app.queue(rows,true);message("Adicionado aos downloads.") }
+        task { if(app.queue(rows,true)>0) message("Adicionado aos downloads.") else message("Nenhuma nova faixa liberada para baixar.") }
     }
     fun browse(path:List<Pair<String,String>> = listOf("root" to "Meu Drive")){
         go("drive")
@@ -271,7 +297,12 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
             app.drive.connect(result.accessToken);vm.browse()
         }
     }
-    return Actions({dir.launch(null)},{docs.launch(arrayOf("audio/*"))},{target.launch(null)},{
+    fun pick(launch:()->Unit) {
+        try { launch() } catch(_:android.content.ActivityNotFoundException) {
+            vm.message("Este aparelho não tem um seletor de arquivos compatível.")
+        }
+    }
+    return Actions({pick{dir.launch(null)}},{pick{docs.launch(arrayOf("audio/*"))}},{pick{target.launch(null)}},{
         vm.task {
             val result=Identity.getAuthorizationClient(context).authorize(app.drive.request(app.readOptions().driveAccount)).await()
             if(result.hasResolution()) auth.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
@@ -326,8 +357,28 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                             Box(Modifier.fillMaxSize().glassSource(backdrop,song!=null).background(base)){
                                 NavDisplay(backStack=vm.stack,onBack={vm.back()},entryProvider=entryProvider {
                                     entry<String> { page->
-                                        when(page) {
-                                            "home"->LibraryScreen(vm,o,rows)
+                                        when(page.substringBefore('|')) {
+                                            "home"->if(isTelevision()) TelevisionLibrary(vm,rows) else LibraryScreen(vm,o,rows)
+                                            "sessions"->SessionsScreen(vm)
+                                            "profiles"->ProfileScreen(vm)
+                                            "family"->FamilyScreen(vm,vm::back)
+                                            "account"->AccountScreen(vm,vm::back){vm.go("sync")}
+                                            "sync"->SyncScreen(vm)
+                                            "organizations"->OrganizationScreen(vm,vm::back)
+                                            "collection"->CollectionSyncScreen(vm,vm::back)
+                                            "cloudRemote"->CloudRemoteScreen(vm,vm::back)
+                                            "onlineParty"->OnlinePartyScreen(vm,vm::back)
+                                            "shared"->SharedScreen(vm,vm::back)
+                                            "storage"->StorageScreen(vm,vm::back)
+                                            "dj"->DjScreen(vm,vm::back)
+                                            "groups"->ParentArea(vm) { AccessScreen(vm::back) }
+                                            "connect"->ConnectScreen(vm)
+                                            "party"->LocalPartyScreen(vm)
+                                            "discover"->DiscoveryScreen(vm)
+                                            "imports"->{
+                                                val parts=page.split('|')
+                                                ImportScreen(vm,vm::back,parts.getOrNull(1),parts.getOrNull(2)?.toIntOrNull())
+                                            }
                                             "listening"->ListeningScreen(vm,byId,o.dynamic)
                                             "drive"->DriveScreen(vm)
                                             else->OptionsScreen(vm,page,o,rows)

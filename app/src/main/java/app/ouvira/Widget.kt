@@ -46,7 +46,7 @@ class OuviraWidget:GlanceAppWidget() {
         val dark=app.readOptions().widgetDark
         val q=app.dao.checkpoint()
         val current=app.playback.current.value.ifEmpty { q?.ids?.getOrNull(q.current).orEmpty() }
-        val song=app.library.value.byId[current] ?: app.dao.find(current)
+        val song=app.library.value.byId[current] ?: app.dao.find(current)?.takeIf { app.permits(it) }
         val playing=app.playback.playing.value
         val image=withContext(Dispatchers.IO) {
             song?.art?.takeIf { it.isNotEmpty() }?.let { BitmapFactory.decodeFile(it,BitmapFactory.Options().apply { inSampleSize=4 }) }

@@ -1,0 +1,50 @@
+{
+  "format": "ouvira-imported-playlists",
+  "version": 1,
+  "playlists": [
+    {
+      "id": "c38bcedf-5e0a-4612-9471-83be96e2ce7c",
+      "name": "Caminho de volta",
+      "entries": [
+        {
+          "track": {
+            "title": "Manhã",
+            "artist": "Ana",
+            "album": "Teste",
+            "duration": 132000,
+            "fileName": "",
+            "reference": ""
+          }
+        },
+        {
+          "track": {
+            "title": "",
+            "artist": "",
+            "album": "",
+            "duration": 0,
+            "fileName": "",
+            "reference": "YouTube a1234567890"
+          }
+        },
+        {
+          "track": {
+            "title": "Manhã",
+            "artist": "Ana",
+            "album": "Teste",
+            "duration": 132000,
+            "fileName": "",
+            "reference": ""
+          },
+          "recording": {
+            "title": "Manhã (ao vivo)",
+            "artist": "Ana",
+            "album": "Teste",
+            "duration": 132000,
+            "fileName": "",
+            "reference": ""
+          }
+        }
+      ]
+    }
+  ]
+}

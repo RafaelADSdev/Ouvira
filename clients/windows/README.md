@@ -1,0 +1,48 @@
+# Ouvira Windows (0.2.6)
+
+Em **Integrações e busca (0.2.6)**, você pode importar playlists por arquivo local (**Spotify JSON**, **YouTube Takeout CSV** com mapeamento de colunas, **M3U/M3U8 local**) e **backup portátil JSON Ouvira v1** (compatível com o Android, com exportação portátil sem `songId`). Toda importação/restauração exibe **prévia e confirmação** antes de salvar, preserva **ordem e repetições (`A, B, A`)**, mantém **ausências e dúvidas**, persiste separadamente por **escopo de Replay** em `%LOCALAPPDATA%\Ouvira\imported-playlists.json` (sem segredos nem caminhos privados), oferece **busca local sem acentos** com **associação manual por ocorrência**, permite **refazer a busca** após mudanças na biblioteca e exige confirmação antes de substituir a fila atual apenas com correspondências locais válidas. Manifestos de streaming (HLS/DASH/Smooth ou M3U somente remoto) e arquivos acima de 8 MB são recusados; não há scraping, APIs externas, áudio remoto nem rede.
+
+Em **Estatísticas / Replay (0.2.5)**, o player local oferece estatísticas reais de tempo efetivamente ouvido (sem inflar por seek ou pausa), rankings de **Top faixas** e **Top artistas**, recortes de **7 dias**, **30 dias** e **anual (365 dias)** e **sugestão local explicável**. O recurso é **opt-in por escopo** (desligado por padrão), isola **visitante**, **conta** e **perfil pessoal** usando chaves opacas, salva separadamente em `%LOCALAPPDATA%\Ouvira\replay-stats.json`, permite **apagar os registros com confirmação** e nunca armazena áudio, caminhos de arquivo, URLs ou tokens.
+
+Em **Conta e sincronização**, você pode sincronizar filas pessoais, controlar outro aparelho vinculado pela internet (Anterior, Tocar, Pausar ou Próxima, expirando em 15 s) e, em **Grupos e seleções compartilhadas (0.2.4)**, listar grupos (`ouvira_org_list`), publicar seleções com revisão explícita (somente metadados permitidos: título, artista, álbum e duração), pré-visualizar correspondências locais, revalidar e confirmar reprodução e remover publicações autorizadas. Metadados de grupos ficam apenas em memória e nunca são gravados em disco.
+
+Em **Fontes e nuvem**, é possível verificar sob demanda a disponibilidade de pastas sincronizadas pelo Windows (**OneDrive**, **Dropbox**, **Google Drive** e unidades **NAS / Rede local**) e selecionar pastas manualmente — distinguindo esses acessos do OAuth direto do Google Drive. Arquivos somente na nuvem são sinalizados sem disparar downloads silenciosos; originais nunca são excluídos.
+
+Aplicativo desktop nativo para Windows (WPF / `.NET 10`, zero dependências NuGet externas) com reprodução local independente, identidade visual oficial do Ouvira (`Manrope`, `mark.xml`, temas Escuro, AMOLED e Claro), retomada automática em `%LOCALAPPDATA%\Ouvira\windows-state.json`, servidor **Ouvira Connect v1** embutido em `127.0.0.1` e integração opcional do piloto de sincronização de filas via Supabase (`docs/sync-v1.md`).
+
+## Sincronização Supabase (opcional, desativada por padrão)
+
+- Sem configuração, o app abre em **Modo visitante offline** sem fazer chamadas de rede.
+- Para ativar o piloto localmente com servidor de testes, defina as variáveis de ambiente:
+  - `OUVIRA_SUPABASE_URL` — base HTTPS do projeto Supabase de testes (ex.: `https://<projeto>.supabase.co`).
+  - `OUVIRA_SUPABASE_KEY` — chave pública (`anon` ou `sb_publishable_*`), nunca `service_role` nem `sb_secret_*`.
+- A sessão fica apenas em memória (não é gravada em `windows-state.json`).
+- Login por e-mail e senha funciona diretamente na tela **Conta e sincronização** em modo privado por convite (contas preexistentes); não há cadastro público.
+- O diagnóstico manual **Diagnosticar servidor (`/auth/v1/settings`)** consulta o servidor sob demanda com `apikey` sobre HTTPS, sem seguir redirecionamentos, com timeout explícito e mensagens sanitizadas. Nenhuma chamada de rede é feita automaticamente ao abrir o app.
+- Os botões **Google** e **Microsoft** (`azure`) ficam ocultos por padrão e aparecem somente quando confirmados pelo servidor em `external.google` e `external.azure`; Apple permanece oculta. O fluxo PKCE (`S256`) usa retorno automático em `http://127.0.0.1:47822/auth/callback` (validade de cinco minutos, uso único).
+- Compatível com respostas reais do GoTrue v2 (`token_type`, `expires_in` / `expires_at`, códigos de erro, renovação por `refresh_token`) e chave pública `anon` JWT ou `sb_publishable_*`.
+- O envio de fila e a publicação de seleções compartilhadas em grupos (`docs/contrato-0.2.4.md`) são explícitos, preservam reenvio idempotente (`p_op` / `p_id`), validam privacidade e limites (1–500 itens, até 256 KiB em `share_publish`), exigem confirmação e correspondência local completa antes de substituir a fila e nunca gravam metadados de grupos em `windows-state.json`.
+
+## Comandos
+
+```powershell
+# Compilar solução completa (Core + App WPF + Testes)
+dotnet build clients/windows/Ouvira.Windows.sln -c Release
+
+# Rodar suíte de testes automatizados (Core + HTTP local)
+dotnet run --project clients/windows/Ouvira.Windows.Tests/Ouvira.Windows.Tests.csproj -c Release
+
+# Abrir o aplicativo Windows
+powershell -ExecutionPolicy Bypass -File clients/windows/scripts/run-windows.ps1
+
+# Empacotar executável único (framework-dependent, leve) em clients/windows/dist/win-x64/Ouvira.Windows.exe
+powershell -ExecutionPolicy Bypass -File clients/windows/scripts/package-windows.ps1
+
+# Opcional: empacotar self-contained (inclui runtime .NET 10, sem precisar .NET instalado)
+powershell -ExecutionPolicy Bypass -File clients/windows/scripts/package-windows.ps1 -SelfContained
+```
+
+## Notas
+
+- A pasta `clients/windows/dist/` é gerada sob demanda pelo script de empacotamento e não deve ser commitada no Git.
+- O servidor Connect embutido inicia automaticamente em `http://127.0.0.1:47822` (ou outra porta loopback livre caso `47822` esteja ocupada) e nunca escuta na rede externa.

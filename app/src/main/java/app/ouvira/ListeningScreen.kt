@@ -99,10 +99,25 @@ import kotlin.math.*
             end.minusDays(end.dayOfWeek.value-1L).format(fmt)+" – "+end.format(fmt)
         }
     }
+    val privacy=vm.app.profiles.active.privacy
+    var measuring by remember(privacy){ mutableStateOf(privacy.enabled) }
+    var confirmClear by remember { mutableStateOf(false) }
+    if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},
+        title={Text("Apagar tempos de escuta?")},
+        text={Text("Remove os tempos deste perfil no aparelho e recalcula o Replay. Favoritos, contadores de reprodução, histórico recente e músicas serão mantidos.")},
+        dismissButton={TextButton({confirmClear=false}){Text("Cancelar")}},
+        confirmButton={TextButton({
+            confirmClear=false
+            vm.task { privacy.clear(); vm.message("Tempos de escuta apagados.") }
+        }){Text("Apagar")}})
     val data=history
     var result by remember(filter,end){mutableStateOf<Report?>(null)}
     LaunchedEffect(data,songs,filter,end){
-        if(data!=null)result=withContext(Dispatchers.Default){report(data,songs,filter,end)}
+        if(data!=null)result=withContext(Dispatchers.Default){
+            val visible=if(FamilyGate.isProtected(vm.app,vm.app.profiles.active.id))
+                data.filter { it.song in songs } else data
+            report(visible,songs,filter,end)
+        }
     }
     val r=result
     Column(Modifier.fillMaxSize()){
@@ -121,12 +136,24 @@ import kotlin.math.*
         if(r==null){LinearProgressIndicator(Modifier.fillMaxWidth());return@Column}
         key(filter,end){
             LazyColumn(contentPadding=PaddingValues(16.dp,16.dp,16.dp,16.dp+LocalPlayerInset.current),verticalArrangement=Arrangement.spacedBy(14.dp)){
+                fun LazyListScope.privacyControls()=item {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Label("Medir tempo de escuta",14,ink,modifier=Modifier.weight(1f))
+                        Switch(measuring,{ enabled->vm.task {
+                            privacy.enable(enabled)
+                            measuring=privacy.enabled
+                        } })
+                        TextButton({confirmClear=true},enabled=!history.isNullOrEmpty()){Text("Apagar")}
+                    }
+                    if(!measuring) Label("Medição pausada. Os tempos já salvos permanecem disponíveis.",13,muted,lines=3)
+                }
                 if(r.memory!=null && offset==0L)item {
                     ItemRow(I.History,"Há um ano, neste dia","${r.memory.title} · ${r.memory.artist}",true){
                         vm.play(listOf(r.memory),0)
                     }
                 }
                 if(r.total==0L){
+                    privacyControls()
                     item { StatBox("Ainda sem escutas"){
                         Label("O tempo começa a contar quando a música toca. As escutas anteriores à atualização não têm duração registrada.",15,muted,lines=6)
                     }}
@@ -159,6 +186,17 @@ import kotlin.math.*
                         }
                     }
                 }
+                item {
+                    val online=vm.app.online()
+                    val insight=remember(r,songs,online){listeningInsight(r,songs.values,online)}
+                    if(insight!=null)StatBox("Seu ritmo"){
+                        Label(insight.summary,14,muted,lines=5)
+                        insight.song?.let { suggestion->
+                            ItemRow(I.PlayCircle,suggestion.title,insight.reason,true){vm.play(listOf(suggestion),0)}
+                        }
+                    }
+                }
+                privacyControls()
                 item { StatBox("Atividade por dia"){WeekBars(r)} }
                 item {
                     LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)){

@@ -32,6 +32,9 @@ data class Mix(@PrimaryKey val name:String, val ids:List<String> = emptyList())
 @Entity(tableName="checkpoint")
 data class Checkpoint(@PrimaryKey val key:Int = 1, val ids:List<String>, val current:Int,
                       val position:Long, val shuffle:Boolean, val repeat:Int)
+@Entity(tableName="saved_sessions")
+data class SavedSession(@PrimaryKey val id:String,val name:String,val savedAt:Long,
+                        @Embedded val queue:Checkpoint)
 @Entity(tableName="transfers")
 data class Transfer(@PrimaryKey val id:String, val error:String="", val created:Long=System.currentTimeMillis())
 data class TrackTime(val song:String,val total:Long)
@@ -44,6 +47,7 @@ class IdConverter {
 @Dao
 interface LibraryDao {
     @Query("SELECT * FROM listening") fun listening():Flow<List<Listening>>
+    @Query("DELETE FROM listening") suspend fun clearListening()
     @Query("""SELECT song,SUM(ms) AS total FROM listening JOIN songs ON songs.id=song
         WHERE hidden=0 AND day BETWEEN :first AND :last GROUP BY song""")
     fun annualTimes(first:Long,last:Long):Flow<List<TrackTime>>
@@ -65,6 +69,9 @@ interface LibraryDao {
     @Query("SELECT * FROM mix ORDER BY name") fun lists():Flow<List<Mix>>
     @Query("SELECT * FROM mix WHERE name=:name") suspend fun mix(name:String):Mix?
     @Query("SELECT * FROM checkpoint LIMIT 1") suspend fun checkpoint():Checkpoint?
+    @Query("SELECT * FROM saved_sessions ORDER BY savedAt DESC, id") fun sessions():Flow<List<SavedSession>>
+    @Upsert suspend fun saveSession(row:SavedSession)
+    @Query("DELETE FROM saved_sessions WHERE id=:id") suspend fun forgetSession(id:String)
     @Query("SELECT * FROM transfers ORDER BY created") fun transfers():Flow<List<Transfer>>
     @Query("SELECT * FROM transfers WHERE error='' ORDER BY created LIMIT 1") suspend fun next():Transfer?
     @Upsert suspend fun save(s:Source)
@@ -114,8 +121,8 @@ interface LibraryDao {
     }
 }
 
-@Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class],
-    version=2,autoMigrations=[AutoMigration(from=1,to=2)],exportSchema=true)
+@Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class, SavedSession::class],
+    version=3,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3)],exportSchema=true)
 @TypeConverters(IdConverter::class)
 abstract class LibraryDb: RoomDatabase() { abstract fun dao():LibraryDao }
 
@@ -128,9 +135,9 @@ data class Options(
     val eqPreset:EqPreset=if(eq.any { it!=0 }) EqPreset.CUSTOM else EqPreset.FLAT
 )
 private val Context.preferences by preferencesDataStore(name="options")
-private fun prefs(p:Preferences):Options {
-    fun str(k:String) = p[stringPreferencesKey(k)].orEmpty()
-    fun flag(k:String, d:Boolean=false) = p[booleanPreferencesKey(k)] ?: d
+private fun prefs(p:Preferences,prefix:String):Options {
+    fun str(k:String) = p[stringPreferencesKey(prefix+k)].orEmpty()
+    fun flag(k:String, d:Boolean=false) = p[booleanPreferencesKey(prefix+k)] ?: d
     val levels=str("eq").split(',').mapNotNull { it.toIntOrNull() }
     return Options(
         Skin.entries.find { it.name==str("skin") } ?: Skin.DARK,
@@ -148,29 +155,31 @@ private fun prefs(p:Preferences):Options {
 class Ouvira: Application(), androidx.work.Configuration.Provider {
     override val workManagerConfiguration get()=androidx.work.Configuration.Builder().build()
     val scope = CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
-    val db by lazy { Room.databaseBuilder(this,LibraryDb::class.java,"library.db").build() }
+    val profiles by lazy { LocalProfiles(this) }
+    val db get()=profiles.active.db
     val dao get() = db.dao()
     // Distinguish a cold start from a loaded, genuinely empty library.
     internal val loadingLibrary=LibraryIndex(emptyList())
-    internal val library by lazy {
-        dao.watchRows().conflate().distinctUntilChanged().map(::LibraryIndex).flowOn(Dispatchers.Default)
-            .stateIn(scope,SharingStarted.WhileSubscribed(5000,0),loadingLibrary)
-    }
-    val options by lazy { preferences.data.map(::prefs).stateIn(scope,SharingStarted.Eagerly,Options()) }
-    suspend fun readOptions() = prefs(preferences.data.first())
+    internal val library get()=profiles.active.library
+    val options get()=profiles.active.options
+    internal fun settings(prefix:String)=preferences.data.map { prefs(it,prefix) }
+    internal suspend fun readOptionsFor(id:String)=settings(if(id=="local") "" else "$id.").first()
+    suspend fun readOptions() = settings(profiles.active.prefix).first()
     suspend fun setDriveAccount(email:String) {
+        val prefix=profiles.active.prefix
         preferences.edit { p->
-            val key=stringPreferencesKey("account")
+            val key=stringPreferencesKey(prefix+"account")
             val previous=p[key].orEmpty()
             if(email.isNotBlank() && previous.isNotBlank() && previous!=email)
                 throw java.io.IOException("Desconecte a conta atual antes de trocar de Drive.")
             p[key]=email
         }
     }
-    fun change(transform:(Options)->Options) = scope.launch {
+    fun change(transform:(Options)->Options) = changeFor(profiles.active.prefix,transform)
+    private fun changeFor(prefix:String,transform:(Options)->Options) = scope.launch {
         preferences.edit { p ->
-            val o = transform(prefs(p))
-            fun set(k:String,v:Any) { if(v is Boolean) p[booleanPreferencesKey(k)] = v else p[stringPreferencesKey(k)] = v.toString() }
+            val o = transform(prefs(p,prefix))
+            fun set(k:String,v:Any) { if(v is Boolean) p[booleanPreferencesKey(prefix+k)] = v else p[stringPreferencesKey(prefix+k)] = v.toString() }
             set("skin",o.skin); set("start",o.start); set("separate",o.separate); set("dynamic",o.dynamic)
             set("target",o.target); set("wifi",o.wifi); set("onPlay",o.onPlay); set("offline",o.offline)
             set("delete",o.delete); set("fade",o.fade)
@@ -181,9 +190,9 @@ class Ouvira: Application(), androidx.work.Configuration.Provider {
     val notices=MutableSharedFlow<String>(extraBufferCapacity=12)
     val progress=MutableStateFlow<Pair<String,Int>?>(null)
     val drive by lazy { Drive(this) }
-    val files by lazy { LibraryFiles(this) }
-    val playback = PlaybackState()
-    val covers get()= File(filesDir,"covers").apply { mkdirs() }
+    val files get()=profiles.active.files
+    val playback get()=profiles.active.playback
+    val covers get()=profiles.active.coverDirectory.apply { mkdirs() }
     override fun onCreate() {
         super.onCreate()
         scope.launch { readOptions(); scheduleSync() }

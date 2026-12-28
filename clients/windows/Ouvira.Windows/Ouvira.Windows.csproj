@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Ouvira.Windows</AssemblyName>
+    <RootNamespace>Ouvira.Windows</RootNamespace>
+    <Version>0.2.6</Version>
+    <Product>Ouvira</Product>
+    <Description>Cliente Windows independente do Ouvira 0.2.6 com integrações e busca (importação/exportação portátil de playlists Spotify JSON, YouTube Takeout CSV, M3U/M3U8 local e backup Ouvira v1), estatísticas locais / Replay (opt-in e privacidade), armazenamento híbrido (pastas sincronizadas e NAS), seleções compartilhadas em grupos, Ouvira Connect local e sincronização Supabase</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ouvira.Windows.Core\Ouvira.Windows.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\manrope.ttf" />
+  </ItemGroup>
+</Project>

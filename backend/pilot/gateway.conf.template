@@ -1,0 +1,67 @@
+# Only official local player origins can make cross-origin browser requests.
+map $http_origin $allowed_origin {
+    default "";
+    "http://127.0.0.1:47821" $http_origin;
+    "http://localhost:47821" $http_origin;
+}
+limit_req_zone $server_name zone=login:1m rate=2r/s;
+limit_req_zone $server_name zone=pilot:1m rate=30r/s;
+server {
+    listen 8080;
+    server_tokens off;
+    access_log off;
+    error_log /dev/stderr crit;
+    client_max_body_size 2m;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $auth http://ouvira-pilot-auth-1:9999;
+    set $rest http://ouvira-pilot-rest-1:3000;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 12s;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For "";
+    proxy_set_header X-Real-IP "";
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header X-Forwarded-Port "";
+    proxy_set_header apikey "";
+    proxy_set_header Cookie "";
+    proxy_set_header Accept-Profile public;
+    proxy_set_header Content-Profile public;
+    proxy_set_header Prefer "";
+    proxy_hide_header Access-Control-Allow-Origin;
+    add_header Access-Control-Allow-Origin $allowed_origin always;
+    add_header Vary Origin always;
+    add_header Access-Control-Allow-Methods "GET,POST,OPTIONS" always;
+    add_header Access-Control-Allow-Headers "apikey,authorization,content-type,x-client-info" always;
+    add_header Cache-Control no-store always;
+    add_header X-Content-Type-Options nosniff always;
+    limit_req_status 429;
+    if ($request_method = OPTIONS) { return 204; }
+    if ($http_apikey != "${PUBLIC_KEY}") { return 401; }
+    location = /auth/v1/settings {
+        if ($request_method != GET) { return 405; }
+        limit_req zone=pilot burst=25 nodelay;
+        proxy_pass $auth/settings;
+    }
+    location = /auth/v1/token {
+        if ($request_method != POST) { return 405; }
+        if ($args !~ "^grant_type=(password|refresh_token)$") { return 400; }
+        limit_req zone=login burst=12 nodelay;
+        client_max_body_size 16k;
+        proxy_pass $auth/token$is_args$args;
+    }
+    location = /auth/v1/user {
+        if ($request_method != GET) { return 405; }
+        limit_req zone=pilot burst=25 nodelay;
+        proxy_pass $auth/user;
+    }
+    location = /auth/v1/logout {
+        if ($request_method != POST) { return 405; }
+        proxy_pass $auth/logout?scope=local;
+    }
+    location ~ ^/rest/v1/rpc/(ouvira_[a-z_]+)$ {
+        if ($request_method != POST) { return 405; }
+        limit_req zone=pilot burst=60 nodelay;
+        proxy_pass $rest/rpc/$1;
+    }
+    location / { return 404; }
+}

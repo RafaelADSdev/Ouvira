@@ -3,6 +3,19 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
     id 'com.google.devtools.ksp' version '2.3.6'
 }
+// Only public client configuration may enter BuildConfig. The pilot stays offline by default.
+def syncUrl = providers.environmentVariable('OUVIRA_SUPABASE_URL').orElse('').get().trim().replaceAll('/+$','')
+def syncKey = providers.environmentVariable('OUVIRA_SUPABASE_KEY').orElse('').get().trim()
+if (syncUrl || syncKey) {
+    if (!(syncUrl ==~ /https:\/\/[a-zA-Z0-9.-]+(:[0-9]{1,5})?/) || !new URI(syncUrl).host)
+        throw new GradleException('Ouvira requer uma origem HTTPS para o Supabase.')
+    def isPublic = syncKey ==~ /sb_publishable_[A-Za-z0-9_-]+/
+    if (!isPublic && syncKey ==~ /[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/) {
+        def payload = new String(Base64.urlDecoder.decode(syncKey.split('\\.')[1]), 'UTF-8')
+        isPublic = new groovy.json.JsonSlurper().parseText(payload).role == 'anon'
+    }
+    if (!isPublic) throw new GradleException('Forneça somente uma chave pública do Supabase.')
+}
 android {
     namespace = 'app.ouvira'
     compileSdk = 36
@@ -10,11 +23,13 @@ android {
         applicationId = 'app.ouvira'
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = '0.1.9'
+        versionCode = 17
+        versionName = '0.2.6'
+        buildConfigField 'String', 'OUVIRA_SUPABASE_URL', groovy.json.JsonOutput.toJson(syncUrl)
+        buildConfigField 'String', 'OUVIRA_SUPABASE_KEY', groovy.json.JsonOutput.toJson(syncKey)
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     testOptions { unitTests.includeAndroidResources = true }
     def pilotDir = new File(System.getProperty('user.home'), '.android/ouvira-pilot')
     if (new File(pilotDir, 'upload.p12').exists() && new File(pilotDir, 'password').exists()) {

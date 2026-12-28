@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -23,19 +24,23 @@ class SyncWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p) {
     override suspend fun doWork():Result {
         val app=applicationContext as Ouvira
         return try {
-            if(app.dao.sources().first().isNotEmpty()) app.files.sync()
+            app.profiles.work.withLock {
+                if(app.dao.sources().first().isNotEmpty()) app.files.sync()
+            }
             Result.success()
         } catch(e:CancellationException){throw e} catch(_:Exception){ Result.failure() }
     }
 }
-suspend fun Ouvira.queue(songs:List<Song>, manual:Boolean=false) {
-    if(songs.isEmpty()) return
+suspend fun Ouvira.queue(songs:List<Song>, manual:Boolean=false):Int {
+    if(songs.isEmpty()) return 0
     val o=readOptions()
-    if(o.target.isBlank()){ notices.emit("Escolha uma pasta de destino em Downloads."); return }
-    val ids=dao.library().downloadIds(songs,manual)
-    if(ids.isEmpty()) return
+    if(o.target.isBlank()){ notices.emit("Escolha uma pasta de destino em Downloads."); return 0 }
+    val index=personalIndex()
+    val ids=index.downloadIds(songs,manual).filter { id->index.byId[id]?.let { permits(it,true) }==true }
+    if(ids.isEmpty()) return 0
     dao.enqueue(ids.map { Transfer(it) })
     transfers(o.wifi)
+    return ids.size
 }
 fun Ouvira.transfers(wifi:Boolean,replace:Boolean=false){
     val req=OneTimeWorkRequestBuilder<TransferWorker>().setConstraints(Constraints.Builder()
@@ -46,7 +51,7 @@ fun Ouvira.transfers(wifi:Boolean,replace:Boolean=false){
 }
 class TransferWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
     private val app=applicationContext as Ouvira
-    private val dao=app.dao
+    private val dao get()=app.dao
     private val cr=app.contentResolver
     private fun foreground(title:String):ForegroundInfo {
         val channel="offline"
@@ -58,12 +63,13 @@ class TransferWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
             .build()
         return if(Build.VERSION.SDK_INT>=29) ForegroundInfo(42,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else ForegroundInfo(42,n)
     }
-    override suspend fun doWork()=withContext(Dispatchers.IO){
+    override suspend fun doWork()=app.profiles.work.withLock { withContext(Dispatchers.IO){
         try {
             while(isActive){
                 val job=dao.next() ?: break
                 val song=dao.pendingDownload(job.id)
                 if(song==null){ dao.cancel(job.id); continue }
+                if(!app.permits(song,true)){ dao.failed(job.id,"Download bloqueado para este perfil."); continue }
                 try {
                     setForeground(foreground(song.title))
                     download(song)
@@ -75,7 +81,7 @@ class TransferWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
             }
             Result.success()
         } finally { app.progress.value=null }
-    }
+    } }
     private suspend fun download(s:Song) {
         val target=app.readOptions().target
         check(target.isNotBlank())
@@ -122,6 +128,7 @@ class TransferWorker(c:Context,p:WorkerParameters):CoroutineWorker(c,p){
             check(length<0 || length==written)
             check(app.files.fileChecksum(work)==checksum.value)
             val current=requireNotNull(dao.find(s.id))
+            check(app.permits(current,true))
             check(current.revision==s.revision && !current.trashed && dao.requested(s.id)!=0)
             withContext(NonCancellable) {
                 dao.copyAt(s.id,work.toString(),s.revision,true,checksum.value)

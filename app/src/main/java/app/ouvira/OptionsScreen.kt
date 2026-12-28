@@ -140,6 +140,14 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
     val a=LocalActions.current
     val location=remember(o.target){o.target.takeIf {it.isNotEmpty()}?.let {Uri.parse(it).lastPathSegment?.substringAfter(':')} ?: "Escolher no celular"}
     ItemRow(I.FolderOpen,"Pasta de destino",location,click=a.target)
+    if(vm.importingAudio) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Label("Recebendo e verificando o áudio…",14,muted,modifier=Modifier.padding(20.dp))
+    } else ItemRow(I.Link,"Importar por link","Arquivo de áudio próprio ou autorizado"){
+        vm.selectingTarget=false
+        vm.linkDraft=""
+    }
+    DirectImport(vm,o)
     Toggle(I.Wifi,"Só em rede sem franquia","Aguardar Wi-Fi ou rede sem limite de dados",o.wifi){
         vm.task {app.change {it.copy(wifi=!it.wifi)}.join();app.transfers(!o.wifi,true)}
     }

@@ -1,0 +1,19 @@
+http:
+  routers:
+    ouvira-pilot:
+      entryPoints: [websecure]
+      rule: "Host(`PILOT_HOST`) && (PathPrefix(`/auth/v1/`) || PathPrefix(`/rest/v1/rpc/ouvira_`))"
+      service: ouvira-pilot
+      middlewares: [ouvira-pilot-rate]
+      tls:
+        certResolver: le
+  middlewares:
+    ouvira-pilot-rate:
+      rateLimit:
+        average: 12
+        burst: 40
+  services:
+    ouvira-pilot:
+      loadBalancer:
+        servers:
+          - url: "http://ouvira-pilot-gateway:8080"

@@ -1,0 +1,10 @@
+{
+  "supabaseUrl": "",
+  "supabaseAnonKey": "",
+  "redirectUrl": "",
+  "providers": {
+    "email": true,
+    "google": true,
+    "azure": true
+  }
+}

@@ -1,6 +1,9 @@
 package app.ouvira
 
 import androidx.room.Room
+import app.ouvira.access.AccessState
+import app.ouvira.access.SourceBlock
+import app.ouvira.access.AccessAction
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +26,22 @@ class LibraryIndexTest {
     private val downloaded=cloud.copy(id="g:$account:b",remote="b",added=2,managed=true,
         local="content://files/tree/root%3AMusic/document/root%3AMusic%2FShow.mp3",
         savedRevision=digest,duration=25000,checksum=42)
+
+    @Test fun accessIsCheckedBeforeDeduplicationAndAgainForDownloads() {
+        val local=downloaded.copy(source="drive:$account:blocked")
+        val rows=listOf(cloud,local)
+        val state=AccessState(blocks=listOf(
+            SourceBlock("b",local.source,profile="guest",until=20),
+            SourceBlock("d",cloud.source,profile="guest",action=AccessAction.OFFLINE)
+        ))
+        val guest=state.personalIndex(rows,"guest",10)
+        assertEquals(cloud.id,guest.songs.single().id)
+        assertNull(guest.byId[local.id])
+        assertFalse(state.permits("guest",cloud,10,true))
+        assertTrue(state.permits("guest",cloud,10))
+        assertEquals(local.id,state.personalIndex(rows,"local",10).songs.single().id)
+        assertEquals(local.id,state.personalIndex(rows,"guest",20).songs.single().id)
+    }
 
     @Test fun onlyConfirmedCopiesOfTheSameAccountAreCombined() {
         val variants=listOf(
