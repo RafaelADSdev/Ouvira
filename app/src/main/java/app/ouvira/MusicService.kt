@@ -54,7 +54,10 @@ class MusicService:MediaLibraryService(),Player.Listener {
         val rows=meter.update(id,android.os.SystemClock.elapsedRealtime(),System.currentTimeMillis(),
             java.time.ZoneId.systemDefault(),force)
         if(rows.isNotEmpty()) app.scope.launch {
-            try { app.dao.record(rows) }
+            try {
+                app.dao.record(rows)
+                catalog.refresh(library,CarChange.LISTENING)
+            }
             catch(e:android.database.sqlite.SQLiteException){ app.notices.tryEmit("Não foi possível salvar a escuta.") }
         }
     }
@@ -103,11 +106,20 @@ class MusicService:MediaLibraryService(),Player.Listener {
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_PREV,true)
                 putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT,true)
             }).build()
-        app.scope.launch { for(q in checkpoints) app.dao.save(q) }
+        app.scope.launch {
+            var previous:Checkpoint?=null
+            for(q in checkpoints) {
+                app.dao.save(q)
+                val old=previous
+                if(old==null || old.current!=q.current || old.ids!=q.ids)
+                    catalog.refresh(library,CarChange.QUEUE)
+                previous=q
+            }
+        }
         owner.launch {
             val q=app.dao.checkpoint()
             if(q!=null && main.mediaItemCount==0){
-                val restored=restoreQueue(app,q)
+                val restored=restoreQueue(app,q,app.library.first { it!==app.loadingLibrary })
                 if(main.mediaItemCount==0 && restored.mediaItems.isNotEmpty()){
                     main.setMediaItems(restored.mediaItems,restored.startIndex,restored.startPositionMs)
                     main.repeatMode=q.repeat
@@ -122,13 +134,14 @@ class MusicService:MediaLibraryService(),Player.Listener {
             }
         }
         owner.launch { app.library.collect { index ->
+            if(index===app.loadingLibrary) return@collect
             val oldArt=tracks[current]?.art
             tracks=index.byId
             if(oldArt!=tracks[current]?.art) widget()
-            catalog.refresh(library)
+            catalog.refresh(library,CarChange.TRACKS)
         }}
-        owner.launch { app.dao.lists().distinctUntilChanged().collect { catalog.refresh(library) } }
-        owner.launch { app.options.map { it.car }.distinctUntilChanged().collect { catalog.refresh(library) } }
+        owner.launch { app.dao.lists().distinctUntilChanged().drop(1).collect { catalog.refresh(library,CarChange.PLAYLISTS) } }
+        owner.launch { app.options.map { it.car }.distinctUntilChanged().drop(1).collect { catalog.refresh(library,CarChange.TABS) } }
         owner.launch { app.options.collect { applyEq(); widget() } }
         owner.launch {
             state.excerpt.collectLatest { request ->

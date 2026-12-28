@@ -7,9 +7,11 @@ import android.media.browse.MediaBrowser
 import android.os.Bundle
 import android.os.Looper
 import android.service.media.MediaBrowserService
+import androidx.room.withTransaction
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaConstants
+import androidx.media3.session.MediaBrowser as SessionBrowser
 import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
@@ -23,12 +25,165 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[34])
 class MediaCatalogTest {
     private fun song(id:String,title:String=id)=Song(id,"phone",title,"Nilo","Viagem","Faixas",
         "a.mp3","audio/mpeg",local="content://test/song")
+
+    @Test fun switchingCarTabsReusesTheLoadedLibrary() {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val reads=AtomicInteger()
+        val otherReads=AtomicInteger()
+        val dao=object:LibraryDao by app.dao {
+            override suspend fun visibleRows():List<Song> {
+                reads.incrementAndGet()
+                return app.dao.visibleRows()
+            }
+            override fun lists()=app.dao.lists().also { otherReads.incrementAndGet() }
+            override fun annualTimes(first:Long,last:Long)=app.dao.annualTimes(first,last).also { otherReads.incrementAndGet() }
+            override suspend fun checkpoint()=app.dao.checkpoint().also { otherReads.incrementAndGet() }
+        }
+        runBlocking(Dispatchers.IO) {
+            app.db.withTransaction {
+                repeat(266) { i ->
+                    dao.save(song("track-$i","Faixa $i").copy(
+                        local=if(i<147) "content://test/$i" else "",
+                        remote="audio-$i", played=i.toLong(),count=i%8))
+                }
+                dao.save(Mix("Estrada",listOf("track-1","track-17")))
+            }
+        }
+        val service=Robolectric.buildService(MusicService::class.java).create()
+        val catalog=MediaCatalog(app,app.scope,dao)
+        try {
+            val client=MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                "com.google.android.projection.gearhead",123,53123,0,0,true,Bundle.EMPTY,true)
+            val session=service.get().onGetSession(client)
+            val tabs=listOf("LIBRARY","OFFLINE","LISTS","HOME")
+            fun open(id:String,warm:Boolean=false,page:Int=0,size:Int=Int.MAX_VALUE):List<String> {
+                val result=catalog.onGetChildren(session,client,id,page,size,null)
+                if(warm) assertTrue("Expected an immediate response for $id",result.isDone)
+                return result.get(10,TimeUnit.SECONDS).value!!.map { it.mediaId }
+            }
+            val expected=tabs.associateWith { open(it) }
+            assertTrue(expected.values.all { it.isNotEmpty() })
+            reads.set(0)
+            otherReads.set(0)
+            repeat(4) {
+                for(tab in tabs) assertEquals(expected[tab],open(tab,warm=true))
+            }
+            assertEquals(expected.getValue("OFFLINE").drop(2),open("OFFLINE",true,1,2))
+            assertTrue(open("LISTS",true,Int.MAX_VALUE,Int.MAX_VALUE).isEmpty())
+            assertEquals("Full catalog scans on repeated tab switches",0,reads.get())
+            assertEquals("Redundant playlist and queue reads",0,otherReads.get())
+            catalog.refresh(session,CarChange.PLAYLISTS)
+            for(tab in tabs-"LISTS") assertEquals(expected[tab],open(tab,warm=true))
+            assertEquals(0,otherReads.get())
+            assertEquals(expected["LISTS"],open("LISTS"))
+            assertTrue(otherReads.get()>0)
+        } finally { catalog.release(); service.destroy() }
+    }
+
+    @Test fun choosingAPlaylistDoesNotRebuildTheAnnualRanking()=runBlocking(Dispatchers.IO) {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val annualReads=AtomicInteger()
+        val dao=object:LibraryDao by app.dao {
+            override fun annualTimes(first:Long,last:Long)=app.dao.annualTimes(first,last).also { annualReads.incrementAndGet() }
+        }
+        val rows=listOf(song("a","Azul"),song("b","Brisa"))
+        dao.save(Mix("Estrada",listOf("a","b")))
+        val library=CarLibrary(app,LibraryIndex(rows),dao)
+        val playlist=library.children("LISTS").first { it.mediaMetadata.title=="Estrada" }
+        annualReads.set(0)
+        val second=library.children(playlist.mediaId).last()
+        dao.save(Mix("Estrada",listOf("b","a")))
+        val chosen=library.select(second,true)
+        assertEquals("b",chosen.songs.first().id)
+        assertEquals(0,chosen.index)
+        assertEquals(2,library.children("new").count { it.mediaId.startsWith("pick/") })
+        assertEquals(0,annualReads.get())
+        library.children("annual")
+        assertEquals(1,annualReads.get())
+    }
+
+    @Test fun serviceRestoresTheQueueOnColdStartWithoutStartingPlayback() {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        runBlocking(Dispatchers.IO) {
+            app.dao.save(song("a","Azul"))
+            app.dao.save(song("b","Brisa"))
+            app.dao.save(Checkpoint(ids=listOf("b","a"),current=1,position=34567,shuffle=false,repeat=0))
+        }
+        val service=Robolectric.buildService(MusicService::class.java).create()
+        try {
+            val client=MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+                app.packageName,123,android.os.Process.myUid(),1,1,true,Bundle.EMPTY,true)
+            val player=service.get().onGetSession(client).player
+            val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(6)
+            while(player.mediaItemCount!=2 && System.nanoTime()<deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.yield()
+            }
+            assertEquals(2,player.mediaItemCount)
+            assertEquals("b",player.getMediaItemAt(0).mediaId)
+            assertEquals("a",player.currentMediaItem?.mediaId)
+            assertEquals(34567L,player.currentPosition)
+            assertFalse(player.playWhenReady)
+        } finally { service.destroy() }
+    }
+
+    @Test fun subscribedTabsSeeEditsWithoutReloadingTheStaticMenu() {
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        runBlocking(Dispatchers.IO) {
+            app.dao.save(song("first","Primeira"))
+            app.dao.save(Mix("Viagem",listOf("first")))
+        }
+        val service=Robolectric.buildService(MusicService::class.java).create()
+        val controller=MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+            app.packageName,123,android.os.Process.myUid(),1,1,true,Bundle.EMPTY,true)
+        val session=service.get().onGetSession(controller)
+        val updates=mutableMapOf<String,Int>()
+        val pages=mutableMapOf<String,List<String>>()
+        val main=shadowOf(Looper.getMainLooper())
+        fun await(description:String,done:()->Boolean) {
+            val end=System.nanoTime()+TimeUnit.SECONDS.toNanos(6)
+            while(!done() && System.nanoTime()<end) {
+                main.idleFor(20,TimeUnit.MILLISECONDS)
+                Thread.yield()
+            }
+            assertTrue("$description, updates=$updates, pages=$pages",done())
+        }
+        val connection=SessionBrowser.Builder(app,session.token).setListener(object:SessionBrowser.Listener {
+            override fun onChildrenChanged(browser:SessionBrowser,parentId:String,itemCount:Int,params:LibraryParams?) {
+                val response=browser.getChildren(parentId,0,100,null)
+                response.addListener({
+                    updates[parentId]=(updates[parentId] ?: 0)+1
+                    pages[parentId]=response.get().value!!.map { it.mediaMetadata.title.toString() }
+                },app.mainExecutor)
+            }
+        }).buildAsync()
+        try {
+            await("Connected") { connection.isDone && app.library.value.songs.size==1 }
+            val browser=connection.get()
+            for(parent in listOf("LIBRARY","OFFLINE","LISTS")) browser.subscribe(parent,null)
+            await("Initial car pages") { pages.size==3 }
+            assertTrue("Viagem" in pages.getValue("LISTS"))
+            val previous=updates.getValue("OFFLINE")
+            runBlocking(Dispatchers.IO) { app.dao.save(Mix("Nova",listOf("first"))) }
+            await("New playlist on the connected browser") { "Nova" in pages.getValue("LISTS") }
+            assertEquals(previous,updates.getValue("OFFLINE"))
+            runBlocking(Dispatchers.IO) {
+                app.db.withTransaction {
+                    repeat(8) { app.dao.save(song("new-$it","Nova $it")) }
+                }
+            }
+            await("Offline library after sync") { "Nova 7" in pages.getValue("OFFLINE") }
+            assertEquals(previous+1,updates.getValue("OFFLINE"))
+            assertEquals(1,updates.getValue("LIBRARY"))
+        } finally { SessionBrowser.releaseFuture(connection); service.destroy() }
+    }
 
     @Test fun accessIsCheckedOnceTheRealControllerIsKnown(){
         val app=ApplicationProvider.getApplicationContext<Ouvira>()
@@ -104,7 +259,15 @@ class MediaCatalogTest {
             assertEquals(listOf("Tocar tudo","Segunda","Primeira"),choices.map { it.description.title.toString() })
             assertTrue(choices.all { it.isPlayable && !it.isBrowsable })
             val songs=open(tabs[2].mediaId!!).first { it.description.title=="Músicas" }
+            assertEquals("car_tile_songs",songs.description.iconUri?.lastPathSegment)
+            assertEquals(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
+                songs.description.extras!!.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_SINGLE_ITEM))
             assertEquals("Primeira",open(songs.mediaId!!)[1].description.title)
+            // The platform MediaBrowser does not relay subscriptions to Media3.
+            // Its next request must still see edits made since the page was cached.
+            runBlocking(Dispatchers.IO) { app.dao.save(song("b","Segunda editada")) }
+            await { app.library.value.byId["b"]?.title=="Segunda editada" }
+            assertEquals("Segunda editada",open(songs.mediaId!!).last().description.title)
             val local=MediaSession.ControllerInfo.createTestOnlyControllerInfo(
                 app.packageName,123,android.os.Process.myUid(),1,1,true,Bundle.EMPTY,true)
             // Android's system session manager is a no-op in Robolectric. Feed the
@@ -177,10 +340,13 @@ class MediaCatalogTest {
 
     @Test fun allTracksRemainReachableAndTheQueueCrossesSectionBoundaries()=runBlocking(Dispatchers.IO) {
         val app=ApplicationProvider.getApplicationContext<Ouvira>()
-        val songs=List(5000){song(it.toString().padStart(4,'0'))}
+        val songs=List(5000){song(it.toString().padStart(4,'0'))}.toMutableList()
+        songs[0]=songs[0].copy(art=java.io.File(app.covers,"first.jpg").absolutePath)
         val catalog=CarLibrary(app,songs)
         val sections=catalog.children("SONGS").drop(1)
         assertTrue(sections.size in 2..80)
+        assertEquals(songs[0].coverUri(app),sections.first().mediaMetadata.artworkUri)
+        assertEquals("car_tile_songs",sections[1].mediaMetadata.artworkUri?.lastPathSegment)
         val firstBlock=catalog.children(sections.first().mediaId)
         val last=catalog.children(sections.last().mediaId).last()
         assertEquals("4999",last.mediaMetadata.title)

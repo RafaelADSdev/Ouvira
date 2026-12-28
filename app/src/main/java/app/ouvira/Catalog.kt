@@ -150,9 +150,11 @@ class Ouvira: Application(), androidx.work.Configuration.Provider {
     val scope = CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     val db by lazy { Room.databaseBuilder(this,LibraryDb::class.java,"library.db").build() }
     val dao get() = db.dao()
+    // Distinguish a cold start from a loaded, genuinely empty library.
+    internal val loadingLibrary=LibraryIndex(emptyList())
     internal val library by lazy {
-        dao.watchRows().conflate().map(::LibraryIndex).flowOn(Dispatchers.Default)
-            .stateIn(scope,SharingStarted.WhileSubscribed(5000),LibraryIndex(emptyList()))
+        dao.watchRows().conflate().distinctUntilChanged().map(::LibraryIndex).flowOn(Dispatchers.Default)
+            .stateIn(scope,SharingStarted.WhileSubscribed(5000,0),loadingLibrary)
     }
     val options by lazy { preferences.data.map(::prefs).stateIn(scope,SharingStarted.Eagerly,Options()) }
     suspend fun readOptions() = prefs(preferences.data.first())

@@ -16,7 +16,10 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.*
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 fun Ouvira.online():Boolean {
     val m=getSystemService(ConnectivityManager::class.java)
@@ -41,9 +44,30 @@ internal fun Song.metadata(app:Ouvira)=MediaMetadata.Builder().setTitle(title).s
 fun Song.item(app:Ouvira):MediaItem = MediaItem.Builder().setMediaId(id).setMediaMetadata(metadata(app).build())
     .setUri(Uri.Builder().scheme("ouvira").authority("track").appendPath(id).build()).build()
 
-class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope):MediaLibrarySession.Callback {
-    private val dao=app.dao
+internal enum class CarChange {
+    TRACKS, PLAYLISTS, LISTENING, QUEUE, TABS;
+
+    fun affects(parent:String):Boolean {
+        val id=if(parent.startsWith("section/")) parent.substringAfter('/').substringAfter('/') else parent
+        return when(this) {
+            TRACKS -> id.substringBefore('/')!="root" && id!="LIBRARY"
+            PLAYLISTS -> id=="LISTS" || id.startsWith("list/")
+            LISTENING -> id=="LISTS" || id=="annual"
+            QUEUE -> id=="HOME" || id=="queue"
+            TABS -> id.substringBefore('/')=="root"
+        }
+    }
+}
+
+class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope,
+                   private val dao:LibraryDao=app.dao):MediaLibrarySession.Callback {
     private val parents=mutableSetOf<String>()
+    private val pending=mutableSetOf<String>()
+    private var refreshJob:Job?=null
+    // Only cache bounded top-level pages. Track selection still resolves the
+    // current parent and checkpoint, including edits made since browsing.
+    private val cacheable=setOf("HOME","LISTS","OFFLINE","FAVORITES","RECENT","SONGS","FOLDERS","artists","albums")
+    @Volatile private var pages=ConcurrentHashMap<String,List<MediaItem>>()
     private val artRoot=app.coverRoot()
     private var artReader:String?=null
 
@@ -66,13 +90,30 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope):Med
     }
 
     fun release() {
+        refreshJob?.cancel()
+        pending.clear()
+        parents.clear()
+        pages.clear()
         artReader?.let { app.revokeUriPermission(it,artRoot,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }
 
     private fun <T> async(action:suspend ()->T)=owner.future(Dispatchers.IO){ action() }
-    private suspend fun catalog()=CarLibrary(app,dao.library())
-    private fun page(rows:List<MediaItem>,page:Int,size:Int,params:LibraryParams?):LibraryResult<ImmutableList<MediaItem>> =
-        LibraryResult.ofItemList(rows.drop((page.toLong()*size).coerceIn(0,rows.size.toLong()).toInt()).take(size),params)
+    private val menu by lazy { app.carMenu() }
+    private val catalogLock=Mutex()
+    private var snapshot:CarLibrary?=null
+
+    // MusicService already observes the Room index. A browser may get here before
+    // its first emission. In that case share a single cold read across requests.
+    private suspend fun catalog()=catalogLock.withLock {
+        val ready=app.library.value.takeUnless { it===app.loadingLibrary }
+        snapshot?.takeIf { ready==null || it.index===ready }
+            ?: CarLibrary(app,ready ?: dao.library(),dao).also { snapshot=it }
+    }
+    private fun page(rows:List<MediaItem>,page:Int,size:Int,params:LibraryParams?):LibraryResult<ImmutableList<MediaItem>> {
+        val start=(page.toLong()*size).coerceIn(0,rows.size.toLong()).toInt()
+        val end=start+size.coerceIn(0,rows.size-start)
+        return LibraryResult.ofItemList(rows.subList(start,end),params)
+    }
 
     override fun onGetLibraryRoot(session:MediaLibrarySession,browser:ControllerInfo,params:LibraryParams?):ListenableFuture<LibraryResult<MediaItem>> {
         // The platform browser waits synchronously here. Defer all Room/DataStore reads to getChildren.
@@ -86,25 +127,52 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope):Med
     override fun onSubscribe(session:MediaLibrarySession,browser:ControllerInfo,parentId:String,params:LibraryParams?) =
         super.onSubscribe(session,browser,parentId,params).also { parents.add(parentId) }
 
-    fun refresh(session:MediaLibrarySession) {
-        parents.removeAll { session.getSubscribedControllers(it).isEmpty() }
-        for(parent in parents) session.notifyChildrenChanged(parent,Int.MAX_VALUE,null)
-    }
-
-    override fun onGetChildren(session:MediaLibrarySession,browser:ControllerInfo,parentId:String,page:Int,pageSize:Int,params:LibraryParams?)=async {
-        val items=if(parentId.substringBefore('/')=="root") {
-            val max=parentId.substringAfter('/').toIntOrNull()?.coerceIn(1,4) ?: 4
-            app.readOptions().car.take(max).map { app.carTab(it) }
-        } else catalog().children(parentId)
-        page(items,page,pageSize,params)
-    }
-
-    override fun onGetItem(session:MediaLibrarySession,browser:ControllerInfo,mediaId:String)=async {
-        val item=when {
-            mediaId.substringBefore('/')=="root" -> carRoot(mediaId)
-            else -> Shortcut.entries.find { it.name==mediaId }?.let { app.carTab(it) } ?: catalog().item(mediaId)
+    // On the service main thread, invalidate immediately and combine bursts
+    // from sync, downloads and covers into one notification per open page.
+    internal fun refresh(session:MediaLibrarySession,change:CarChange) {
+        if(!owner.isActive) return
+        if(change!=CarChange.TABS) {
+            // An older in-flight response can only populate its own generation.
+            pages=ConcurrentHashMap(pages.filterKeys { !change.affects(it) })
         }
-        if(item!=null) LibraryResult.ofItem(item,null) else LibraryResult.ofError<MediaItem>(SessionError.ERROR_BAD_VALUE)
+        parents.filterTo(pending,change::affects)
+        if(pending.isEmpty() || refreshJob?.isActive==true) return
+        refreshJob=owner.launch {
+            delay(300)
+            val changed=pending.toList()
+            pending.clear()
+            parents.removeAll { session.getSubscribedControllers(it).isEmpty() }
+            for(parent in changed) if(parent in parents) session.notifyChildrenChanged(parent,Int.MAX_VALUE,null)
+        }
+    }
+
+    override fun onGetChildren(session:MediaLibrarySession,browser:ControllerInfo,parentId:String,page:Int,pageSize:Int,params:LibraryParams?):ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        val generation=pages
+        val ready=if(parentId=="LIBRARY") menu else generation[parentId]
+        if(ready!=null) return Futures.immediateFuture(page(ready,page,pageSize,params))
+        return async {
+            val items=if(parentId.substringBefore('/')=="root") {
+                val max=parentId.substringAfter('/').toIntOrNull()?.coerceIn(1,4) ?: 4
+                app.readOptions().car.take(max).map { app.carTab(it) }
+            } else catalog().children(parentId).also {
+                if(parentId in cacheable) generation[parentId]=it
+            }
+            page(items,page,pageSize,params)
+        }
+    }
+
+    override fun onGetItem(session:MediaLibrarySession,browser:ControllerInfo,mediaId:String):ListenableFuture<LibraryResult<MediaItem>> {
+        // Media3 also requests the parent item on subscription, before getting its children.
+        val fixed=when {
+            mediaId.substringBefore('/')=="root" -> carRoot(mediaId)
+            mediaId=="artists" || mediaId=="albums" -> menu.find { it.mediaId==mediaId }
+            else -> Shortcut.entries.find { it.name==mediaId }?.let { app.carTab(it) }
+        }
+        if(fixed!=null) return Futures.immediateFuture(LibraryResult.ofItem(fixed,null))
+        return async {
+            val item=catalog().item(mediaId)
+            if(item!=null) LibraryResult.ofItem(item,null) else LibraryResult.ofError<MediaItem>(SessionError.ERROR_BAD_VALUE)
+        }
     }
 
     override fun onSearch(session:MediaLibrarySession,browser:ControllerInfo,query:String,params:LibraryParams?)=async {
@@ -137,17 +205,17 @@ class MediaCatalog(private val app:Ouvira, private val owner:CoroutineScope):Med
         // inside a different playlist must never be replaced by the last queue.
         if(single?.mediaId==selected.id && controller.packageName!=app.packageName) {
             val saved=dao.checkpoint()
-            if(saved!=null && saved.ids.getOrNull(saved.current)==selected.id) return@async restoreQueue(app,saved)
+            if(saved!=null && saved.ids.getOrNull(saved.current)==selected.id) return@async restoreQueue(app,saved,library.index)
         }
         val pos=if(selection.position>0) selection.position else startPositionMs.coerceAtLeast(0)
         MediaItemsWithStartPosition(songs.map {it.item(app)},index,pos)
     }
     override fun onPlaybackResumption(mediaSession:MediaSession,controller:ControllerInfo,isForPlayback:Boolean)=async {
-        restoreQueue(app,dao.checkpoint() ?: throw IllegalStateException("Fila vazia"))
+        restoreQueue(app,dao.checkpoint() ?: throw IllegalStateException("Fila vazia"),catalog().index)
     }
 }
 
-suspend fun restoreQueue(app:Ouvira,q:Checkpoint):MediaItemsWithStartPosition {
-    val restored=app.dao.library().resume(q)
-    return MediaItemsWithStartPosition(restored.songs.map {it.item(app)},restored.index,restored.position)
+internal suspend fun restoreQueue(app:Ouvira,q:Checkpoint,index:LibraryIndex?=null)=withContext(Dispatchers.Default) {
+    val restored=(index ?: app.dao.library()).resume(q)
+    MediaItemsWithStartPosition(restored.songs.map {it.item(app)},restored.index,restored.position)
 }
