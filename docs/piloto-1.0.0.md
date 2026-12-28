@@ -1,6 +1,6 @@
-# Ouvira 1.0.0 • Guia da versão candidata
+# Ouvira 1.0.0 • Guia de instalação
 
-A versão candidata permite testar a atualização do piloto. Guarde uma cópia da biblioteca antes do teste. Em **Gerenciar biblioteca**, exporte o backup e confira o arquivo salvo. O backup de metadados não inclui os arquivos de áudio. Conserve os originais e as pastas de download.
+Guarde uma cópia da biblioteca antes do teste. Em **Gerenciar biblioteca**, exporte o backup e confira o arquivo salvo. O backup de metadados não inclui os arquivos de áudio. Conserve os originais e as pastas de download.
 
 ## Android e Android TV
 
@@ -18,7 +18,7 @@ A versão candidata permite testar a atualização do piloto. Guarde uma cópia 
 
 ## Windows x64
 
-Ambos os pacotes usam o **.NET Desktop Runtime 10 x64**. O pacote de instalação contém scripts PowerShell e CMD e não possui assinatura Authenticode. Confira o SHA-256 antes de executar. Se o Windows bloquear o script, use o portátil ou peça ajuda ao administrador.
+Os dois ZIPs incluem o **.NET Desktop Runtime 10 x64**. Não é preciso instalá-lo separadamente. O pacote de instalação contém scripts PowerShell e CMD e não possui assinatura Authenticode. Confira o SHA-256 antes de executar. Se o Windows bloquear o script, use o portátil ou peça ajuda ao administrador.
 
 - **Instalação por usuário**. Extraia o ZIP de instalação em uma pasta temporária. Feche o Ouvira e abra `Instalar-Ouvira.cmd`. O destino padrão é `%LOCALAPPDATA%\Programs\Ouvira`. Os atalhos são criados para o usuário atual. Para uma atualização posterior, repita o procedimento com o novo pacote.
 - **Portátil**. Extraia o ZIP portátil. Abra `Ouvira.Windows.exe` em modo visitante. Para usar a configuração de conta do piloto, inicie por `Ouvira-Piloto.cmd` na mesma pasta.
@@ -37,4 +37,4 @@ No PowerShell, use `Get-FileHash -Algorithm SHA256 .\Ouvira-1.0.0.apk` e compare
 
 ## Limites do piloto
 
-O acesso à conta depende de convite e configuração do servidor. Um diagnóstico de conexão bem-sucedido não confirma o login ou a sincronização entre clientes. A versão candidata ainda exige testes físicos de TV, Android Auto, Chromecast, microfone e uso em rede local. O piloto não publica faixas em serviços musicais nem extrai áudio desses serviços.
+O acesso à conta depende de convite e configuração do servidor. Um diagnóstico de conexão bem-sucedido não confirma o login ou a sincronização entre clientes. A versão 1.0.0 ainda exige testes físicos de TV, Android Auto, Chromecast, microfone e uso em rede local. O piloto não publica faixas em serviços musicais nem extrai áudio desses serviços.

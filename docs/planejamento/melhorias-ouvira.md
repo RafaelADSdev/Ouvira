@@ -2,7 +2,7 @@
 
 O Ouvira vai começar a expansão por Android, Windows, Web e Android TV, incluindo aparelhos com Google TV. A pessoa poderá escolher onde ouvir e controlar a reprodução a partir de outro aparelho. A evolução será por etapas, preservando a biblioteca local, o Google Drive, a escuta sem sinal e o Android Auto do piloto.
 
-## Situação do piloto privado até a candidata 1.0.0
+## Situação do piloto privado até a 1.0.0
 
 | Marco | Disponível para validação |
 | --- | --- |
@@ -20,7 +20,7 @@ O Ouvira vai começar a expansão por Android, Windows, Web e Android TV, inclui
 | [0.7.0](../piloto-0.7.0.md) | Google Cast no Android, biblioteca do Windows por HTTPS para Android e TV, seleções para amigos e reprodução remota em navegadores compatíveis |
 | [0.8.0](../piloto-0.8.0.md) | Reconhecimento por trecho na biblioteca pessoal, revisão de metadados e capas, busca em serviços oficiais |
 | [0.9.0](../piloto-0.9.0.md) | Navegação por grupos e controle remoto, busca em bibliotecas grandes, retomada da fila e validação de seleções entre clientes |
-| [1.0.0 candidata](../piloto-1.0.0.md) | Primeiro uso, diagnóstico e privacidade, verificação de cópias, instalador do Windows e [concorrência do Connect](../homologacao-1.0.0.md) |
+| [1.0.0](../piloto-1.0.0.md) | Primeiro uso, diagnóstico e privacidade, verificação de cópias, instalador do Windows e [concorrência do Connect](../homologacao-1.0.0.md) |
 
 A 0.8.0 fecha a sequência planejada até Integrações. A validação de microfone, permissões e consultas em aparelhos reais continua pendente.
 

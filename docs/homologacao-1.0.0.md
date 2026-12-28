@@ -1,4 +1,4 @@
-# Homologação local do backend • 1.0.0 candidata
+# Homologação local do backend • 1.0.0
 
 Este ensaio confere as migrações 001 a 008, o controle de acesso e a troca de dados entre perfis e aparelhos. Ele roda inteiro no PC, com bancos temporários e contas fictícias. Não usa a VPS, `.env`, credenciais reais ou Docker.
 
@@ -41,7 +41,7 @@ A correção está em `ouvira.connect_lock_device`, na 005. As chamadas do Conne
 
 ### Atualizar um piloto existente
 
-Uma instalação nova já recebe a correção. **Um piloto que aplicou a 005 anterior continua com os defeitos até esta etapa ser feita.** Ela não foi executada em nenhum servidor.
+Uma instalação nova já recebe a correção. **Um piloto que aplicou a 005 anterior continua com os defeitos até esta etapa ser feita.** No piloto Ouvira, a troca foi aplicada e verificada por HTTPS após a validação da cópia de segurança.
 
 Faça uma cópia validada e, na pasta privada do piloto, com a 005 atual, aplique somente essa função:
 
@@ -61,8 +61,8 @@ Não reaplique a 005 inteira. A troca preserva o dono e mantém a função fecha
 
 ## Limites
 
-- **Android.** O ensaio envia os corpos JSON do aplicativo, mas não executa o código Kotlin. O teste `PilotInteropTest` exige um servidor HTTPS e não foi executado.
-- **Auth.** O login é simulado e os tokens são assinados pelo próprio ensaio. GoTrue, renovação real de sessão, OAuth, nginx, Traefik e certificado ficam para o `verify.py` do piloto.
+- **Android.** O ensaio envia os corpos JSON do aplicativo, mas não executa o código Kotlin. Em uma execução separada contra o piloto HTTPS, o `PilotInteropTest` passou em JVM após o envio da fila pela Web e a leitura pelo Windows. Os três vínculos preservaram a ordem A–B–A, a posição e a repetição. A conta de ensaio foi removida.
+- **Auth.** O login é simulado e os tokens são assinados pelo próprio ensaio. No piloto, `verify.py --https` passou com contas descartáveis, renovação de sessão, isolamento, grupos, eventos e comandos. O login por OAuth continua sem validação física.
 - **Papel das migrações.** No ensaio, elas rodam com o superusuário do banco temporário. No piloto, rodam com `ouvira_owner`.
 - **Revogar um aparelho não encerra a sessão da conta.** Quem ainda tem o login pode criar outro vínculo, listar ou revogar aparelhos. Em caso de perda ou roubo, encerre também as sessões e troque a senha.
 - **Carga, rede instável e aparelhos físicos** não foram avaliados.

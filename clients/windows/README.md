@@ -1,6 +1,8 @@
 # Ouvira Windows (1.0.0)
 
-Em **Distribuição Windows 1.0.0**, o cliente desktop passa a contar com instalador por usuário para Windows x64 (sem elevação, com atalhos, atualização segura e desinstalação preservando dados), mantém a opção portátil `.NET Desktop 10` e exibe de forma acessível versão, modo visitante/conta e privacidade de dados na interface.
+Os dois pacotes publicados da 1.0.0 incluem o runtime. Gere-os com `scripts/package-windows.ps1 -SelfContained -IncludeInstaller`.
+
+Na **distribuição Windows 1.0.0**, o cliente desktop passa a contar com instalador por usuário para Windows x64 (sem elevação, com atalhos, atualização segura e desinstalação preservando dados), mantém a opção portátil `.NET Desktop 10` e exibe de forma acessível versão, modo visitante/conta e privacidade de dados na interface.
 
 - **Instalador por usuário (Windows x64, sem elevação).** Como Inno Setup, WiX e NSIS não estão instalados neste ambiente, o projeto usa uma solução nativa local simples e auditável em PowerShell (`scripts/install-ouvira.ps1`, `scripts/uninstall-ouvira.ps1`, `Instalar-Ouvira.cmd` e `Desinstalar-Ouvira.cmd`). Instala em `%LOCALAPPDATA%\Programs\Ouvira`, cria atalhos no Menu Iniciar (incluindo desinstalação) e na Área de Trabalho (opcional via `-NoDesktopShortcut`), registra desinstalação apenas em `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ouvira.Windows`, realiza **atualização segura** com staging + verificação SHA-256 + backup/rollback automático e **desinstala preservando integralmente** os dados locais em `%LOCALAPPDATA%\Ouvira` (e quaisquer arquivos extras fora de `install-manifest.json`).
 - **Opção portátil `.NET Desktop 10`.** `scripts/package-windows.ps1` continua gerando o executável único framework-dependent em `clients/windows/dist/win-x64/Ouvira.Windows.exe` (requer `.NET Desktop Runtime 10` x64) ou `-SelfContained` (inclui o runtime).
