@@ -1,5 +1,8 @@
 package app.ouvira
 
+import app.ouvira.songactions.SongActionId
+import app.ouvira.songactions.SongActionsSheet
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -116,32 +119,44 @@ import androidx.media3.common.MediaItem
 }
 @Composable private fun SongMenu(vm:LibraryModel,s:Song,close:()->Unit){
     val actions=LocalActions.current
-    SheetTitle(s.title)
-    ItemRow(if(s.favorite)I.Favorite else I.FavoriteBorder,if(s.favorite)"Remover das favoritas" else "Favoritar"){
-        vm.task { vm.dao.like(s.id) };close()
-    }
-    ItemRow(I.Radio,"Rádio da faixa"){vm.openRadio(s.id)}
-    ItemRow(I.PlaylistAdd,"Adicionar à playlist"){ vm.panel=Panel("list",s.id) }
-    ItemRow(I.Edit,"Editar informações"){vm.editTrack(s.id)}
-    if(!FamilyGate.isProtected(vm.app,vm.app.profiles.active.id)) ItemRow(I.Image,if(s.art.isBlank()) "Escolher capa" else "Trocar capa"){close();actions.cover(s.id)}
+    val owner=vm.app.profiles.active
+    val familyRevision by remember(vm.app){FamilyGate.revision(vm.app)}.collectAsStateWithLifecycle()
+    val canEditCover=!remember(vm.app,owner.id,familyRevision){FamilyGate.isProtected(vm.app,owner.id)}
     val name=vm.selection
     val mixes by vm.lists.collectAsStateWithLifecycle()
-    if(vm.tab==Section.LISTS && name!=null && mixes.any {it.name==name}){
-        ItemRow(I.RemoveCircleOutline,"Remover de $name"){vm.task {vm.dao.edit(name){ it-s.id }};close()}
-    }
-    ItemRow(I.QueueMusic,"Tocar a seguir"){
-        if(vm.queue.isEmpty())vm.play(listOf(s),0) else vm.controller?.addMediaItem(vm.index+1,MediaItem.Builder().setMediaId(s.id).build())
-        close()
-    }
-    ItemRow(I.AddToQueue,"Adicionar ao fim da fila"){
-        if(vm.queue.isEmpty())vm.play(listOf(s),0) else vm.controller?.addMediaItem(MediaItem.Builder().setMediaId(s.id).build())
-        close()
-    }
-    if(s.cloud && !s.offline)ItemRow(I.Download,"Baixar no celular"){close();vm.trip(listOf(s))}
-    if(s.managed && s.offline)ItemRow(I.DeleteOutline,"Remover download"){vm.panel=Panel("deleteCopy",s.id)}
-    if(vm.isCurrent(s.id)){
-        ItemRow(I.Lyrics,"Letra sincronizada"){vm.show("lyrics")}
-        ItemRow(I.Timer,"Temporizador"){vm.show("timer")}
+    val playlistName=name?.takeIf { vm.tab==Section.LISTS && mixes.any { it.name==name } }
+    SongActionsSheet(
+        song=s,
+        isCurrent=vm.isCurrent(s.id),
+        canEditCover=canEditCover,
+        playlistName=playlistName,
+    ){ id->
+        when(id){
+            SongActionId.PLAY_NEXT->{
+                if(vm.queue.isEmpty())vm.play(listOf(s),0) else vm.controller?.addMediaItem(vm.index+1,MediaItem.Builder().setMediaId(s.id).build())
+                close()
+            }
+            SongActionId.ADD_TO_PLAYLIST->vm.panel=Panel("list",s.id)
+            SongActionId.TOGGLE_FAVORITE->{
+                vm.task { vm.dao.like(s.id) };close()
+            }
+            SongActionId.TRACK_RADIO->vm.openRadio(s.id)
+            SongActionId.ADD_TO_QUEUE_END->{
+                if(vm.queue.isEmpty())vm.play(listOf(s),0) else vm.controller?.addMediaItem(MediaItem.Builder().setMediaId(s.id).build())
+                close()
+            }
+            SongActionId.LYRICS->vm.show("lyrics")
+            SongActionId.TIMER->vm.show("timer")
+            SongActionId.EDIT_INFO->vm.editTrack(s.id)
+            SongActionId.COVER->{
+                if(!FamilyGate.isProtected(vm.app,vm.app.profiles.active.id)){close();actions.cover(s.id)}
+            }
+            SongActionId.DOWNLOAD->{close();vm.trip(listOf(s))}
+            SongActionId.REMOVE_FROM_PLAYLIST->{
+                playlistName?.let { vm.task { vm.dao.edit(it){ list->list-s.id } } };close()
+            }
+            SongActionId.REMOVE_DOWNLOAD->vm.panel=Panel("deleteCopy",s.id)
+        }
     }
 }
 @Composable private fun QueuePanel(vm:LibraryModel,byId:Map<String,Song>){

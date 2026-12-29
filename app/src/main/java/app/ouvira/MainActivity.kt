@@ -77,7 +77,7 @@ class MainActivity:FragmentActivity(){
 }
 data class Panel(val type:String,val key:String="")
 data class Group(val title:String,val tracks:List<Song>)
-data class Content(val songs:List<Song> = emptyList(),val groups:List<Group> = emptyList())
+data class Content(val songs:List<Song> = emptyList(),val groups:List<Group> = emptyList(),val filters:Filters? = null)
 data class Filters(val tab:Section,val query:String,val source:Int,val selection:String?)
 
 class LibraryModel(application:Application):AndroidViewModel(application) {
@@ -200,7 +200,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
             Section.SONGS -> items
             else -> grouped[f.selection].orEmpty()
         }
-        Content(filtered,if(f.selection==null) grouped.map { Group(it.key,it.value) } else emptyList())
+        Content(filtered,if(f.selection==null) grouped.map { Group(it.key,it.value) } else emptyList(),f)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope,SharingStarted.Eagerly,Content())
     fun show(name:String){panel=Panel(name)}
     internal var editingId by mutableStateOf("")
@@ -212,7 +212,13 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     internal fun lookupMetadata(songId:String?=null){ lookupSongId=songId;go("metadata") }
     internal fun musicServices(query:String=""){ serviceQuery=query;go("services") }
     fun editTrack(id:String){ editingId=id;go("editTrack") }
-    fun go(name:String){panel=null;full=false;if(stack.last()!=name)stack.add(name)}
+    fun go(name:String){
+        panel=null
+        full=false
+        if(stack.last()==name) return
+        // Opening a parent from its own child should behave like Back, not create a loop.
+        if(stack.getOrNull(stack.lastIndex-1)==name) back() else stack.add(name)
+    }
     fun back(){
         if(stack.last()=="drive"){
             folderJob?.cancel()
@@ -366,14 +372,19 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
         bodyMedium=TextStyle(fontFamily=manrope,fontSize=14.sp),labelLarge=TextStyle(fontFamily=manrope,fontWeight=FontWeight.Bold,fontSize=14.sp))) {
         CompositionLocalProvider(LocalActions provides actions,LocalContentColor provides ink){
             Box(Modifier.fillMaxSize().background(base).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+                val density=LocalDensity.current
+                var playerHeight by remember { mutableStateOf(72.dp) }
+                var barHeight by remember { mutableStateOf(63.dp) }
+                val tv = isTelevision()
+                val destination = if (tv || vm.searching) null else phoneDestination(vm.stack)
+                val showMini = song != null && !(tv && vm.stack.lastOrNull() == "home")
+                val bottomClearance = if (vm.full) 0.dp else
+                    (if (showMini) playerHeight else 0.dp) + (if (destination != null) barHeight else 0.dp)
                 SharedTransitionLayout {
                     val backdrop=rememberGraphicsLayer()
-                    val density=LocalDensity.current
-                    var playerHeight by remember { mutableStateOf(72.dp) }
-                    val tv = isTelevision()
-                    val showMini = song != null && !(tv && vm.stack.lastOrNull() == "home")
                     CompositionLocalProvider(LocalPlayerInset provides if(showMini) playerHeight else 0.dp) {
-                        Box(Modifier.fillMaxSize().systemBarsPadding().imePadding().widthIn(max=820.dp)) {
+                        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+                          Box(Modifier.weight(1f).fillMaxWidth()) {
                             Box(Modifier.fillMaxSize().glassSource(backdrop,showMini).background(base)){
                                 NavDisplay(backStack=vm.stack,onBack={vm.back()},entryProvider=entryProvider {
                                     entry<String> { page->
@@ -424,11 +435,17 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                     }
                                 })
                             }
-                            AnimatedVisibility(!vm.full && showMini,modifier=Modifier.align(Alignment.BottomCenter)
+                            androidx.compose.animation.AnimatedVisibility(!vm.full && showMini,modifier=Modifier.align(Alignment.BottomCenter)
                                 .onSizeChanged { size-> if(size.height>0) playerHeight=with(density){size.height.toDp()} },
                                 enter=fadeIn(),exit=fadeOut()){
                                 if(song!=null) MiniPlayer(vm,song,Modifier.sharedElement(rememberSharedContentState("art"),this),backdrop)
                             }
+                          }
+                          if (destination != null) {
+                              PhoneNavigation(destination, Modifier.onSizeChanged {
+                                  barHeight = with(density) { it.height.toDp() }
+                              }, vm::selectPhoneDestination)
+                          }
                         }
                     }
                     AnimatedVisibility(vm.full && song!=null,enter=fadeIn(tween(220))+slideInVertically{it/7},
@@ -437,7 +454,7 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                     }
                 }
                 BackHandler(vm.full){vm.full=false}
-                SnackbarHost(snack,Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom=84.dp))
+                SnackbarHost(snack,Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom=bottomClearance))
                 vm.panel?.let { Sheets(vm,it,song,byId,o) }
             }
         }

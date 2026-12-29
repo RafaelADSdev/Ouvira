@@ -404,7 +404,12 @@ class UiTest {
         val song=Song("doc:cover","manual","Capa remota","Google Drive","Sem álbum","Drive","embedded-cover.mp3",
             "audio/mpeg",remote="content://google.covers/embedded-cover.mp3")
         runBlocking(Dispatchers.IO) { app.dao.save(song) }
-        compose.onNodeWithText("Capa remota").assertExists()
+        // Room finishes the write before the filtered library reaches Compose.
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText(song.title).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(song.title).assertIsDisplayed()
         compose.waitUntil(10000) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
             runBlocking(Dispatchers.IO) { app.dao.find(song.id)!!.art.isNotEmpty() }
@@ -488,7 +493,52 @@ class UiTest {
         compose.onNodeWithText("All Of Me").performTouchInput { swipeUp() }
         compose.onNodeWithText("Tocando agora").assertIsDisplayed()
     }
-    @Test fun playerAndQueueLayout(){
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun categoriesAndPrimaryDestinationsPreserveLibraryPosition() {
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        runBlocking(Dispatchers.IO) {
+            repeat(35) { i ->
+                val name = i.toString().padStart(2,'0')
+                vm.dao.save(Song("nav$i","local","Faixa $name","Artista","Disco $name","Pasta","$name.mp3","audio/mpeg"))
+            }
+        }
+        fun awaitText(value: String) = compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()
+        }
+        awaitText("Faixa 00")
+        compose.onNodeWithText("Categorias").performClick()
+        for(section in Section.entries) {
+            compose.onNode(hasText(section.title) and isSelectable()).assertIsDisplayed()
+        }
+        compose.onNodeWithText("Álbuns").performClick()
+        awaitText("Disco 00")
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Disco 00"))).performScrollToIndex(23)
+        compose.onNodeWithText("Disco 23").performClick()
+        awaitText("Faixa 23")
+        compose.onNodeWithContentDescription("Voltar").performClick()
+        awaitText("Disco 23")
+        compose.onNodeWithText("Disco 23").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Ouvira DJ").performClick()
+        compose.onNodeWithContentDescription("Downloads").performClick()
+        compose.onNodeWithText("Modo Viagem 2.0").assertIsDisplayed()
+        compose.runOnIdle { Assert.assertEquals(listOf("home","downloads"), vm.stack.toList()) }
+        compose.onNodeWithContentDescription("Biblioteca").performClick()
+        awaitText("Disco 23")
+        compose.onNodeWithText("Disco 23").assertIsDisplayed()
+        compose.onNodeWithText("Categorias").performClick()
+        compose.onNodeWithText("Favoritas").performClick()
+        awaitText("Nenhuma favorita")
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("aumentar os graves")
+        compose.onNodeWithText("Equalizador").performClick()
+        compose.runOnIdle { Assert.assertEquals("eq",vm.panel?.type) }
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun playerAndQueueLayout(){
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
         runBlocking(Dispatchers.IO) {
             vm.dao.save(Song("track","folder","Farol","Maré","Céu","Praia","teste.flac","audio/flac",duration=222000,local="content://test/track"))
@@ -502,6 +552,15 @@ class UiTest {
         compose.onNodeWithContentDescription("Reproduzir").assertIsDisplayed()
         compose.onAllNodesWithText("Farol").onLast().performClick()
         compose.onNodeWithText("Tocando agora").assertIsDisplayed()
+        compose.onNodeWithText("Temporizador").assertIsDisplayed()
+        compose.runOnIdle {
+            val view=compose.activity.window.decorView
+            val bitmap=android.graphics.Bitmap.createBitmap(view.width,view.height,android.graphics.Bitmap.Config.ARGB_8888)
+            view.draw(android.graphics.Canvas(bitmap))
+            val file=java.io.File("build/reports/player/phone.png")
+            file.parentFile?.mkdirs()
+            file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it) }
+        }
         compose.onNodeWithText("Fila").performClick()
         compose.onNodeWithText("Fila de reprodução").assertIsDisplayed()
         compose.onNodeWithContentDescription("Remover da fila").assertExists()

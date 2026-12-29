@@ -5,8 +5,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -136,10 +134,8 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
     Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp).heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
         Mark(26)
         Label("Ouvira",20,weight=FontWeight.ExtraBold,modifier=Modifier.weight(1f).padding(start=6.dp),lines=2)
-        Action(I.GraphicEq,"Ouvira DJ",lilac){vm.go("dj")}
         Action(I.Leaderboard,"Minha escuta"){vm.go("listening")}
         Action(I.Search,"Buscar músicas"){vm.searching=true}
-        Action(I.MoreVert,"Mais opções"){vm.show("menu")}
     }
 }
 
@@ -159,8 +155,15 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
         vm.query=""
         vm.searching=false
     }
-    val scroll=rememberLazyListState()
-    val tabs=rememberLazyListState()
+    // Keep one viewport per category, separate from search results and album details.
+    val positions = Section.entries.map { rememberSaveable(vm.source, saver = LazyListState.Saver) { LazyListState() } }
+    val detail = rememberSaveable(selection, saver = LazyListState.Saver) { LazyListState() }
+    val results = rememberSaveable(tab, vm.query, selection, vm.source, saver = LazyListState.Saver) { LazyListState() }
+    val scroll = when {
+        searching -> results
+        selection != null -> detail
+        else -> positions[tab.ordinal]
+    }
     LaunchedEffect(searching,draft){
         val requested=draft
         if(searching && requested!=vm.query){
@@ -168,8 +171,6 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
             if(vm.searching && draft==requested) vm.query=query
         }
     }
-    LaunchedEffect(tab,selection){if(selection==null) tabs.animateScrollToItem((tab.ordinal-1).coerceAtLeast(0))}
-    LaunchedEffect(selection,tab,vm.query,vm.source,searching){ scroll.scrollToItem(0) }
     BackHandler(selection!=null || searching){
         if(searching) finishSearch() else vm.selection=null
     }
@@ -186,15 +187,15 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
             return@Column
         }
         if(selection!=null) SelectionHeader(vm,tab,selection,searching)
+        // Never feed the previous category's rows into the newly restored viewport.
+        if (content.filters != Filters(tab,vm.query,vm.source,selection)) return@Column
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=scroll,
             contentPadding=PaddingValues(bottom=18.dp+LocalPlayerInset.current)){
             if(selection==null){
-                if(!searching) item(key="library-heading",contentType="heading") {
-                    Label("Biblioteca",32,weight=FontWeight.ExtraBold,lines=2,
-                        modifier=Modifier.padding(horizontal=16.dp,vertical=8.dp).semantics { heading() })
-                }
                 stickyHeader(key="library-filters",contentType="filters"){
-                    LibraryFilters(o.separate,vm.source,{vm.source=it},tab,{vm.tab=it},tabs)
+                    LibraryFilters(o.separate,vm.source,{vm.source=it},tab,{vm.tab=it}) {
+                        vm.task { vm.app.files.sync(); vm.message("Biblioteca atualizada.") }
+                    }
                 }
             }
             if(tab==Section.LISTS && selection==null){
@@ -225,7 +226,7 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
 
 private val sourceLabels=listOf("Todas","Celular","Drive")
 
-@Composable private fun LibraryFilters(separate:Boolean,source:Int,onSource:(Int)->Unit,tab:Section,onTab:(Section)->Unit,tabs:LazyListState){
+@Composable private fun LibraryFilters(separate:Boolean,source:Int,onSource:(Int)->Unit,tab:Section,onTab:(Section)->Unit,onRefresh:()->Unit){
     Column(Modifier.fillMaxWidth().background(base)) {
         if(separate) LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
             contentPadding=PaddingValues(horizontal=16.dp)){
@@ -233,18 +234,7 @@ private val sourceLabels=listOf("Todas","Celular","Drive")
                 FilterChip(source==i,onClick={onSource(i)},label={Label(name,14,color=if(source==i) ink else muted,lines=2)})
             }
         }
-        LazyRow(Modifier.fillMaxWidth().selectableGroup(),state=tabs,horizontalArrangement=Arrangement.spacedBy(20.dp),
-            contentPadding=PaddingValues(horizontal=16.dp)){
-            items(Section.entries,key={it.name}){section->
-                val active=tab==section
-                Column(Modifier.selectable(active,role=Role.Tab,onClick={onTab(section)})
-                    .widthIn(min=48.dp).heightIn(min=48.dp).padding(top=8.dp),
-                    horizontalAlignment=Alignment.Start,verticalArrangement=Arrangement.spacedBy(7.dp,Alignment.Bottom)){
-                    Label(section.title,15,if(active)lilac else muted,FontWeight.Bold)
-                    Box(Modifier.width(28.dp).height(3.dp).background(if(active) lilac else Color.Transparent,CircleShape))
-                }
-            }
-        }
+        LibraryCategories(tab, onTab, onRefresh)
         HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
     }
 }

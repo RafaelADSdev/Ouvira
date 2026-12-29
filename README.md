@@ -4,7 +4,7 @@
 
 <br/>
 
-[![Versão](https://img.shields.io/badge/versão-1.0.0-BCA8FF?style=for-the-badge&labelColor=1B1925)](https://github.com/RafaelADSdev/Ouvira/releases/tag/v1.0.0)
+[![Versão](https://img.shields.io/badge/versão-1.0.1-BCA8FF?style=for-the-badge&labelColor=1B1925)](https://github.com/RafaelADSdev/Ouvira/releases/tag/v1.0.1)
 [![Android](https://img.shields.io/badge/Android-8.0%2B_(API_26–36)-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-BOM_2026.06-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white&labelColor=1B1925)](app/build.gradle)
@@ -21,9 +21,11 @@
 
 </div>
 
-**[Baixar para Android e TV](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-1.0.0.apk)** · **[Instalador Windows x64](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-1.0.0-win-x64-setup.zip)** · **[Windows portátil](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-Windows-1.0.0.zip)** · **[Web e Connect](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-Web-Connect-1.0.0.zip)** · [AAB, código-fonte, guia e SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v1.0.0)
+**[Baixar para Android e TV](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.1/Ouvira-1.0.1.apk)** · **[Instalador Windows x64](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-1.0.0-win-x64-setup.zip)** · **[Windows portátil](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-Windows-1.0.0.zip)** · **[Web e Connect](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-Web-Connect-1.0.0.zip)** · [AAB, código-fonte, guia e SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v1.0.1)
 
-**Guias por versão** · [Instalação e privacidade 1.0.0](docs/piloto-1.0.0.md) · [Navegação e retomada 0.9.0](docs/piloto-0.9.0.md) · [Reconhecimento e serviços 0.8.0](docs/piloto-0.8.0.md) · [Conectividade 0.7.0](docs/piloto-0.7.0.md) · [Áudio e filas 0.6.0](docs/piloto-0.6.0.md) · [Biblioteca portátil 0.5.0](docs/piloto-0.5.0.md) · [DJ, rádio e playlists por regras 0.4.0](docs/piloto-0.4.0.md) · [Downloads e Modo Viagem 2.0 na versão 0.3.0](docs/piloto-0.3.0.md) · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
+Na **1.0.1 para Android**, toque em **Categorias** para ver as oito formas de navegar na biblioteca. A barra inferior dá acesso a **Biblioteca**, **DJ**, **Downloads** e **Mais**. No player, use **Letra**, **Fila**, **Equalizador** e **Temporizador**. Os pacotes Windows e Web continuam na versão 1.0.0.
+
+**Guias por versão** · [Navegação no celular 1.0.1](docs/navegacao-celular-1.0.1.md) · [Instalação e privacidade 1.0.0](docs/piloto-1.0.0.md) · [Navegação e retomada 0.9.0](docs/piloto-0.9.0.md) · [Reconhecimento e serviços 0.8.0](docs/piloto-0.8.0.md) · [Conectividade 0.7.0](docs/piloto-0.7.0.md) · [Áudio e filas 0.6.0](docs/piloto-0.6.0.md) · [Biblioteca portátil 0.5.0](docs/piloto-0.5.0.md) · [DJ, rádio e playlists por regras 0.4.0](docs/piloto-0.4.0.md) · [Downloads e Modo Viagem 2.0 na versão 0.3.0](docs/piloto-0.3.0.md) · [Integrações e busca 0.2.6](docs/piloto-0.2.6.md) · [Família e Replay 0.2.5](docs/piloto-0.2.5.md) · [Fontes e seleções 0.2.4](docs/piloto-0.2.4.md) · [Piloto privado 0.2.3](docs/piloto-0.2.3.md) · [Organizações, biblioteca, controle e festas 0.2.2](docs/piloto-0.2.2.md) · [Conta e sincronização 0.2.1](docs/piloto-0.2.1.md) · [Piloto local 0.2.0](docs/piloto-0.2.0.md) · [Windows, Web e controle remoto](clients/README.md)
 
 A [**1.0.0**](docs/piloto-1.0.0.md) inclui ajuda no primeiro uso, diagnóstico de privacidade, verificação de downloads e instalador por usuário no Windows. A [homologação do Connect](docs/homologacao-1.0.0.md) descreve a atualização necessária para servidores do piloto.
 
@@ -198,7 +200,7 @@ Ouvira/
 │       │   │   ├── MusicService.kt      # ExoPlayer, SimpleCache, crossfade, equalizer, checkpoint
 │       │   │   ├── MediaCatalog.kt      # Acesso à sessão, cache das abas, busca e seleção
 │       │   │   ├── CarLibrary.kt        # Abas, coleções e filas do Android Auto
-│       │   │   ├── LibraryScreen.kt     # Tela principal, abas, filtros, busca e estado vazio
+│       │   │   ├── LibraryScreen.kt     # Tela principal, categorias, filtros, busca e estado vazio
 │       │   │   ├── PlayerScreen.kt      # Miniplayer flutuante e player expandido com cores dinâmicas
 │       │   │   ├── PlayerGlass.kt       # Desfoque e refração do miniplayer
 │       │   │   ├── EqPreset.kt          # Perfis de equalização adaptados às bandas do aparelho
@@ -288,7 +290,7 @@ O cliente Android do piloto está configurado com público externo em modo de te
 2. Configure a tela de consentimento OAuth, o escopo de leitura e as contas de teste.
 3. Crie um **ID de cliente OAuth do tipo Android** com os dados da sua assinatura:
 
-| Campo | Valor no piloto (`1.0.0`) |
+| Campo | Valor no piloto (`1.0.1`) |
 | --- | --- |
 | **Pacote (`applicationId`)** | `app.ouvira` |
 | **SHA-1 do certificado piloto** | `A2:AC:B3:26:43:04:4F:B4:F2:E9:F0:F3:D8:D4:DE:91:B1:97:E2:14` |
@@ -336,6 +338,7 @@ O script executa testes, Lint, build release, validação do AAB (`bundletool`),
 
 | Verificação | Status | Detalhes |
 | --- | :---: | --- |
+| **Android 1.0.1** | ✅ **Suíte local** | 533 testes aprovados, dois condicionais ignorados e nenhum erro de lint. Validação em aparelho pendente. |
 | **Integração 1.0.0** | ✅ **Validada** | 516 testes Android na suíte e dois condicionais em execuções separadas, 108 de clientes e cotas, 59 do Windows e 99 do banco e da API. A fila foi verificada por HTTPS na Web, no Windows e no Android em JVM. |
 | **Integração 0.8.0** | ✅ **Validada localmente** | Android com 463 testes aprovados e dois condicionais, Web e Connect com 93 aprovados e Windows com 52. Microfone físico e consultas externas reais ainda precisam de validação. |
 | **Testes automatizados (JUnit + Robolectric)** | ✅ **Validados no piloto** | Biblioteca, cópias offline, Drive com respostas simuladas, capas, equalizador, migração, estatísticas, Replay, UI Compose, catálogo e ícones automotivos |
