@@ -594,6 +594,7 @@ class UiTest {
         compose.onNodeWithText("Áudio e filas").performScrollTo().performClick()
         compose.onNodeWithText("Automático").performClick()
         compose.onNodeWithText("Fones").performClick()
+        compose.onNodeWithText("Volume uniforme").performScrollTo().performClick()
         compose.onNodeWithText("Por álbum").performScrollTo().performClick()
         Assert.assertEquals(LevelMode.ALBUM,store.state.value.mode)
         compose.onNodeWithText("Equalizador").performScrollTo().performClick()
