@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Ouvira — Player de música Android nativo com biblioteca local, Google Drive e Android Auto">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-labelledby="title description">
+  <title id="title">Ouvira</title>
+  <desc id="description">Player de música para Android, Android TV e Android Auto com biblioteca local, Google Drive e Modo Viagem.</desc>
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#101016"/>
@@ -69,29 +71,21 @@
   <!-- Brand title & tagline -->
   <g transform="translate(278, 128)">
     <text x="0" y="28" fill="#F7F6FF" font-family="Manrope, 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="68" font-weight="800" letter-spacing="-1.8">Ouvira</text>
-    <rect x="234" y="-12" width="84" height="30" rx="15" fill="#312D47" stroke="#BCA8FF" stroke-opacity="0.38" stroke-width="1"/>
-    <text x="276" y="8" text-anchor="middle" fill="#D5C8FF" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="0.4">v0.1.6</text>
+    <rect x="242" y="-17" width="112" height="38" rx="19" fill="#312D47" stroke="#BCA8FF" stroke-opacity="0.45"/>
+    <text x="298" y="9" text-anchor="middle" fill="#E0D6FF" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="19" font-weight="700" letter-spacing="0.4">v1.0.11</text>
 
-    <text x="2" y="68" fill="#C7C3D8" font-family="Manrope, 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="500">
-      Sua coleção local e do Google Drive, fluida no celular e no Android Auto.
-    </text>
+    <text x="2" y="73" fill="#D6D1E8" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="25" font-weight="500">Suas músicas do celular e do Drive na mesma fila.</text>
 
     <!-- Feature pills -->
-    <g transform="translate(0, 98)" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="13.5" font-weight="600">
-      <rect x="0" y="0" width="142" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
-      <text x="71" y="22" text-anchor="middle" fill="#EAE4FC">Jetpack Compose</text>
-
-      <rect x="154" y="0" width="132" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
-      <text x="220" y="22" text-anchor="middle" fill="#EAE4FC">Media3 · ExoPlayer</text>
-
-      <rect x="298" y="0" width="124" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
-      <text x="360" y="22" text-anchor="middle" fill="#EAE4FC">Google Drive</text>
-
-      <rect x="434" y="0" width="126" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
-      <text x="497" y="22" text-anchor="middle" fill="#EAE4FC">Android Auto</text>
-
-      <rect x="572" y="0" width="124" height="34" rx="17" fill="#252233" stroke="#BCA8FF" stroke-opacity="0.22"/>
-      <text x="634" y="22" text-anchor="middle" fill="#EAE4FC">Modo Viagem</text>
+    <g transform="translate(2, 103)" font-family="Manrope, 'Segoe UI', Inter, sans-serif" font-size="17" font-weight="600" text-anchor="middle" fill="#EAE4FC">
+      <g fill="#28233B" stroke="#BCA8FF" stroke-opacity="0.26">
+        <rect width="140" height="38" rx="19"/>
+        <rect x="154" width="160" height="38" rx="19"/>
+        <rect x="328" width="164" height="38" rx="19"/>
+      </g>
+      <text x="70" y="25">Android TV</text>
+      <text x="234" y="25">Android Auto</text>
+      <text x="410" y="25">Modo Viagem</text>
     </g>
   </g>
 </svg>
