@@ -12,6 +12,7 @@ import android.provider.DocumentsContract as Docs
 import android.provider.DocumentsContract.Document as Doc
 import android.provider.OpenableColumns
 import android.util.LruCache
+import androidx.room.withTransaction
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -104,12 +105,16 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
                 for(s in sources.filter { (only==null || only.id==it.id) && it.id!="manual" }) {
                     status.value="Procurando em ${s.name}…"
                     try {
-                        if(s.driveId.isEmpty()) local(s) else cloud(s)
+                        when {
+                            s.id==deviceMusic.id -> scanMusic()
+                            s.driveId.isEmpty() -> local(s)
+                            else -> cloud(s)
+                        }
                     } catch(e:CancellationException){ throw e }
                     catch(e:Exception) { errors.add(s.name) }
                 }
                 // Never detach a managed copy on transient errors or a revoked permission.
-                val offline=dao.downloads()
+                val offline=if(only?.id==deviceMusic.id) emptyList() else dao.downloads()
                 for(s in offline) {
                     if(!readable(s.local)) {
                         if(!cr.persistedUriPermissions.any { it.isReadPermission && s.local.startsWith(it.uri.toString()+"/") }) continue
@@ -126,6 +131,50 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
         }
     }
     fun readable(uri:String)=runCatching { cr.openAssetFileDescriptor(Uri.parse(uri),"r")?.use { true } == true }.getOrDefault(false)
+
+    internal suspend fun forgetSource(id:String)=lock.withLock { dao.forget(id) }
+
+    // Repair records from earlier releases even if a SAF file has not changed since import.
+    internal suspend fun repairLocalTitles()=withContext(Dispatchers.IO) {
+        val prefs=app.getSharedPreferences("library_repairs",android.content.Context.MODE_PRIVATE)
+        val key=owner.prefix+"local_identity_v1"
+        if(prefs.getBoolean(key,false)) return@withContext
+        lock.withLock {
+            for(row in dao.visibleRows()) {
+                currentCoroutineContext().ensureActive()
+                if(row.cloud || !row.offline || row.originalTitle!=null || row.source==deviceMusic.id) continue
+                val fixed=row.withLocalIdentity()
+                if(fixed!=row) dao.updateTags(row.id,row.revision,row.art,fixed.title,fixed.artist,row.album,row.art)
+            }
+            prefs.edit().putBoolean(key,true).apply()
+        }
+    }
+
+    private suspend fun scanMusic() {
+        if(owner!==app.profiles.active || FamilyGate.isProtected(app,owner.id) || !app.canReadAudio()) return
+        val rows=cr.musicRows()
+        val known=dao.from(deviceMusic.id).associateBy { it.id }.toMutableMap()
+        val changes=ArrayList<Song>(50)
+        suspend fun flush() {
+            if(changes.isEmpty()) return
+            owner.db.withTransaction { changes.forEach { dao.merge(it) } }
+            changes.clear()
+        }
+        for(row in rows) {
+            currentCoroutineContext().ensureActive()
+            val old=known.remove(row.id)
+            if(old!=null && !old.hidden && old.revision==row.revision && old.fileName==row.fileName &&
+                old.local==row.local && old.folder==row.folder) continue
+            changes.add(metadata(row).copy(lyrics=old?.lyrics.orEmpty()))
+            if(changes.size==50) flush()
+        }
+        flush()
+        // A missing volume or revoked permission is not a deletion.
+        if(!app.canReadAudio() || android.os.Environment.getExternalStorageState() !in
+            setOf(android.os.Environment.MEDIA_MOUNTED,android.os.Environment.MEDIA_MOUNTED_READ_ONLY)) return
+        for(old in known.values) if(!old.hidden) changes.add(old.copy(hidden=true))
+        flush()
+    }
 
     private suspend fun local(s:Source) {
         val tree=Uri.parse(s.id)
@@ -249,17 +298,17 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
     }
 
     // Read the same embedded artwork as playback, using only the covers of composed rows.
-    internal suspend fun loadCloudCover(id:String,revision:String)=withContext(Dispatchers.IO) {
+    internal suspend fun loadEmbeddedCover(id:String,revision:String)=withContext(Dispatchers.IO) {
         val key=id to revision
         if((coverRetryAt.get(key) ?: 0)>SystemClock.elapsedRealtime() || !loadingCovers.add(key))
             return@withContext
         try {
             coverSlots.withPermit {
                 val song=dao.find(id) ?: return@withPermit
-                if(!song.cloud || song.hidden || song.revision!=revision || song.art.isNotEmpty()) return@withPermit
+                if(song.hidden || song.revision!=revision || song.art.isNotEmpty()) return@withPermit
                 val complete=try {
                     withTimeoutOrNull(12000) {
-                        readCloudArtwork(song)?.let { picture ->
+                        readArtwork(song)?.let { picture ->
                             embeddedCover(song,picture)?.let { dao.fillCover(id,revision,it) }
                         }
                         true
@@ -271,11 +320,11 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
         } finally { loadingCovers.remove(key) }
     }
 
-    private suspend fun readCloudArtwork(song:Song):ByteArray? {
+    private suspend fun readArtwork(song:Song):ByteArray? {
         val http=DefaultHttpDataSource.Factory().setConnectTimeoutMs(5000).setReadTimeoutMs(5000)
         val uri=when {
             song.fresh && readable(song.local) -> song.local
-            song.trashed -> return null
+            !song.cloud || song.trashed -> return null
             song.remote.startsWith("content:") -> song.remote
             else -> {
                 http.setDefaultRequestProperties(mapOf("Authorization" to "Bearer ${drive.token(song.email())}"))
@@ -363,19 +412,32 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
         val album=if(s.album=="Sem álbum") tags.albumTitle.field(s.album) else s.album
         val art=if(s.art.isNotBlank() && File(s.art).length()>0) s.art
             else tags.artworkData?.let { embeddedCover(s,it) } ?: s.art
-        if(title!=s.title || artist!=s.artist || album!=s.album || art!=s.art)
-            dao.updateTags(s.id,s.revision,s.art,title,artist,album,art)
+        val updated=s.copy(title=title,artist=artist,album=album,art=art)
+        val fixed=if(s.cloud || s.originalTitle!=null) updated else updated.withLocalIdentity()
+        if(fixed!=s) dao.updateTags(s.id,s.revision,s.art,fixed.title,fixed.artist,fixed.album,art)
     }
 
     fun metadata(s:Song):Song {
+        val uri=Uri.parse(s.local)
         val r=MediaMetadataRetriever()
-        return try {
-            r.setDataSource(app,Uri.parse(s.local))
-            fun field(key:Int)=r.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
-            val art=r.embeddedPicture?.let { embeddedCover(s,it) }
-            s.copy(title=field(7) ?: s.title,artist=field(2) ?: s.artist,album=field(1) ?: s.album,
-                duration=field(9)?.toLongOrNull() ?: 0,art=art.orEmpty())
+        val tagged=try {
+            r.setDataSource(app,uri)
+            fun field(key:Int)=runCatching { metadataKnown(r.extractMetadata(key).orEmpty()) }
+                .getOrNull()?.takeIf { it.isNotEmpty() }
+            // Malformed images must not discard the text tags or duration.
+            val art=runCatching { r.embeddedPicture?.let { embeddedCover(s,it) } }.getOrNull()
+            s.copy(title=field(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: s.title,
+                artist=field(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: metadataKnown(s.artist).ifEmpty {
+                    field(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST) ?: s.artist },
+                album=field(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: s.album,
+                duration=field(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it>0 } ?: s.duration,
+                art=art ?: s.art)
         } catch(_:Exception) { s } finally { runCatching { r.release() } }
+        val fixed=if(s.cloud || s.originalTitle!=null) tagged else tagged.withLocalIdentity()
+        if(fixed.cloud || fixed.art.isNotEmpty()) return fixed
+        val thumbnail=localAudioArtwork(cr,uri) ?: return fixed
+        val path=runCatching { embeddedCover(fixed,thumbnail) }.getOrNull() ?: return fixed
+        return fixed.copy(art=path)
     }
     suspend fun fileChecksum(uri:Uri):Long {
         val sum=java.util.zip.CRC32()

@@ -91,6 +91,8 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
     val actions=LocalActions.current
     val sources by vm.sources.collectAsStateWithLifecycle()
     val status by vm.app.files.status.collectAsStateWithLifecycle()
+    if(sources.none { it.id==deviceMusic.id })
+        ItemRow(I.LibraryMusic,"Detectar músicas automaticamente","Pasta Music do celular e subpastas",click=actions.music)
     ItemRow(I.CreateNewFolder,"Adicionar pasta do celular",click=actions.tree)
     ItemRow(I.CloudQueue,"Escolher pasta do Drive",o.driveAccount.ifEmpty {"Conectar conta Google"}){
         if(o.driveAccount.isEmpty())vm.show("driveInfo") else vm.browse()
@@ -100,9 +102,17 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
     if(sources.isNotEmpty()){
         Heading("Na biblioteca")
         sources.forEach { s->
-            ItemRow(if(s.driveId.isEmpty())I.Folder else I.CloudQueue,s.name,if(s.auto)"Download automático" else "",
+            val automatic=s.id==deviceMusic.id
+            val note=when {
+                automatic && !vm.app.canReadAudio() -> "Toque para permitir o acesso ao áudio"
+                automatic -> "Detecção automática no celular"
+                s.auto -> "Download automático"
+                else -> ""
+            }
+            ItemRow(if(s.driveId.isEmpty())I.Folder else I.CloudQueue,s.name,note,
                 tail={Action(I.RemoveCircleOutline,"Remover ${s.name}",muted){vm.panel=Panel("remove",s.id)}}){
-                vm.task {vm.app.files.sync(s);vm.message("Biblioteca atualizada.")}
+                if(automatic && !vm.app.canReadAudio()) actions.music()
+                else vm.task {vm.app.files.sync(s);vm.message("Biblioteca atualizada.")}
             }
         }
         if(status.isEmpty())ItemRow(I.Sync,"Atualizar agora",highlight=true){

@@ -63,6 +63,72 @@ private val metadataPrivate=listOf(
     "(?<!\\S)(?=\\S*\\d)(?=\\S*[a-z])[a-z0-9_\\-]{25,}(?!\\S)"
 ).map { Regex(it,RegexOption.IGNORE_CASE) }
 
+private const val LOCAL_QUALIFIER =
+    "tradução|traducao|legendad[oa]|com legendas?|subtitled|translation|lyrics?|letra|" +
+        "(?:vídeo|video|clipe|áudio|audio) oficial|official (?:music )?(?:video|audio)|visualizer"
+private const val LOCAL_QUALIFIER_SEPARATOR = """(?:\s*[/+&|]\s*|\s+[-–—]\s+)"""
+private val localQualifierSeparator = Regex(LOCAL_QUALIFIER_SEPARATOR)
+private val localQualifierText =
+    "(?:$LOCAL_QUALIFIER)(?:$LOCAL_QUALIFIER_SEPARATOR(?:$LOCAL_QUALIFIER))*"
+private val localQualifier = Regex(localQualifierText, RegexOption.IGNORE_CASE)
+private val localQualifierSuffix = Regex(
+    """(?:\($localQualifierText\)|\[$localQualifierText\]|\{$localQualifierText\})\s*$""",
+    RegexOption.IGNORE_CASE
+)
+private val localPlaceholders =
+    setOf("desconhecido", "titulo desconhecido", "unknown title", "unknown artist", "sem titulo", "untitled")
+private val localWhitespace = Regex("\\s+")
+
+private fun localIdentityField(value: String): String =
+    metadataKnown(value).takeIf { text ->
+        text.any(Char::isLetterOrDigit) && text.folded() !in localPlaceholders &&
+            text.none(Char::isISOControl) && text.length <= 200 &&
+            metadataPrivate.none { it.containsMatchIn(text) }
+    }.orEmpty()
+
+/** Fills gaps from a local file name. Multi-part names require user review. */
+internal fun Song.withLocalIdentity(): Song {
+    val base = fileName.replace(metadataExtension, "")
+    if (metadataRecorder.containsMatchIn(base)) return this
+
+    val titleKey = title.folded()
+    val qualifierFragment = title.trim().trim('(', ')', '[', ']', '{', '}').trim()
+    val brokenQualifier = qualifierFragment != title.trim() && localQualifier.matches(qualifierFragment)
+    var name = base.replace('_', ' ').replace(localWhitespace, " ").trimStart().replaceFirst(metadataTrack, "")
+    var confirmedQualifier = false
+    // Strip suffixes before splitting on dashes, retaining spaces around the artist separator.
+    while (true) {
+        val suffix = localQualifierSuffix.find(name) ?: break
+        val qualifiers = suffix.value.trimEnd().drop(1).dropLast(1)
+        confirmedQualifier = confirmedQualifier || qualifiers.folded() == titleKey ||
+            localQualifierSeparator.split(qualifiers).any { it.folded() == titleKey }
+        name = name.substring(0, suffix.range.first)
+    }
+    val knownTitle = localIdentityField(title).takeUnless {
+        titleKey == base.folded() || titleKey == fileName.folded() || brokenQualifier || confirmedQualifier
+    }.orEmpty()
+    val knownArtist = localIdentityField(artist)
+    if (knownTitle.isNotEmpty() && knownArtist.isNotEmpty()) return this
+
+    val parts = name.split(metadataDash)
+    if (parts.size > 2) return this
+    val titlePart = parts.last().trim()
+    if (titlePart.endsWith(" -") || titlePart.endsWith(" –") || titlePart.endsWith(" —")) return this
+    val guessedTitle = localIdentityField(titlePart)
+    if (guessedTitle.isEmpty()) return this
+    val guessedArtist = if (parts.size == 2) localIdentityField(parts.first()) else ""
+    if (parts.size == 2 && guessedArtist.none(Char::isLetter)) return this
+    if (parts.size == 1 && guessedTitle.none(Char::isLetter)) return this
+    if (guessedArtist.isNotEmpty() &&
+        (knownTitle.isNotEmpty() && knownTitle.folded() != guessedTitle.folded() ||
+            knownArtist.isNotEmpty() && knownArtist.folded() != guessedArtist.folded())) return this
+
+    val correctedTitle = if (knownTitle.isEmpty()) guessedTitle else title
+    val correctedArtist = if (knownArtist.isEmpty() && guessedArtist.isNotEmpty()) guessedArtist else artist
+    return if (correctedTitle == title && correctedArtist == artist) this
+    else copy(title = correctedTitle, artist = correctedArtist)
+}
+
 /** Why these terms must not leave the device, or null. [reserved] holds internal values of the track. */
 internal fun MetadataTerms.problem(reserved:List<String> = emptyList()):String? {
     val values=listOf(title,artist,album).map { it.trim() }

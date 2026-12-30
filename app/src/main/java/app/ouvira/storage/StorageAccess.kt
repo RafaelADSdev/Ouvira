@@ -150,6 +150,11 @@ private fun Ouvira.storageSources(
                 }
                 listOf(StorageSource(source.id, source, "Google Drive direto", status, tracks.size, false))
             }
+            source.id == deviceMusic.id -> {
+                val granted = canReadAudio()
+                val status = if (granted) "Detecção automática ativa" else "Permita o acesso ao áudio em Pastas e contas"
+                listOf(StorageSource(source.id, source, "Músicas do celular", status, tracks.size, granted))
+            }
             source.id == "manual" -> tracks.groupBy { it.storageUri().authority }.map { (authority, rows) ->
                 val granted = rows.count { grants.allows(it.storageUri()) }
                 val status = when {

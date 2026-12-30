@@ -80,7 +80,7 @@ internal fun LibraryWelcome(
                 if (showHelp) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Label("Modo visitante", 15, weight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp), lines = 2)
-                    Text("Ouça músicas do celular sem uma conta Ouvira. O Android libera acesso aos arquivos ou à pasta que você escolher.",
+                    Text("Ouça sem uma conta Ouvira. Com sua permissão, a pasta Music é atualizada automaticamente. Você também pode escolher arquivos e pastas.",
                         modifier = Modifier.padding(top = 4.dp), color = muted, style = MaterialTheme.typography.bodyMedium)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

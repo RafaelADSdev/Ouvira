@@ -34,7 +34,22 @@ private fun Song.cloudKey():Recording {
 
 private val preferred=compareByDescending<Song> { it.cloud && it.fresh }
     .thenByDescending { it.cloud }.thenBy { it.trashed }.thenByDescending { it.offline }
+    .thenByDescending { !it.cloud && it.originalTitle!=null }
     .thenBy { it.added }.thenBy { it.id }
+
+// Only join aliases confirmed by the primary volume path or the exact MediaStore ID.
+// Titles, file names alone and file sizes do not uniquely identify a recording.
+private fun musicAliases(rows:List<Song>)=buildMap {
+    for(song in rows) {
+        if(song.source!=deviceMusic.id) continue
+        val id=song.local.substringAfterLast('/')
+        val path="primary:${song.folder}/${song.fileName}"
+        put(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents",path).toString(),song.id)
+        put(DocumentsContract.buildDocumentUri("com.android.providers.media.documents","audio:$id").toString(),song.id)
+        put("content://media/external/audio/media/$id",song.id)
+        put(song.local,song.id)
+    }
+}
 
 private fun List<Song>.representative():Song {
     if(size==1) return first()
@@ -55,12 +70,20 @@ internal class LibraryIndex(rows:List<Song>) {
     val byId:Map<String,Song>
 
     init {
+        val aliases=musicAliases(rows)
+        fun localKey(song:Song):String {
+            val key=documentKey(song.local)
+            return aliases[key] ?: key
+        }
         val downloads=rows.filter { it.cloud && it.managed && it.offline }
-            .associate { documentKey(it.local) to it.cloudKey() }
+            .associate { localKey(it) to it.cloudKey() }
         val groups=rows.groupBy { song ->
             when {
                 song.cloud -> song.cloudKey()
-                song.offline && downloads.isNotEmpty() -> downloads[documentKey(song.local)] ?: Recording("row",song.id)
+                song.offline && (downloads.isNotEmpty() || aliases.isNotEmpty()) -> {
+                    val key=localKey(song)
+                    downloads[key] ?: Recording("row",if(key.startsWith("media:")) key else song.id)
+                }
                 else -> Recording("row",song.id)
             }
         }

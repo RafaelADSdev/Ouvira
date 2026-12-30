@@ -277,7 +277,8 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         task { app.files.addDriveFolder(email,folder,name);message("Pasta sincronizada.") }
     }
 }
-class Actions(val tree:()->Unit,val docs:()->Unit,val target:()->Unit,val connect:()->Unit,val lyric:(String)->Unit,val cover:(String)->Unit)
+class Actions(val tree:()->Unit,val docs:()->Unit,val target:()->Unit,val connect:()->Unit,val lyric:(String)->Unit,val cover:(String)->Unit,
+    val music:()->Unit)
 internal fun <T> driveAuthorization(res:ActivityResult, parse:(Intent)->T):T {
     val data=res.data ?: throw IOException("O Google voltou sem detalhes (resultado ${res.resultCode}). Tente conectar novamente.")
     if(data.hasExtra(StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION)) {
@@ -291,6 +292,7 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
 @Composable private fun actions(vm:LibraryModel):Actions{
     val app=vm.app
     val context=LocalContext.current
+    val music=musicAccess(vm)
     var lyricId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var coverId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var coverOwner by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -332,7 +334,7 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
             if(result.hasResolution()) auth.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
             else { app.drive.connect(result.accessToken);vm.browse() }
         }
-    },{id->lyricId=id;lrc.launch(arrayOf("*/*"))},{id->coverOwner=app.profiles.active.id;coverId=id;cover.launch(arrayOf("image/*"))})
+    },{id->lyricId=id;lrc.launch(arrayOf("*/*"))},{id->coverOwner=app.profiles.active.id;coverId=id;cover.launch(arrayOf("image/*"))},music)
 }
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)

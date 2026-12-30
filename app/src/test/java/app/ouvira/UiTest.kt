@@ -210,11 +210,14 @@ class UiTest {
     }
 
     @Test fun recognitionOpensWithoutRequestingMicrophone() {
+        val activity=org.robolectric.Shadows.shadowOf(compose.activity)
+        val startup=activity.lastRequestedPermission
+        Assert.assertArrayEquals(arrayOf(android.Manifest.permission.READ_MEDIA_AUDIO),startup.requestedPermissions)
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Reconhecer música").performScrollTo().performClick()
         compose.onNodeWithText("Só neste aparelho").assertIsDisplayed()
         compose.onNodeWithText("Ouvir por 10 segundos").assertDoesNotExist()
-        Assert.assertNull(org.robolectric.Shadows.shadowOf(compose.activity).lastRequestedPermission)
+        Assert.assertSame(startup,activity.lastRequestedPermission)
     }
 
     @Test @Config(qualifiers="w960dp-h540dp-land-television")
@@ -426,6 +429,25 @@ class UiTest {
         compose.onNodeWithContentDescription("Rever").performClick()
         compose.onNodeWithText("Seu mês em música").assertExists()
         compose.onNodeWithContentDescription("Fechar Replay").performClick()
+    }
+    @Test fun musicFolderCanBeEnabledAndRemovedWithoutDeletingFiles(){
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(audioPermission)
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Pastas e contas").performScrollTo().performClick()
+        val enable="Detectar músicas automaticamente"
+        fun awaitLabel(label:String)=compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+        }
+        awaitLabel(enable)
+        compose.onNodeWithText(enable).performClick()
+        awaitLabel("Detecção automática no celular")
+        compose.onNodeWithContentDescription("Remover Music").performScrollTo().performClick()
+        compose.onNodeWithText("Os arquivos serão preservados.").assertIsDisplayed()
+        compose.onNodeWithText("Remover").performClick()
+        awaitLabel(enable)
+        Assert.assertTrue(runBlocking(Dispatchers.IO){app.dao.sources().first().none { it.id==deviceMusic.id }})
     }
     @Test fun welcomeToDrive(){
         compose.onNodeWithText("Escolher pasta do celular").assertIsDisplayed()

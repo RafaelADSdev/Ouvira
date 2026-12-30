@@ -60,6 +60,7 @@ private val aboutRuntimePermissions = listOf(
     AboutRuntimePermission(Manifest.permission.ACCESS_FINE_LOCATION, "Localização precisa"),
     AboutRuntimePermission(Manifest.permission.ACCESS_COARSE_LOCATION, "Localização aproximada"),
     AboutRuntimePermission(Manifest.permission.READ_MEDIA_AUDIO, "Áudio do aparelho", 33),
+    AboutRuntimePermission(Manifest.permission.READ_EXTERNAL_STORAGE, "Leitura do armazenamento"),
 )
 
 private fun aboutPermissions(context: Context): List<AboutFact> {
@@ -69,7 +70,8 @@ private fun aboutPermissions(context: Context): List<AboutFact> {
     }.getOrNull()
     val runtime = if (declared == null) {
         listOf(AboutFact("Permissões do app", "Indisponível"))
-    } else aboutRuntimePermissions.filter { it.id in declared && Build.VERSION.SDK_INT >= it.since }.map {
+    } else aboutRuntimePermissions.filter { it.id in declared && Build.VERSION.SDK_INT >= it.since &&
+        (it.id != Manifest.permission.READ_EXTERNAL_STORAGE || Build.VERSION.SDK_INT < 33) }.map {
         val granted = context.checkSelfPermission(it.id) == PackageManager.PERMISSION_GRANTED
         AboutFact(it.label, if (granted) "Permitido" else "Não permitido")
     }
@@ -150,6 +152,9 @@ internal val aboutPrivacy = listOf(
     AboutText("O que fica no aparelho",
         "Biblioteca, filas, favoritas, histórico e preferências são guardados neste aparelho. " +
             "O backup automático do Android está desativado para o Ouvira."),
+    AboutText("Músicas do celular",
+        "Com sua permissão, o Ouvira procura músicas na pasta Music e nas subpastas do celular. " +
+            "Você pode remover essa pasta em Pastas e contas e continuar escolhendo arquivos manualmente."),
     AboutText("Google Drive (opcional)",
         "Ao conectar, o Ouvira pede acesso somente de leitura e busca listas e músicas direto no Google, " +
             "sem servidor intermediário do Ouvira."),

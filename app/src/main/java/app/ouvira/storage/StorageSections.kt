@@ -92,6 +92,9 @@ internal fun StorageSourcesSection(
                     StorageNote(item.status)
                     when {
                         item.source.driveId.isNotEmpty() -> Unit
+                        item.source.id == deviceMusic.id -> if (item.canRefresh) {
+                            StorageButton("Atualizar pasta", enabled = scanning.isEmpty()) { onRefresh(item.source) }
+                        }
                         item.source.id == "manual" -> StorageButton("Selecionar arquivos novamente", onClick = onFiles)
                         item.canRefresh -> {
                             StorageButton("Atualizar pasta", enabled = scanning.isEmpty()) { onRefresh(item.source) }

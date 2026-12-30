@@ -78,7 +78,7 @@ import androidx.media3.common.MediaItem
                         };close()
                     }
                     "remove"->Confirm("Remover da biblioteca?","Os arquivos serão preservados.","Remover",close){
-                        vm.task { vm.dao.forget(p.key) };close()
+                        vm.task { vm.app.files.forgetSource(p.key) };close()
                     }
                     "deleteCopy"->if(song!=null)Confirm("Apagar a cópia local?","“${song.title}” será removida do celular. O original do Drive será preservado.","Apagar",close){
                         vm.task { app.files.removeCopy(song) };close()
