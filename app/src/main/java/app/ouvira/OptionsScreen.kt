@@ -62,7 +62,7 @@ import kotlinx.coroutines.flow.first
     ItemRow(I.DownloadForOffline,"Ajustes de downloads","Pastas, rede e fila do Drive"){vm.go("downloadSettings")}
     ItemRow(I.DirectionsCar,"Android Auto","Abas da biblioteca e acesso pelo carro"){vm.go("car")}
     Heading("Biblioteca")
-    ItemRow(I.Palette,"Tema",skinName(o.skin)){vm.show("theme")}
+    ItemRow(I.Palette,"Tema",o.skin.title){vm.show("theme")}
     Toggle(I.AutoAwesome,"Cores da capa","Colorir o fundo do player",o.dynamic){app.change {it.copy(dynamic=!it.dynamic)}}
     Toggle(I.Splitscreen,"Separar por origem","Mostrar os filtros Celular e Drive",o.separate){
         vm.source=if(o.separate)0 else 1
@@ -83,7 +83,6 @@ import kotlinx.coroutines.flow.first
         valueRange=0f..12f,steps=11,onValueChangeFinished={app.change {it.copy(fade=value.toInt())}})
     Label("Ouvira  ${BuildConfig.VERSION_NAME}  •  Teste privado",12,muted,modifier=Modifier.padding(20.dp))
 }
-fun skinName(s:Skin)=listOf("Escuro","Claro","Preto AMOLED","Seguir o sistema")[s.ordinal]
 fun ruleName(s:OfflineRule)=listOf("Pular automaticamente","Pular e recuperar depois","Aguardar a conexão")[s.ordinal]
 fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de excluir","Excluir a cópia automaticamente")[s.ordinal]
 

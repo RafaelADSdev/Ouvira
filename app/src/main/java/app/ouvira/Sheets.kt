@@ -10,6 +10,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -49,7 +51,7 @@ import androidx.media3.common.MediaItem
             else->Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom=20.dp).imePadding()){
                 fun option(change:(Options)->Options){app.change(change);close()}
                 when(p.type){
-                    "theme"->Skin.entries.forEach { ItemRow(I.Palette,skinName(it),highlight=it==o.skin){option { old->old.copy(skin=it) }} }
+                    "theme"->ThemeOptions(o.skin) { skin -> option { old -> old.copy(skin = skin) } }
                     "start"->Section.entries.forEach {ItemRow(I.Home,it.title,highlight=it==o.start){option { old->old.copy(start=it) }}}
                     "offline"->OfflineRule.entries.forEach {ItemRow(I.CloudOff,ruleName(it),highlight=it==o.offline){option {old->old.copy(offline=it)}}}
                     "deletion"->DeleteRule.entries.forEach {ItemRow(I.DeleteOutline,deletion(it),highlight=it==o.delete){option {old->old.copy(delete=it)}}}
@@ -107,6 +109,39 @@ import androidx.media3.common.MediaItem
         }
     }
 }
+@Composable
+private fun ThemeOptions(active: Skin, select: (Skin) -> Unit) {
+    val systemDark = isSystemInDarkTheme()
+    SheetTitle("Tema")
+    Column(Modifier.selectableGroup()) {
+        Skin.entries.forEach { skin ->
+            val selected = skin == active
+            val colors = remember(skin, systemDark) { skinColors(skin, systemDark) }
+            Row(
+                Modifier.fillMaxWidth()
+                    .selectable(selected = selected, role = Role.RadioButton) { select(skin) }
+                    .heightIn(min = 52.dp)
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(32.dp).background(colors.surface, CircleShape)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(Modifier.size(14.dp).background(colors.primary, CircleShape))
+                }
+                Label(
+                    skin.title, 16, if (selected) lilac else ink, FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f), lines = 2
+                )
+                if (selected) Icon(I.Check, contentDescription = null, tint = lilac)
+            }
+        }
+    }
+}
+
 @Composable private fun SheetTitle(title:String) {
     Label(title,22,weight=FontWeight.ExtraBold,modifier=Modifier.padding(start=20.dp,bottom=14.dp,end=16.dp),lines=2)
 }

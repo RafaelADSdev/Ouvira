@@ -418,18 +418,11 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable fun OuviraApp(vm:LibraryModel){
     val o by vm.app.options.collectAsStateWithLifecycle()
-    val light=o.skin==Skin.LIGHT || (o.skin==Skin.SYSTEM && !isSystemInDarkTheme())
-    val bg=if(o.skin==Skin.AMOLED) Color.Black else Color(0xff101016)
-    val colors=if(light) lightColorScheme(
-        primary=Color(0xff6543ae),onPrimary=Color.White,surface=Color(0xfffaf9ff),background=Color(0xfffaf9ff),
-        onSurface=Color(0xff211e30),onSurfaceVariant=Color(0xff666078),secondaryContainer=Color(0xffeae4fc),
-        surfaceContainer=Color(0xfff4f0ff),surfaceContainerHigh=Color(0xffeee9f8))
-    else darkColorScheme(primary=Color(0xffbca8ff),onPrimary=Color(0xff21163e),surface=bg,background=bg,
-        onSurface=Color(0xfff7f6ff),onSurfaceVariant=Color(0xffb8b5c8),secondaryContainer=Color(0xff312d47),
-        surfaceContainer=Color(0xff1b1925),surfaceContainerHigh=Color(0xff252233))
+    val skin = o.skin.resolve(isSystemInDarkTheme())
+    val colors = remember(skin) { skinColors(skin) }
     val view=LocalView.current
     SideEffect { WindowCompat.getInsetsController((view.context as ComponentActivity).window,view).apply {
-        isAppearanceLightStatusBars=light;isAppearanceLightNavigationBars=light
+        isAppearanceLightStatusBars=skin.light;isAppearanceLightNavigationBars=skin.light
     }}
     val snack=remember { SnackbarHostState() }
     LaunchedEffect(Unit){vm.app.notices.collectLatest { snack.showSnackbar(it) }}

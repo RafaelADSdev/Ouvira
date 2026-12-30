@@ -7,7 +7,18 @@ fun String.folded(): String = Normalizer.normalize(lowercase(), Normalizer.Form.
 
 enum class OfflineRule { SKIP, RECOVER, WAIT }
 enum class DeleteRule { KEEP, ASK, REMOVE }
-enum class Skin { DARK, LIGHT, AMOLED, SYSTEM }
+enum class Skin(val title: String, val light: Boolean = false) {
+    DARK("Escuro"),
+    LIGHT("Claro", light = true),
+    AMOLED("Preto AMOLED"),
+    SYSTEM("Seguir o sistema"),
+    OCEAN("Oceano"),
+    FOREST("Floresta"),
+    WINE("Vinho"),
+    SAND("Areia", light = true),
+    LAVENDER("Lavanda", light = true),
+    MINT("Menta", light = true)
+}
 enum class Section(val title: String) {
     SONGS("Músicas"), ALBUMS("Álbuns"), ARTISTS("Artistas"), FOLDERS("Pastas"),
     LISTS("Playlists"), LIKES("Favoritas"), RECENT("Recentes"), SAVED("Offline")

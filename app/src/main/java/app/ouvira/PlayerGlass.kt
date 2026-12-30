@@ -4,8 +4,8 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
@@ -19,7 +19,7 @@ import androidx.compose.ui.graphics.drawscope.draw
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.unit.dp
 import android.graphics.RenderEffect as AndroidEffect
 
@@ -66,27 +66,33 @@ private fun frost(radius:Float,width:Float,height:Float):RenderEffect {
     val light=surface.luminance()>.5f
     val amoled=surface==Color.Black
     val modern=Build.VERSION.SDK_INT>=31
+    // Cover the live list before compositing the frosted copy, including while it is being recorded.
+    Spacer(Modifier.matchParentSize().background(surface))
     if(modern) {
-        val density=LocalDensity.current
-        var bounds by remember { mutableStateOf(IntSize.Zero) }
-        val effect=remember(bounds,density) {
-            if(bounds.width==0 || bounds.height==0 || Build.VERSION.SDK_INT<31) null
-            else frost(with(density){5.dp.toPx()},bounds.width.toFloat(),bounds.height.toFloat())
-        }
-        Spacer(Modifier.matchParentSize().onSizeChanged { bounds=it }.graphicsLayer { renderEffect=effect }.drawWithCache {
+        val frosted=rememberGraphicsLayer()
+        Spacer(Modifier.matchParentSize().drawWithCache {
+            val rect=size
+            val effect=if(!rect.isEmpty())
+                frost(9.dp.toPx(),rect.width,rect.height) else null
             // Software canvases ignore RenderEffect. Downsample just the capsule in that case.
             val small=IntSize((size.width/9.dp.toPx()).toInt().coerceAtLeast(1),
                 (size.height/9.dp.toPx()).toInt().coerceAtLeast(1))
             val buffer by lazy { ImageBitmap(small.width,small.height) }
             val canvas by lazy { Canvas(buffer) }
-            val rect=size
             onDrawBehind {
+                if(effect==null || source.size==IntSize.Zero) return@onDrawBehind
                 val x=(rect.width-source.size.width)/2f
                 val y=rect.height-source.size.height+playerGap.toPx()
                 if(drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
-                    translate(x,y) { drawLayer(source) }
+                    frosted.renderEffect=effect
+                    frosted.record {
+                        drawRect(surface)
+                        translate(x,y) { drawLayer(source) }
+                    }
+                    drawLayer(frosted)
                 } else {
                     draw(this,layoutDirection,canvas,rect) {
+                        drawRect(surface)
                         canvas.save()
                         canvas.scale(small.width/rect.width,small.height/rect.height)
                         translate(x,y) { drawLayer(source) }
@@ -117,7 +123,7 @@ private fun frost(radius:Float,width:Float,height:Float):RenderEffect {
         val line=1.35.dp.toPx()
         val inset=line/2
         onDrawBehind {
-            drawRect(surface.copy(alpha=if(modern) .10f else .5f))
+            if(modern) drawRect(surface.copy(alpha=.10f))
             drawRect(wash.copy(alpha=opacity))
             drawRect(glaze)
             val bevel=3.dp.toPx()
