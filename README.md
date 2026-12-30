@@ -4,7 +4,7 @@
 
 <br/>
 
-[![Versão](https://img.shields.io/badge/versão-1.0.3-BCA8FF?style=for-the-badge&labelColor=1B1925)](https://github.com/RafaelADSdev/Ouvira/releases/tag/v1.0.3)
+[![Versão](https://img.shields.io/badge/versão-1.0.11-BCA8FF?style=for-the-badge&labelColor=1B1925)](https://github.com/RafaelADSdev/Ouvira/releases/tag/v1.0.11)
 [![Android](https://img.shields.io/badge/Android-8.0%2B_(API_26–36)-3DDC84?style=for-the-badge&logo=android&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=1B1925)](app/build.gradle)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack_Compose-BOM_2026.06-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white&labelColor=1B1925)](app/build.gradle)
@@ -21,9 +21,9 @@
 
 </div>
 
-**[Baixar para Android e TV](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.3/Ouvira-1.0.3.apk)** · **[Instalador Windows x64](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-1.0.0-win-x64-setup.zip)** · **[Windows portátil](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-Windows-1.0.0.zip)** · **[Web e Connect](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-Web-Connect-1.0.0.zip)** · [AAB, código-fonte, guia e SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v1.0.3)
+**[Baixar para Android e TV](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.11/Ouvira-1.0.11.apk)** · **[Instalador Windows x64](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-1.0.0-win-x64-setup.zip)** · **[Windows portátil](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-Windows-1.0.0.zip)** · **[Web e Connect](https://github.com/RafaelADSdev/Ouvira/releases/download/v1.0.0/Ouvira-Web-Connect-1.0.0.zip)** · [Notas da versão, código-fonte e SHA-256](https://github.com/RafaelADSdev/Ouvira/releases/tag/v1.0.11)
 
-Na **1.0.3 para Android**, o tempo ouvido é atualizado a cada segundo durante a reprodução. Em **Mais → Conta Ouvira**, use o Google para entrar no piloto por convite ou salve um backup manual no Google Drive. Microsoft e Apple aparecem como **Em breve**.
+Na **1.0.11 para Android**, a fila de downloads continua mesmo quando uma faixa falha temporariamente. Você pode selecionar várias músicas de uma vez para adicionar a uma playlist e retomar sessões salvas em **Mais → Minhas filas**.
 
 Na biblioteca, toque em **Categorias** para ver as oito formas de navegar na biblioteca. A barra inferior dá acesso a **Biblioteca**, **DJ**, **Downloads** e **Mais**. No player, use **Letra**, **Fila**, **Equalizador** e **Temporizador**. Os pacotes Windows e Web continuam na versão 1.0.0.
 
@@ -292,7 +292,7 @@ O cliente Android do piloto está configurado com público externo em modo de te
 2. Configure a tela de consentimento OAuth, o escopo de leitura e as contas de teste.
 3. Crie um **ID de cliente OAuth do tipo Android** com os dados da sua assinatura:
 
-| Campo | Valor no piloto (`1.0.3`) |
+| Campo | Valor no piloto (`1.0.11`) |
 | --- | --- |
 | **Pacote (`applicationId`)** | `app.ouvira` |
 | **SHA-1 do certificado piloto** | `A2:AC:B3:26:43:04:4F:B4:F2:E9:F0:F3:D8:D4:DE:91:B1:97:E2:14` |
@@ -341,6 +341,7 @@ O script executa testes, Lint, build release, validação do AAB (`bundletool`),
 
 | Verificação | Status | Detalhes |
 | --- | :---: | --- |
+| **Android 1.0.11** | ✅ **Suíte local** | 699 testes aprovados. Dois testes condicionais ficaram de fora da execução com a configuração do piloto. A atualização em aparelho físico ainda precisa de validação. |
 | **Android 1.0.3** | ✅ **Suíte local** | 544 testes aprovados e dois condicionais ignorados. O login completo com Google e a restauração do Drive ainda precisam de validação em aparelho físico. |
 | **Android 1.0.1** | ✅ **Suíte local** | 533 testes aprovados, dois condicionais ignorados e nenhum erro de lint. Validação em aparelho pendente. |
 | **Integração 1.0.0** | ✅ **Validada** | 516 testes Android na suíte e dois condicionais em execuções separadas, 108 de clientes e cotas, 59 do Windows e 99 do banco e da API. A fila foi verificada por HTTPS na Web, no Windows e no Android em JVM. |
