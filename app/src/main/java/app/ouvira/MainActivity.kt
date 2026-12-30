@@ -57,6 +57,10 @@ class MainActivity:FragmentActivity(){
         handleIntent(intent)
     }
     private fun handleIntent(intent:Intent) {
+        if(intent.action==OPEN_PERSONAL_DOWNLOADS) {
+            library.go("downloads")
+            return
+        }
         if(intent.action==Intent.ACTION_VIEW && intent.data?.scheme=="app.ouvira" && intent.data?.host=="auth" && intent.data?.path=="/callback") {
             OuviraAccount.handleRedirect(intent,library)
             return
@@ -101,12 +105,39 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     var index by mutableIntStateOf(0)
     var panel by mutableStateOf<Panel?>(null)
     internal var radioSource by mutableStateOf<String?>(null)
-    var linkDraft by mutableStateOf<String?>(null)
+    internal var catalogDraft by mutableStateOf<OnlineDownloadConfirmation?>(null)
+    internal var pageReview by mutableStateOf<AudioPageReview?>(null)
+    internal var channelDraft by mutableStateOf<ReviewedChannelLink?>(null)
+        private set
+    internal var videoDraft by mutableStateOf<YouTubeDraft?>(null)
+        private set
+    private var directDraft by mutableStateOf<String?>(null)
+    var linkDraft:String?
+        get()=directDraft
+        set(value) {
+            pageReview?.cancel()
+            pageReview=null
+            catalogDraft=null
+            channelDraft=null
+            videoDraft=null
+            directDraft=value
+        }
+    internal fun reviewVideo(page:MusicPage,title:String,access:MusicSearchAccess) {
+        val video=page.publicYouTubeVideo() ?: return
+        if(access.isProtected || app.downloadAccess()!=access) return
+        linkDraft=video.url
+        videoDraft=YouTubeDraft(video,title)
+        go("downloads")
+    }
+    internal fun reviewChannelLink(link:ChannelLink,access:MusicSearchAccess) {
+        if(access.isProtected || app.downloadAccess()!=access) return
+        val address=link.url.toString()
+        if(extractionUrl(address)!=link.url || (audioLink(address)!=null)!=link.audio) return
+        linkDraft=address
+        channelDraft=ReviewedChannelLink(link,access)
+        go("downloads")
+    }
     internal var sharedMusicPage by mutableStateOf<MusicPage?>(null)
-    var selectingTarget by mutableStateOf(false)
-    var importingAudio by mutableStateOf(false)
-    internal var directJob:Job?=null
-    internal var directPercent by mutableIntStateOf(-1)
     var tab by mutableStateOf(Section.SONGS)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
@@ -220,6 +251,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         if(stack.getOrNull(stack.lastIndex-1)==name) back() else stack.add(name)
     }
     fun back(){
+        if(stack.last()=="downloads") linkDraft=null
         if(stack.last()=="drive"){
             folderJob?.cancel()
             folderAccount=""
@@ -278,7 +310,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
     }
 }
 class Actions(val tree:()->Unit,val docs:()->Unit,val target:()->Unit,val connect:()->Unit,val lyric:(String)->Unit,val cover:(String)->Unit,
-    val music:()->Unit)
+    val music:()->Unit,val personalTarget:()->Unit)
 internal fun <T> driveAuthorization(res:ActivityResult, parse:(Intent)->T):T {
     val data=res.data ?: throw IOException("O Google voltou sem detalhes (resultado ${res.resultCode}). Tente conectar novamente.")
     if(data.hasExtra(StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION)) {
@@ -293,6 +325,27 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
     val app=vm.app
     val context=LocalContext.current
     val music=musicAccess(vm)
+    WatchAudioFolders(vm)
+    var destinationOwner by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val localTree=remember {
+        object:OpenDocumentTree() {
+            override fun createIntent(context:android.content.Context,input:Uri?)=
+                super.createIntent(context,input).putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+        }
+    }
+    val personalFolder=rememberLauncherForActivityResult(localTree){ uri->
+        val owner=app.profiles.active
+        if(uri!=null && destinationOwner==owner.id && vm.dao===owner.db.dao()) vm.task {
+            if(!app.mayDownload(owner))return@task
+            app.contentResolver.retain(uri,true)
+            app.requirePersonalFolder(uri)
+            if(app.mayDownload(owner)) {
+                app.editOptions(owner.prefix){it.copy(personalTarget=uri.toString())}
+                vm.message("Pasta dos novos downloads salva.")
+            }
+        }
+        destinationOwner=""
+    }
     var lyricId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var coverId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var coverOwner by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -314,7 +367,7 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
         vm.task {
             app.contentResolver.retain(u,true)
             app.change { o->o.copy(target=u.toString()) }.join()
-            vm.message("Pasta de downloads salva.")
+            vm.message("Pasta das cópias do Drive salva.")
         }
     }}
     val auth=rememberLauncherForActivityResult(StartIntentSenderForResult()){ res->
@@ -334,7 +387,13 @@ val LocalActions=staticCompositionLocalOf<Actions>{error("Ações indisponíveis
             if(result.hasResolution()) auth.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
             else { app.drive.connect(result.accessToken);vm.browse() }
         }
-    },{id->lyricId=id;lrc.launch(arrayOf("*/*"))},{id->coverOwner=app.profiles.active.id;coverId=id;cover.launch(arrayOf("image/*"))},music)
+    },{id->lyricId=id;lrc.launch(arrayOf("*/*"))},{id->coverOwner=app.profiles.active.id;coverId=id;cover.launch(arrayOf("image/*"))},music,{
+        val owner=app.profiles.active
+        if(app.mayDownload(owner) && vm.dao===owner.db.dao()) pick {
+            destinationOwner=owner.id
+            personalFolder.launch(owner.options.value.personalTarget.takeIf { it.isNotEmpty() }?.let(Uri::parse))
+        }
+    })
 }
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)

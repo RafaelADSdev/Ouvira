@@ -86,10 +86,13 @@ internal fun MainActivity.changeProfile(vm:LibraryModel,id:String) {
                 val options=app.readOptionsFor(id)
                 // Keep Room open until the old activity's collectors are gone.
                 val retired=profiles.activate(id)
+                app.cancelPersonalWork(retired.id)
+                app.clearPersonalNotices(retired.id)
                 lifecycle.addObserver(object:androidx.lifecycle.DefaultLifecycleObserver {
                     override fun onDestroy(owner:androidx.lifecycle.LifecycleOwner){ retired.close() }
                 })
                 app.transfers(options.wifi)
+                app.restorePersonal(profiles.active)
             } else android.widget.Toast.makeText(app,"Desconecte o Android Auto ou outro controle e tente novamente.",android.widget.Toast.LENGTH_LONG).show()
             startActivity(Intent(this@changeProfile,MainActivity::class.java).apply {
                 flags=Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK

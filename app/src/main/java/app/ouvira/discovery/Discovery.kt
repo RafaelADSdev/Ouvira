@@ -4,10 +4,10 @@ import java.net.URI
 
 internal data class MusicPage(val service:String,val url:String)
 
-private val serviceHosts = mapOf(
+internal val serviceHosts = mapOf(
     "open.spotify.com" to "Spotify", "spotify.link" to "Spotify",
     "music.youtube.com" to "YouTube Music", "youtube.com" to "YouTube",
-    "www.youtube.com" to "YouTube", "youtu.be" to "YouTube",
+    "www.youtube.com" to "YouTube", "m.youtube.com" to "YouTube", "youtu.be" to "YouTube",
     "music.apple.com" to "Apple Music", "music.amazon.com" to "Amazon Music",
     "music.amazon.com.br" to "Amazon Music", "www.deezer.com" to "Deezer",
     "deezer.com" to "Deezer", "link.deezer.com" to "Deezer",
@@ -17,12 +17,13 @@ private val serviceHosts = mapOf(
 
 // Shared text may include the person's own message. Never forward it to a provider.
 internal fun musicPage(text:String):MusicPage? {
-    val links=Regex("https://[^\\s<>]+",RegexOption.IGNORE_CASE).findAll(text.take(8192))
+    if(text.length>8192)return null
+    val links=Regex("https?://[^\\s<>]+",RegexOption.IGNORE_CASE).findAll(text)
     val raw=links.singleOrNull()?.value?.trimEnd('.',',',')','!') ?: return null
     val uri=runCatching { URI(raw) }.getOrNull() ?: return null
     val host=uri.host?.lowercase() ?: return null
     val name=serviceHosts[host] ?: return null
-    if(uri.rawUserInfo!=null || uri.port !in listOf(-1,443) || uri.path.length<2 ||
+    if(!uri.scheme.equals("https",true) || uri.rawUserInfo!=null || uri.port !in listOf(-1,443) || uri.path.length<2 ||
         uri.rawAuthority.lowercase() !in listOf(host,"$host:443") || raw.length>4096)return null
     return MusicPage(name,uri.toASCIIString())
 }

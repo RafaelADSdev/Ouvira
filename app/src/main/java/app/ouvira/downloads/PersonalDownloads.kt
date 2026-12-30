@@ -1,0 +1,279 @@
+package app.ouvira
+
+import androidx.core.net.toUri
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.withTransaction
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+// Stored in the owning profile's Room database, never in a Drive transfer or cloud backup.
+@Entity(tableName = "personal_downloads", indices = [Index("sourceKey"), Index("created")])
+data class PersonalDownload(
+    @PrimaryKey val id: String,
+    val sourceKey: String,
+    val address: String,
+    val title: String,
+    val target: String,
+    val bitrate: Int,
+    val service: String = "",
+    val recordingId: String = "",
+    val created: Long = System.currentTimeMillis(),
+    val state: String = "queued",
+    val progress: Int = -1,
+    val error: String = "",
+    val attempts: Int = 0,
+    val generation: Int = 0,
+    val fileName: String = "",
+    val mime: String = "",
+    val bytes: Long = 0,
+    val checksum: Long = -1,
+    val local: String = ""
+)
+
+internal enum class PersonalStep { NEXT, EMPTY, RETRY }
+
+internal val PersonalDownload.pending get() = state in setOf("queued","running","converting","checking","waiting")
+
+internal fun PersonalDownload.command(command: TransferCommand): PersonalDownload? {
+    val next = when (command) {
+        TransferCommand.PAUSE -> if (pending) "paused" else return null
+        TransferCommand.RESUME -> if (state == "paused") "queued" else return null
+        TransferCommand.RETRY -> if (state == "failed") "queued" else return null
+        TransferCommand.CANCEL -> if (state != "done" && state != "canceled") "canceled" else return null
+    }
+    return copy(state = next, generation = generation + 1, error = "", attempts = 0)
+}
+
+internal fun personalRequest(
+    url: URI, target: String, bitrate: Int, catalog: OnlineDownloadConfirmation? = null,
+    reviewed: ReviewedAudio? = null
+): PersonalDownload {
+    val direct = audioLink(url.toString()) != null
+    if (reviewed == null) require(direct)
+    else require(catalog == null && !reviewed.access.isProtected && reviewed.file.url == url &&
+        extractionUrl(url.toString()) == url)
+    if (catalog != null) require(catalog.audioUrl == url && catalog.format.bitrateKbps == bitrate)
+    val source = url.toASCIIString()
+    val identity = if (catalog == null) source else catalog.service.id + "/" + catalog.recording.id
+    return PersonalDownload(
+        id = UUID.randomUUID().toString(),
+        sourceKey = shortId("$identity\n$bitrate"),
+        // Query parameters may contain a temporary signature. Require a new link after process death.
+        address = if (catalog == null && direct && url.rawQuery == null) source else "",
+        title = safeName(catalog?.recording?.title ?: reviewed?.file?.title ?: personalTitle(url)).take(100),
+        service = catalog?.service?.id.orEmpty(), recordingId = catalog?.recording?.id.orEmpty(),
+        target = target, bitrate = bitrate
+    )
+}
+
+// The public address is enough to resume after a restart. The temporary file address is never stored.
+internal fun youTubeRequest(video: YouTubeDraft, target: String, bitrate: Int): PersonalDownload {
+    val page = requireNotNull(video.page.publicYouTubeVideo())
+    return PersonalDownload(
+        id = UUID.randomUUID().toString(), sourceKey = shortId("${page.url}\n$bitrate"), address = page.url,
+        title = safeName(video.title.ifBlank { "Vídeo do YouTube" }).take(100), target = target, bitrate = bitrate
+    )
+}
+
+internal fun Ouvira.mayDownload(owner: ProfileLibrary) =
+    profiles.active === owner && !FamilyGate.isProtected(this, owner.id)
+
+private val temporaryLinks = ConcurrentHashMap<String, URI>()
+private val personalChanges = Mutex()
+private val personalRuns = TransferRuns()
+
+private fun Ouvira.workspaceFor(item: PersonalDownload) =
+    File(noBackupFilesDir, "personal-audio/${UUID.fromString(item.id)}")
+
+private fun Ouvira.clearPersonal(item: PersonalDownload) {
+    temporaryLinks.remove(item.id)
+    workspaceFor(item).deleteRecursively()
+}
+
+internal suspend fun Ouvira.restorePersonal(owner: ProfileLibrary, replace: Boolean = false) {
+    if (mayDownload(owner) && owner.db.dao().nextPersonal() != null) {
+        schedulePersonal(owner.id, readOptionsFor(owner.id).wifi, replace)
+    }
+}
+
+internal suspend fun Ouvira.enqueuePersonal(
+    profileId: String, url: URI, target: String, bitrate: Int, saveDefault: Boolean,
+    catalog: OnlineDownloadConfirmation? = null, reviewed: ReviewedAudio? = null, video: YouTubeDraft? = null
+): String = withContext(Dispatchers.IO) {
+    val owner = profiles.active
+    if (owner.id != profileId || !mayDownload(owner)) throw SecurityException()
+    if (catalog == null) require(bitrate == 0 || bitrate in availableMp3Rates())
+    requirePersonalFolder(target.toUri())
+    val request = if (video != null) youTubeRequest(video, target, bitrate)
+        else personalRequest(url, target, bitrate, catalog, reviewed)
+    val dao = owner.db.dao()
+    personalChanges.withLock {
+        val options = readOptionsFor(profileId)
+        if (!mayDownload(owner) || options.personalTarget != target)
+            throw IOException("A pasta mudou. Confirme novamente o destino.")
+        val access = downloadAccess()
+        if ((catalog != null && !catalog.validFor(access)) || (reviewed != null && reviewed.access != access))
+            throw IOException("O perfil mudou. Confirme novamente a gravação.")
+        val previous = dao.personalForSource(request.sourceKey)
+        if (previous != null) {
+            if (previous.state == "done") {
+                if (owner.files.readable(previous.local)) return@withContext "Esta música já está na biblioteca."
+            } else if (previous.state != "failed") {
+                return@withContext "Esta versão da música já está na fila."
+            }
+        }
+        withContext(NonCancellable) {
+            if (saveDefault) editOptions(owner.prefix) { it.copy(personalBitrate = bitrate) }
+            if (request.address.isEmpty()) temporaryLinks[request.id] = url
+            owner.db.withTransaction {
+                if (previous != null) dao.forgetPersonal(previous.id)
+                dao.savePersonal(request)
+            }
+            if (previous != null) {
+                clearPersonal(previous)
+                dismissPersonalNotice(profileId, previous.id)
+            }
+            schedulePersonal(profileId, options.wifi)
+        }
+        "Música adicionada à fila de downloads."
+    }
+}
+
+internal suspend fun Ouvira.controlPersonal(
+    profileId: String, id: String, command: TransferCommand
+): Boolean = withContext(Dispatchers.IO + NonCancellable) {
+    val owner = profiles.active
+    if (profileId != owner.id || !mayDownload(owner)) return@withContext false
+    val dao = owner.db.dao()
+    personalChanges.withLock {
+        if (!mayDownload(owner)) return@withContext false
+        val changed = owner.db.withTransaction {
+            val next = dao.personalById(id)?.command(command) ?: return@withTransaction null
+            if (next.state == "canceled") dao.forgetPersonal(id) else dao.savePersonal(next)
+            next
+        } ?: return@withContext false
+        if (changed.pending) {
+            schedulePersonal(profileId, readOptionsFor(profileId).wifi, replace = personalRuns.idle)
+        } else {
+            val stopped = personalRuns.cancel(profileId, setOf(id))
+            if (command == TransferCommand.CANCEL) {
+                if (stopped == null) clearPersonal(changed)
+                else stopped.invokeOnCompletion { scope.launch(Dispatchers.IO) { clearPersonal(changed) } }
+            }
+            if (dao.nextPersonal() == null) cancelPersonalWork(profileId)
+        }
+        updatePersonalNotice(profileId, changed)
+        true
+    }
+}
+
+// Commands advance the generation. Neither a late progress callback nor a stale worker can
+// publish a song or restart a paused item, even if the user immediately taps Continue.
+internal suspend fun ProfileLibrary.updatePersonal(
+    request: PersonalDownload, transform: (PersonalDownload) -> PersonalDownload
+): PersonalDownload? = db.withTransaction {
+    val current = db.dao().personalById(request.id)
+    if (current == null || !current.pending || current.generation != request.generation) return@withTransaction null
+    transform(current).also { db.dao().savePersonal(it) }
+}
+
+internal fun interface PersonalTransport {
+    suspend fun fetch(url: URI, folder: File, wifi: Boolean, progress: suspend (Int) -> Unit): FetchedAudio
+}
+
+internal suspend fun Ouvira.processNextPersonal(
+    profileId: String,
+    transport: PersonalTransport = PersonalTransport(this::fetchPersonalAudio),
+    videos: VideoTransport = VideoTransport(this::fetchYouTubeAudio),
+    notify: suspend (PersonalDownload) -> Unit
+): PersonalStep = profiles.work.withLock {
+    withContext(Dispatchers.IO) {
+        val owner = profiles.active
+        if (profileId != owner.id || !mayDownload(owner)) return@withContext PersonalStep.EMPTY
+        val dao = owner.db.dao()
+        val request = dao.nextPersonal() ?: return@withContext PersonalStep.EMPTY
+        var result = PersonalStep.NEXT
+        var phase = "starting"
+        suspend fun report(state: String, percent: Int) {
+            currentCoroutineContext().ensureActive()
+            if (!mayDownload(owner)) throw SecurityException()
+            phase = state
+            val row = owner.updatePersonal(request) {
+                it.copy(state = state, progress = percent, error = "")
+            } ?: throw CancellationException("Pedido modificado")
+            notify(row)
+        }
+        try {
+            personalRuns.run(profileId, request.id, {
+                dao.personalById(request.id)?.let { it.pending && it.generation == request.generation } == true
+            }) {
+                report(if (request.fileName.isEmpty()) "queued" else "checking", -1)
+                if (!recoverPersonal(owner, request)) {
+                    val target = request.target.toUri()
+                    requirePersonalFolder(target)
+                    val work = workspaceFor(request)
+                    val wifi = readOptionsFor(profileId).wifi
+                    report("running", -1)
+                    val video = youTubeSource(request.address)
+                    var current = request
+                    val source = if (video != null) {
+                        val fetched = videos.fetch(video, work, wifi) { report("running", it) }
+                        current = owner.updatePersonal(request) { it.copy(title = fetched.title) }
+                            ?: throw CancellationException("Pedido modificado")
+                        fetched.audio
+                    } else {
+                        val url = temporaryLinks[request.id] ?: audioLink(request.address)
+                            ?: throw PersonalSourceException("Este link temporário expirou. Cole um novo link.")
+                        transport.fetch(url, work, wifi) { report("running", it) }
+                    }
+                    // A catalog supplies the selected variant. Never re-encode it a second time.
+                    val output = if (request.bitrate == 0 || request.service.isNotEmpty()) source else {
+                        report("converting", -1)
+                        val mp3 = File(work, "output.mp3")
+                        if (mp3.exists() && !mp3.delete()) throw IOException()
+                        encodePersonalMp3(source.file, mp3, request.bitrate) { report("converting", it) }
+                        FetchedAudio(mp3, "audio/mpeg", "mp3")
+                    }
+                    report("checking", -1)
+                    publishPersonal(owner, current, output, source.file.takeIf { it != output.file })
+                }
+                dao.personalById(request.id)?.takeIf { it.state == "done" }?.let {
+                    clearPersonal(request)
+                    notify(it)
+                    notices.tryEmit("${it.title} foi adicionada à biblioteca.")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            val retry = phase == "running" && e is IOException && e !is PersonalSourceException &&
+                e !is DownloadSpaceException && request.attempts < 4
+            val message = when {
+                e is PersonalSourceException -> e.message ?: "Confira o link."
+                e is DownloadSpaceException -> "Espaço insuficiente. Libere espaço e tente de novo."
+                e is SecurityException -> "Confira o perfil e autorize novamente a pasta."
+                retry -> "Aguardando a conexão para tentar novamente."
+                phase == "converting" -> "Não foi possível converter. Tente o formato original."
+                phase == "checking" -> "Confira o espaço e a permissão para gravar na pasta escolhida."
+                else -> "Confira o link e a conexão."
+            }
+            val row = owner.updatePersonal(request) {
+                it.copy(state = if (retry) "waiting" else "failed", error = message, attempts = it.attempts + 1)
+            }
+            if (row != null) {
+                if (retry) result = PersonalStep.RETRY else workspaceFor(request).deleteRecursively()
+                notify(row)
+            }
+        }
+        result
+    }
+}

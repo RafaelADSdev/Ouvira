@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -56,6 +57,7 @@ internal fun copyAboutReport(context: Context, report: String): Boolean = runCat
 ) {
     val report = remember(snapshot) { aboutReport(snapshot) }
     var showReport by rememberSaveable { mutableStateOf(false) }
+    var licenseFile by rememberSaveable { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var copied by remember(report) { mutableStateOf<Boolean?>(null) }
     val first = remember { FocusRequester() }
@@ -84,6 +86,34 @@ internal fun copyAboutReport(context: Context, report: String): Boolean = runCat
             AboutHeading("Onde gerenciar")
             aboutManagement(television, restricted).forEach { AboutCard(it.title, listOf(it.body)) }
 
+            AboutHeading("Conversão de áudio")
+            AboutCard("Jump3r 1.0.5", listOf(
+                "Codificador MP3 baseado no LAME. Licença GNU LGPL 2.1 ou posterior.",
+                "The L.A.M.E. Project, Ken Händel, Vadym Vikulin e Hanns Holger Rutz.",
+                "Código-fonte disponível em https://git.iem.at/sciss/jump3r"
+            ))
+            OutlinedButton({ licenseFile = "LGPL-2.1" }, Modifier.smartListFocus()) { Text("Ver licença do codificador") }
+            AboutHeading("Busca online")
+            AboutCard("NewPipe Extractor 0.27.1", listOf(
+                "Busca no YouTube e leitura do áudio dos vídeos escolhidos para download.",
+                "Team NewPipe · GNU GPL 3.0 ou posterior.",
+                "https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1"
+            ))
+            OutlinedButton({ licenseFile = "GPL-3.0" }, Modifier.smartListFocus()) { Text("Ver licença do NewPipe") }
+            OutlinedButton({ licenseFile = "NewPipe-dependencies" }, Modifier.smartListFocus()) {
+                Text("Ver avisos das dependências do NewPipe")
+            }
+            AboutCard("AppAuth para Android 0.11.1", listOf(
+                "Autorização do Spotify com PKCE. Licença Apache 2.0.",
+                "https://github.com/openid/AppAuth-Android"
+            ))
+            OutlinedButton({ licenseFile = "Apache-2.0" }, Modifier.smartListFocus()) { Text("Ver licença do AppAuth") }
+            AboutCard("jsoup 1.24.1", listOf(
+                "Leitura de páginas e feeds para identificar downloads. Licença MIT.",
+                "Jonathan Hedley • https://jsoup.org/"
+            ))
+            OutlinedButton({ licenseFile = "jsoup-MIT" }, Modifier.smartListFocus()) { Text("Ver licença do jsoup") }
+
             AboutHeading("Relatório técnico (opcional)")
             Label("Contém só os itens do diagnóstico acima, sem nomes, contas, identificadores, endereços, " +
                 "caminhos ou músicas. O Ouvira não o envia.", 14, muted, lines = Int.MAX_VALUE)
@@ -101,6 +131,24 @@ internal fun copyAboutReport(context: Context, report: String): Boolean = runCat
                 }
             }
         }
+    }
+    licenseFile?.let { file ->
+        val context = LocalContext.current
+        val license = remember(context, file) {
+            context.assets.open("licenses/$file.txt").bufferedReader().use { it.readText() }
+        }
+        AlertDialog(
+            onDismissRequest = { licenseFile = null },
+            title = { Text(when (file) {
+                "GPL-3.0" -> "GNU GPL 3.0"
+                "NewPipe-dependencies" -> "Dependências do NewPipe"
+                "LGPL-2.1" -> "GNU LGPL 2.1"
+                "jsoup-MIT" -> "MIT"
+                else -> "Apache 2.0"
+            }) },
+            text = { Text(license, Modifier.verticalScroll(rememberScrollState()).focusable()) },
+            confirmButton = { TvDialogButton("Fechar", initial = television) { licenseFile = null } }
+        )
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },

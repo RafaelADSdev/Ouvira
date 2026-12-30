@@ -44,7 +44,7 @@ fun ContentResolver.retain(uri:Uri,write:Boolean=false) {
         if(write) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
 }
 fun treeRoot(uri:Uri)=Docs.buildDocumentUriUsingTree(uri,Docs.getTreeDocumentId(uri))
-fun ContentResolver.label(uri:Uri):String = query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)
+fun ContentResolver.label(uri:Uri):String = query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null)
     ?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "Músicas"
 
 class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
@@ -132,7 +132,22 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
     }
     fun readable(uri:String)=runCatching { cr.openAssetFileDescriptor(Uri.parse(uri),"r")?.use { true } == true }.getOrDefault(false)
 
-    internal suspend fun forgetSource(id:String)=lock.withLock { dao.forget(id) }
+    internal suspend fun forgetSource(id:String)=withContext(Dispatchers.IO) {
+        lock.withLock {
+            val sources=dao.sources().first()
+            val alternatives=localSafSources(sources).filter { it.id!=id }
+            // A tree and a subfolder can share the same document ID. Keep its stable
+            // row and replace only the grant used for I/O when one root is removed.
+            val retained=if(alternatives.isEmpty() || !isLocalSafSource(Source(id,""))) emptyList()
+                else dao.from(id).filterNot { it.hidden }.mapNotNull { song ->
+                    alternativeGrant(song,alternatives,::readable)
+                }
+            owner.db.withTransaction {
+                for(song in retained) dao.merge(song)
+                dao.forget(id)
+            }
+        }
+    }
 
     // Repair records from earlier releases even if a SAF file has not changed since import.
     internal suspend fun repairLocalTitles()=withContext(Dispatchers.IO) {
@@ -191,7 +206,7 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
             val docs=Docs.buildChildDocumentsUriUsingTree(tree,dir)
             val songs=mutableListOf<Song>()
             val lrc=mutableMapOf<String,String>()
-            val projection=arrayOf(Doc.COLUMN_DOCUMENT_ID,Doc.COLUMN_DISPLAY_NAME,Doc.COLUMN_MIME_TYPE,Doc.COLUMN_SIZE,Doc.COLUMN_LAST_MODIFIED)
+            val projection=arrayOf(Doc.COLUMN_DOCUMENT_ID,Doc.COLUMN_DISPLAY_NAME,Doc.COLUMN_MIME_TYPE,Doc.COLUMN_SIZE,Doc.COLUMN_LAST_MODIFIED,Doc.COLUMN_FLAGS)
             val cursor=cr.query(docs,projection,null,null,null) ?: throw IOException()
             cursor.use { c ->
                 while(c.moveToNext()) {
@@ -203,7 +218,8 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
                     when {
                         mime==Doc.MIME_TYPE_DIR -> todo.add(key to "$path/$name")
                         name.endsWith(".lrc",true) -> lrc[title.lowercase()]=uri
-                        audio(name,mime) -> {
+                        audio(name,mime) && (android.os.Build.VERSION.SDK_INT<29 || (c.getInt(5) and Doc.FLAG_PARTIAL)==0) &&
+                                isFinishedAudioFile(name,if(c.isNull(3)) 1L else c.getLong(3)) -> {
                             val id="local:${tree.authority}:$key"
                             // Keep links from existing playlists. New downloads already
                             // have a Drive row and need no second entry from the tree.

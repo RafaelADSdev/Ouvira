@@ -61,7 +61,7 @@ internal suspend fun ContentResolver.musicRows(): List<Song> {
             val name = c.getString(1) ?: continue
             val mime = c.getString(2).orEmpty()
             val location = c.getString(3) ?: continue
-            if (!location.startsWith(root) || !audio(name, mime) || name.startsWith('.') || c.getLong(4) <= 0) continue
+            if (!location.startsWith(root) || !audio(name, mime) || !isFinishedAudioFile(name, c.getLong(4))) continue
             val folder = location.removePrefix(root).substringBeforeLast('/', "")
             if (!folder.substringBefore('/').equals(music, true) || folder.split('/').any { it.startsWith('.') }) continue
             val key = c.getLong(0)

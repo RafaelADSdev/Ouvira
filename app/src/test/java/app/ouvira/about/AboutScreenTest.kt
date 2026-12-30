@@ -48,6 +48,19 @@ class AboutScreenTest {
 
     private fun button(text: String) = compose.onNode(hasText(text) and hasClickAction())
 
+    @Test fun showsNewPipeVersionAndIncludedNoticesOffline() {
+        open()
+        compose.onNodeWithText("NewPipe Extractor 0.27.1").performScrollTo().assertIsDisplayed()
+        button("Ver licença do NewPipe").performScrollTo().performClick()
+        compose.onNodeWithText("GNU GPL 3.0").assertIsDisplayed()
+        compose.onNodeWithText("GNU GENERAL PUBLIC LICENSE", substring = true).assertExists()
+        button("Fechar").performClick()
+        button("Ver avisos das dependências do NewPipe").performScrollTo().performClick()
+        compose.onNodeWithText("Dependências do NewPipe").assertIsDisplayed()
+        compose.onNodeWithText("Protocol Buffers Java Lite", substring = true).assertExists()
+        button("Fechar").performClick()
+    }
+
     @Test fun reportIsOptionalAndCopiedOnlyWithConsent() {
         open()
         compose.onNodeWithText("Relatório técnico do Ouvira").assertDoesNotExist()

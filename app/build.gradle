@@ -6,6 +6,11 @@ plugins {
 // Only public client configuration may enter BuildConfig. The pilot stays offline by default.
 def syncUrl = providers.environmentVariable('OUVIRA_SUPABASE_URL').orElse('').get().trim().replaceAll('/+$','')
 def syncKey = providers.environmentVariable('OUVIRA_SUPABASE_KEY').orElse('').get().trim()
+// Only the public Spotify application id. The mobile OAuth flow uses PKCE.
+def spotifyClientId = providers.environmentVariable('OUVIRA_SPOTIFY_CLIENT_ID').orElse('').get().trim()
+if (spotifyClientId && !(spotifyClientId ==~ /[A-Za-z0-9]{32}/)) {
+    throw new GradleException('Confira o identificador público do aplicativo Spotify.')
+}
 if (syncUrl || syncKey) {
     if (!(syncUrl ==~ /https:\/\/[a-zA-Z0-9.-]+(:[0-9]{1,5})?/) || !new URI(syncUrl).host)
         throw new GradleException('Ouvira requer uma origem HTTPS para o Supabase.')
@@ -23,10 +28,12 @@ android {
         applicationId = 'app.ouvira'
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
-        versionName = '1.0.4'
+        versionCode = 30
+        versionName = '1.0.5'
         buildConfigField 'String', 'OUVIRA_SUPABASE_URL', groovy.json.JsonOutput.toJson(syncUrl)
         buildConfigField 'String', 'OUVIRA_SUPABASE_KEY', groovy.json.JsonOutput.toJson(syncKey)
+        buildConfigField 'String', 'OUVIRA_SPOTIFY_CLIENT_ID', groovy.json.JsonOutput.toJson(spotifyClientId)
+        manifestPlaceholders = [appAuthRedirectScheme: 'app.ouvira.spotify', spotifyEnabled: (!spotifyClientId.isEmpty()).toString()]
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -43,6 +50,7 @@ android {
         }
     }
     compileOptions {
+        coreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -58,6 +66,16 @@ android {
 }
 ksp { arg('room.schemaLocation', "$projectDir/schemas") }
 dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
+    implementation 'org.jsoup:jsoup:1.24.1'
+    implementation('com.github.teamnewpipe:NewPipeExtractor:v0.27.1') {
+        // Search and audio streams work without scripts. Rhino's desktop script engines need
+        // javax.script, java.beans and jdk.dynalink, which Android does not provide.
+        exclude group: 'org.mozilla', module: 'rhino'
+        exclude group: 'org.mozilla', module: 'rhino-engine'
+    }
+    // The result parser uses NewPipe's JsonObject API. Keep this in sync with its published POM.
+    implementation 'com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996'
     implementation platform('androidx.compose:compose-bom:2026.06.01')
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-extended:1.7.8'
@@ -70,6 +88,7 @@ dependencies {
     implementation 'androidx.navigation3:navigation3-ui:1.0.1'
     implementation 'androidx.media3:media3-exoplayer:1.9.1'
     implementation 'androidx.media3:media3-session:1.9.1'
+    implementation 'de.sciss:jump3r:1.0.5'
     implementation 'androidx.room:room-runtime:2.8.3'
     ksp 'androidx.room:room-compiler:2.8.3'
     implementation 'androidx.datastore:datastore-preferences:1.1.7'
@@ -79,6 +98,7 @@ dependencies {
     implementation 'io.coil-kt.coil3:coil-compose:3.3.0'
     implementation 'com.google.android.gms:play-services-cast-framework:22.3.1'
     implementation 'com.google.android.gms:play-services-auth:21.4.0'
+    implementation 'net.openid:appauth:0.11.1'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2'
     testImplementation 'junit:junit:4.13.2'

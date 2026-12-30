@@ -105,6 +105,206 @@ class UiTest {
         compose.onNodeWithText("Modo Viagem").assertIsDisplayed()
     }
 
+    @Test fun sharedAudioNeedsConfirmationAndItsOwnFolder(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type="text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT,"Anotação privada\nhttps://files.example.invalid/Sample.flac")
+        }
+        compose.runOnIdle { vm.acceptSharedLink(intent) }
+        compose.onNodeWithText("Importar áudio por link").assertIsDisplayed()
+        compose.onNodeWithText("Título • Sample").assertExists()
+        compose.onNodeWithText("Original").assertExists()
+        compose.onNodeWithText("Escolher pasta").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.runOnIdle { Assert.assertNull(vm.linkDraft) }
+        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
+    }
+
+    @Test fun sharedDownloadPageWaitsForReviewAndCanSwitchBetweenFilesWithoutEnqueueing(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val page=java.net.URI("https://studio.example.invalid/faixas")
+        val intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type="text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT,"Nota privada\n$page")
+        }
+        compose.runOnIdle { vm.acceptSharedLink(intent) }
+        compose.onNodeWithText("Procurar áudios").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Original").assertDoesNotExist()
+        compose.runOnIdle {
+            Assert.assertEquals(page.toString(),vm.linkDraft)
+            Assert.assertNull(vm.pageReview)
+            val html="""<a href="a.mp3" download>Primeira</a><a href="/b.flac?signature=x" download>Segunda</a>"""
+            AudioPageReview(page,vm.app.downloadAccess()).start(vm) { url,_ ->
+                extractPageAudio(url,html.toByteArray(),"text/html")
+            }
+        }
+        compose.waitUntil(10_000){
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            vm.pageReview?.options?.size==2
+        }
+        compose.onNodeWithText("Segunda").performClick()
+        compose.onNodeWithText("FLAC • studio.example.invalid").assertExists()
+        compose.onNodeWithText("Original").assertExists()
+        compose.onNodeWithText("Escolher outro áudio").performScrollTo().performClick()
+        compose.onNodeWithText("Primeira").performClick()
+        compose.onNodeWithText("MP3 • studio.example.invalid").assertExists()
+        compose.onNodeWithText("Editar link").performScrollTo().performClick()
+        compose.onNodeWithText("Procurar áudios").assertExists()
+        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.runOnIdle {
+            Assert.assertNull(vm.pageReview)
+            Assert.assertNull(vm.linkDraft)
+        }
+        runBlocking(Dispatchers.IO){Assert.assertNull(vm.dao.nextPersonal())}
+    }
+
+    @Test fun pastedDownloadPageAsksBeforeOpeningAndCanRetryOffline(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val page="https://studio.example.invalid/album"
+        val main=org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        compose.runOnIdle { vm.go("discover") }
+        compose.waitUntil(10_000){
+            main.idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Músicas · ",substring=true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Colar link").performClick()
+        compose.onNodeWithText("Endereço HTTPS").performTextReplacement("Nota privada $page")
+        compose.onNodeWithText("Continuar").performClick()
+        compose.waitUntil(10_000){
+            main.idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            vm.linkDraft==page
+        }
+        compose.runOnIdle {
+            Assert.assertNull(vm.pageReview)
+            val network=checkNotNull(vm.app.getSystemService(android.net.ConnectivityManager::class.java))
+            org.robolectric.Shadows.shadowOf(network).clearAllNetworks()
+        }
+        compose.onNodeWithText("Procurar áudios").performScrollTo().performClick()
+        compose.waitUntil(10_000){
+            main.idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            vm.pageReview?.error!=null
+        }
+        compose.onNodeWithText("Tentar novamente").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Baixar").assertDoesNotExist()
+        compose.onNodeWithText("Editar link").performScrollTo().performClick()
+        compose.onNodeWithText("Nota privada",substring=true).assertDoesNotExist()
+        runBlocking(Dispatchers.IO){Assert.assertNull(vm.dao.nextPersonal())}
+    }
+
+    @Test fun editingALinkDiscardsUnfinishedPageAnalysis(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val page=java.net.URI("https://studio.example.invalid/faixas")
+        val started=CompletableDeferred<Unit>()
+        val canceled=CompletableDeferred<Unit>()
+        compose.runOnIdle {
+            vm.linkDraft=page.toString()
+            vm.go("downloads")
+            AudioPageReview(page,vm.app.downloadAccess()).start(vm) { _,_ ->
+                started.complete(Unit)
+                try { awaitCancellation() } finally { canceled.complete(Unit) }
+            }
+        }
+        compose.waitUntil(10_000){started.isCompleted}
+        compose.onNodeWithText("Editar link").performScrollTo().performClick()
+        compose.waitUntil(10_000){canceled.isCompleted}
+        compose.onNodeWithText("Procurar áudios").assertExists()
+        compose.runOnIdle { Assert.assertNull(vm.pageReview) }
+        runBlocking(Dispatchers.IO){Assert.assertNull(vm.dao.nextPersonal())}
+    }
+
+    @Test fun catalogRequiresReviewAndDoesNotOfferUnapprovedDownloads(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        compose.runOnIdle { vm.go("discover") }
+        compose.onNodeWithText("Online").performClick()
+        compose.onNodeWithText("Spotify").performScrollTo().performClick()
+        val connect = compose.onNodeWithText("Conectar Spotify para buscar aqui")
+        if (BuildConfig.OUVIRA_SPOTIFY_CLIENT_ID.isNotBlank()) {
+            connect.performScrollTo().performClick()
+            compose.onNodeWithText("O Spotify abrirá o login no navegador",substring=true).assertIsDisplayed()
+            compose.onNodeWithText("Cancelar").performClick()
+        } else connect.assertDoesNotExist()
+        compose.onNodeWithText("Título ou artista").performTextInput("Exemplo")
+        compose.onNodeWithText("Revisar e abrir no Spotify").performScrollTo().performClick()
+        compose.onNodeWithText("Revisar busca").assertIsDisplayed()
+        compose.onNodeWithText("Baixar").assertDoesNotExist()
+        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
+    }
+
+    @Test fun sharedSpotifyTrackCanBeReviewedWithoutSendingItOrStartingADownload(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val share=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type="text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT,
+                "Mensagem pessoal https://open.spotify.com/intl-pt/track/0123456789012345678901?si=private")
+        }
+        compose.runOnIdle { vm.acceptSharedLink(share) }
+        compose.onNodeWithText("Consultar título no Spotify").assertIsDisplayed()
+        compose.onNodeWithText("Mensagem pessoal",substring=true).assertDoesNotExist()
+        compose.onNodeWithText("Baixar").assertDoesNotExist()
+        compose.onNodeWithText("Fechar").performClick()
+        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
+    }
+
+    @Test fun sharedYoutubeVideoWaitsForReviewWithoutSendingTheNoteOrQueuingAnything(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val share=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type="text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT,"Nota pessoal https://youtu.be/Exemplo1234?si=private")
+        }
+        compose.runOnIdle { vm.acceptSharedLink(share) }
+        compose.onNodeWithText("Procurar links").assertIsDisplayed()
+        compose.onNodeWithText("Nota pessoal",substring=true).assertDoesNotExist()
+        compose.onNodeWithText("Baixar").assertDoesNotExist()
+        compose.onNodeWithText("Fechar").performClick()
+        compose.runOnIdle { Assert.assertNull(vm.linkDraft) }
+        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
+    }
+
+    @Test fun youtubeVideoOpensTheDownloadReviewWithFolderAndFormat(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        compose.runOnIdle { vm.reviewVideo(musicPage("https://youtu.be/Exemplo1234?si=private")!!,"Mar de vidro",vm.app.downloadAccess()) }
+        compose.onNodeWithText("Mar de vidro").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Original").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Escolher pasta").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("private",substring=true).assertDoesNotExist()
+        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.runOnIdle { Assert.assertNull(vm.videoDraft) }
+        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
+    }
+
+    @Test fun channelDownloadPresentsTheActualSiteAndFolderWithoutLeakingLinkParameters(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val offer=publishedDownloads("Baixe https://audio.example/Faixa.mp3?ref=private").single()
+        compose.runOnIdle { vm.reviewChannelLink(offer,vm.app.downloadAccess()) }
+        compose.onNodeWithText("Link publicado pelo canal no YouTube").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Origem • Link direto de audio.example").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("ref=private",substring=true).assertDoesNotExist()
+        compose.onNodeWithText("Original").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Escolher pasta").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.runOnIdle {
+            Assert.assertNull(vm.channelDraft)
+            Assert.assertNull(vm.linkDraft)
+        }
+        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
+    }
+
+    @Test fun youtubeSearchAsksBeforeRequestingAnIndependentGoogleScope(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        compose.runOnIdle { vm.go("discover") }
+        compose.onNodeWithText("Online").performClick()
+        compose.onNodeWithText("YouTube").performScrollTo().performClick()
+        compose.onNodeWithText("Pesquisar sem login").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Usar uma conta do YouTube").performScrollTo().performClick()
+        compose.onNodeWithText("acesso de leitura à sua conta do YouTube",substring=true).assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performClick()
+        compose.onNodeWithText("Revisar e abrir no YouTube").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("YouTube Music").performScrollTo().performClick()
+        compose.onNodeWithText("Usar uma conta do YouTube").assertDoesNotExist()
+        compose.onNodeWithText("Revisar e abrir no YouTube Music").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun localPartyPickerAndRemoteAreReachable(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Festa local").performScrollTo().performClick()

@@ -48,6 +48,18 @@ class IdConverter {
 
 @Dao
 interface LibraryDao {
+    @Query("SELECT * FROM personal_downloads WHERE state NOT IN ('done','canceled') ORDER BY created, id")
+    fun personalQueue():Flow<List<PersonalDownload>>
+    @Query("SELECT * FROM personal_downloads WHERE id=:id")
+    suspend fun personalById(id:String):PersonalDownload?
+    @Query("SELECT * FROM personal_downloads WHERE sourceKey=:sourceKey AND state!='canceled' ORDER BY created DESC LIMIT 1")
+    suspend fun personalForSource(sourceKey:String):PersonalDownload?
+    @Query("""SELECT * FROM personal_downloads WHERE state IN ('queued','running','waiting','converting','checking')
+        ORDER BY created, id LIMIT 1""")
+    suspend fun nextPersonal():PersonalDownload?
+    @Upsert suspend fun savePersonal(item:PersonalDownload)
+    @Query("DELETE FROM personal_downloads WHERE id=:id")
+    suspend fun forgetPersonal(id:String)
     @Query("SELECT * FROM listening") fun listening():Flow<List<Listening>>
     @Query("DELETE FROM listening") suspend fun clearListening()
     @Query("UPDATE listening SET ms=MAX(ms,:ms) WHERE song=:id AND day=:day AND hour=:hour")
@@ -174,8 +186,8 @@ interface LibraryDao {
     }
 }
 
-@Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class, SavedSession::class],
-    version=5,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3),AutoMigration(from=3,to=4),AutoMigration(from=4,to=5)],exportSchema=true)
+@Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class, SavedSession::class, PersonalDownload::class],
+    version=6,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3),AutoMigration(from=3,to=4),AutoMigration(from=4,to=5),AutoMigration(from=5,to=6)],exportSchema=true)
 @TypeConverters(IdConverter::class)
 abstract class LibraryDb: RoomDatabase() { abstract fun dao():LibraryDao }
 
@@ -185,7 +197,8 @@ data class Options(
     val offline:OfflineRule=OfflineRule.SKIP, val delete:DeleteRule=DeleteRule.KEEP, val fade:Int=0,
     val driveAccount:String="", val car:List<Shortcut> = Shortcut.entries.take(4),
     val eq:List<Int> = emptyList(), val widgetDark:Boolean=true,
-    val eqPreset:EqPreset=if(eq.any { it!=0 }) EqPreset.CUSTOM else EqPreset.FLAT
+    val eqPreset:EqPreset=if(eq.any { it!=0 }) EqPreset.CUSTOM else EqPreset.FLAT,
+    val personalTarget:String="", val personalBitrate:Int=0
 )
 private val Context.preferences by preferencesDataStore(name="options")
 private fun prefs(p:Preferences,prefix:String):Options {
@@ -202,7 +215,8 @@ private fun prefs(p:Preferences,prefix:String):Options {
         str("car").split(',').mapNotNull { key -> Shortcut.entries.find { it.name==key } }.distinct().ifEmpty { Shortcut.entries.take(4) },
         levels,flag("widgetDark",true),
         EqPreset.entries.find { it.name==str("eqPreset") }
-            ?: if(levels.any { it!=0 }) EqPreset.CUSTOM else EqPreset.FLAT)
+            ?: if(levels.any { it!=0 }) EqPreset.CUSTOM else EqPreset.FLAT,
+        str("personalTarget"),str("personalBitrate").toIntOrNull() ?: 0)
 }
 
 class Ouvira: Application(), androidx.work.Configuration.Provider {
@@ -238,6 +252,7 @@ class Ouvira: Application(), androidx.work.Configuration.Provider {
             fun set(k:String,v:Any) { if(v is Boolean) p[booleanPreferencesKey(prefix+k)] = v else p[stringPreferencesKey(prefix+k)] = v.toString() }
             set("skin",o.skin); set("start",o.start); set("separate",o.separate); set("dynamic",o.dynamic)
             set("target",o.target); set("wifi",o.wifi); set("onPlay",o.onPlay); set("offline",o.offline)
+            set("personalTarget",o.personalTarget); set("personalBitrate",o.personalBitrate)
             set("delete",o.delete); set("fade",o.fade)
             set("car",o.car.joinToString(","){ it.name }); set("eq",o.eq.joinToString(",")); set("widgetDark",o.widgetDark)
             set("eqPreset",o.eqPreset.name)
@@ -252,6 +267,6 @@ class Ouvira: Application(), androidx.work.Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         profiles.active.startTravel()
-        scope.launch { readOptions(); scheduleSync() }
+        scope.launch { readOptions(); scheduleSync(); restorePersonal(profiles.active) }
     }
 }

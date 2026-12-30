@@ -148,9 +148,20 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
     val sources by vm.sources.collectAsStateWithLifecycle()
     val a=LocalActions.current
     val location=remember(o.target){o.target.takeIf {it.isNotEmpty()}?.let {Uri.parse(it).lastPathSegment?.substringAfter(':')} ?: "Escolher no celular"}
-    ItemRow(I.FolderOpen,"Pasta de destino",location,click=a.target)
+    if(!FamilyGate.isProtected(app,app.profiles.active.id)) {
+        ItemRow(I.FolderOpen,"Pasta dos novos downloads",
+            if(o.personalTarget.isBlank()) "Escolher no celular" else folderName(o.personalTarget),click=a.personalTarget)
+    }
+    ItemRow(I.FolderOpen,"Pasta das cópias do Drive",location,click=a.target)
     Toggle(I.Wifi,"Só em rede sem franquia","Aguardar Wi-Fi ou rede sem limite de dados",o.wifi){
-        vm.task {app.change {it.copy(wifi=!it.wifi)}.join();app.transfers(!o.wifi,true)}
+        vm.task {
+            val owner=app.profiles.active
+            app.editOptions(owner.prefix) {it.copy(wifi=!o.wifi)}
+            if(app.profiles.active===owner) {
+                app.transfers(!o.wifi,true)
+                app.restorePersonal(owner,replace=true)
+            }
+        }
     }
     Toggle(I.Headphones,"Ao escutar","Salvar músicas reproduzidas pelo Drive",o.onPlay){
         if(o.target.isBlank())a.target() else app.change {it.copy(onPlay=!it.onPlay)}

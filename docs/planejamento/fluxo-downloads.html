@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ouvira · Simulação do download</title>
+<style>
+@font-face{font-family:Manrope;src:local("Manrope"),url("../../app/src/main/res/font/manrope.ttf") format("truetype");font-weight:400 800;font-display:swap}
+:root{color-scheme:light dark}
+body{margin:0;color:var(--foreground,light-dark(#292536,#eeebf9));font:14px/1.45 Manrope,system-ui,sans-serif}
+#ouvira-plan{--sub:var(--muted-foreground,light-dark(#615f70,#bbb7ca));--line:var(--border,light-dark(#dedce6,#403d49));--focus:light-dark(#6543ae,#c4afff);container-type:inline-size;max-width:770px;margin:0 auto}
+#ouvira-plan *{box-sizing:border-box}
+#ouvira-plan :is(button,input,select){font:inherit;color:inherit}
+#ouvira-plan button{background:none;border:0;min-height:44px;cursor:pointer;padding:0;text-align:inherit;border-radius:13px;touch-action:manipulation}
+#ouvira-plan button:hover{filter:brightness(1.08)}
+#ouvira-plan :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+#ouvira-plan [hidden]{display:none!important}
+#ouvira-plan :is(p,h1,h2,h3){margin:0}
+#ouvira-plan .board{display:grid;grid-template-columns:minmax(308px,368px) minmax(210px,1fr);align-items:center;gap:clamp(18px,4cqi,34px);padding-block:12px}
+#ouvira-plan .phone{--ink:#f7f6ff;--sub:#bcb9cf;--area:#1b1925;--chip:#29253b;--brand:#bca8ff;--on:#21163e;--rule:#353144;--focus:#deccff;position:relative;overflow:hidden;isolation:isolate;border-radius:28px;background:#101016;color-scheme:dark;color:var(--ink);padding:18px;min-height:500px;box-shadow:inset 0 0 0 1px #ffffff16;font-size:14px;display:flex;flex-direction:column}
+#ouvira-plan .phone::after{content:"";width:90px;height:4px;background:#eeeaff86;border-radius:5px;margin:17px auto -6px}
+#ouvira-plan .page{flex:1;display:flex;flex-direction:column;gap:14px}
+#ouvira-plan .row{display:flex;align-items:center;gap:11px}
+#ouvira-plan .space{justify-content:space-between}
+#ouvira-plan .grow{flex:1;min-width:0}
+#ouvira-plan .ico{width:21px;height:21px;flex:none;stroke:currentColor;stroke-width:1.85;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#ouvira-plan .logo{width:28px;height:28px;fill:var(--brand)}
+#ouvira-plan .brand{display:flex;align-items:center;gap:6px;font-weight:800;letter-spacing:-.7px;font-size:21px}
+#ouvira-plan h2{font-size:22px;line-height:1.22;letter-spacing:-.7px;font-weight:800}
+#ouvira-plan small{display:block;color:var(--sub);font-size:12px;font-weight:500;line-height:1.45}
+#ouvira-plan .muted{font-size:13px;color:var(--sub)}
+#ouvira-plan .subhead{font-weight:750;font-size:13px;color:var(--brand)}
+#ouvira-plan .stamp{color:var(--sub);font-size:12px;font-weight:650}
+#ouvira-plan .tabs{display:flex;gap:5px;border-bottom:1px solid var(--rule)}
+#ouvira-plan .tabs button{flex:1;text-align:center;min-height:42px;border-radius:0;border-bottom:2px solid transparent;color:var(--sub);font-weight:650}
+#ouvira-plan .tabs button[aria-pressed=true]{border-color:var(--brand);color:var(--brand);font-weight:800}
+#ouvira-plan .field{background:var(--area);padding:0 14px;min-height:48px;border-radius:18px;color:var(--sub);border:1px solid var(--rule)}
+#ouvira-plan .field input{width:100%;min-width:0;border:0;background:none;font-size:16px;color:var(--ink)}
+#ouvira-plan select{border:0;max-width:100%;background-color:var(--area);border-radius:12px;min-height:44px;padding:5px 9px;font-weight:650}
+#ouvira-plan .results{display:grid;gap:0;align-content:start}
+#ouvira-plan .track{min-height:77px;border-bottom:1px solid #ffffff12;padding-block:10px}
+#ouvira-plan .track:last-child{border-bottom:0}
+#ouvira-plan .song{display:block;font-weight:750;font-size:15px;letter-spacing:-.3px}
+#ouvira-plan .cover{width:52px;height:52px;border-radius:12px;flex:none;display:block}
+#ouvira-plan .feature{background:var(--area);border-radius:18px;padding:13px;gap:14px}
+#ouvira-plan .feature .cover{height:67px;width:67px;border-radius:13px}
+#ouvira-plan .feature .song{font-size:17px}
+#ouvira-plan .caption{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--sub)}
+#ouvira-plan .caption .ico{width:15px;height:15px}
+#ouvira-plan .primary,#ouvira-plan .secondary{display:flex;justify-content:center;align-items:center;gap:7px;border-radius:28px;font-weight:800;background:var(--brand);color:var(--on);min-height:48px;padding:7px 14px;text-align:center}
+#ouvira-plan .primary{margin-top:auto;font-size:15px}
+#ouvira-plan .secondary{background:var(--chip);color:var(--brand);min-height:44px;font-size:13px}
+#ouvira-plan .iconbtn{display:grid;place-items:center;color:var(--brand);width:44px;flex:none}
+#ouvira-plan .choices{display:flex;gap:6px}
+#ouvira-plan .choices button{flex:1;text-align:center;font-weight:700;min-width:0;border-radius:15px;background:var(--area);border:1px solid var(--rule);font-variant-numeric:tabular-nums}
+#ouvira-plan .choices button[aria-pressed=true]{color:#e4dcff;background:#352953;border-color:var(--brand);font-weight:800}
+#ouvira-plan .choices button[aria-pressed=true]::before{content:"✓ ";color:var(--brand)}
+#ouvira-plan .group{display:grid;gap:7px}
+#ouvira-plan .tick{display:flex;align-items:center;gap:9px;color:var(--sub);min-height:37px;font-size:13px}
+#ouvira-plan input[type=checkbox]{accent-color:var(--brand);width:18px;height:18px;margin:0}
+#ouvira-plan .lockwall{position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 30% 10%,#745999 0,transparent 58%),radial-gradient(ellipse at 90% 95%,#483999 0,transparent 59%),#16142c}
+#ouvira-plan .locked{padding-top:14px;text-align:center;align-items:center;gap:15px}
+#ouvira-plan .hour{font-size:62px;letter-spacing:-3px;font-weight:600;line-height:1.15}
+#ouvira-plan .notice{background:#211e32;padding:15px;border-radius:21px;text-align:left;width:100%;margin-top:14px;display:grid;gap:14px;box-shadow:0 8px 24px #08051133}
+#ouvira-plan .notice .logo{width:19px;height:19px}
+#ouvira-plan .meter{height:6px;border-radius:8px;background:#403c56;overflow:hidden}
+#ouvira-plan .meter i{height:100%;display:block;background:var(--brand);width:35%;border-radius:8px}
+#ouvira-plan .rate{font-variant-numeric:tabular-nums}
+#ouvira-plan .success{color:#97dfc8}
+#ouvira-plan .notice button{color:var(--brand);font-weight:750;font-size:13px;padding:0 8px}
+#ouvira-plan .notice .secondary{background:#3c3453;color:#eee6ff}
+#ouvira-plan .lockCaption{color:#e6defd;font-size:13px;padding:8px}
+#ouvira-plan .libraryMsg{display:flex;align-items:center;gap:8px;color:#aae4ce;padding:12px 14px;background:#1a302e;border-radius:16px;font-size:13px;font-weight:650}
+#ouvira-plan .guide{display:flex;flex-direction:column;gap:14px}
+#ouvira-plan .guidehead{padding-bottom:12px;border-bottom:1px solid var(--line)}
+#ouvira-plan .guide h1{font-size:18px;letter-spacing:-.5px;font-weight:800}
+#ouvira-plan .steps{display:grid;gap:6px}
+#ouvira-plan .steps button{display:flex;align-items:center;gap:12px;padding:8px 0;text-align:left;width:100%;color:var(--sub)}
+#ouvira-plan .num{width:30px;height:30px;border-radius:100%;border:1px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:700;flex:none}
+#ouvira-plan .steps b{font-size:15px;font-weight:650}
+#ouvira-plan .steps small{margin-top:2px}
+#ouvira-plan .steps [aria-current=step]{color:var(--focus)}
+#ouvira-plan .steps [aria-current=step] b{font-weight:800}
+#ouvira-plan .steps [aria-current=step] .num{background:var(--focus);border:0;color:light-dark(#fff,#21163e)}
+#ouvira-plan .demoActions{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;border-top:1px solid var(--line);padding-top:9px}
+#ouvira-plan .demoActions button{font-weight:700;font-size:13px;color:var(--focus);display:flex;align-items:center;gap:6px}
+#ouvira-plan .demoActions .ico{width:16px;height:16px}
+#ouvira-plan .quiet{color:var(--sub);font-size:12px}
+#ouvira-plan .phone .bottom{margin-top:auto;padding-top:6px}
+@container (max-width:580px){
+ #ouvira-plan .board{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:0}
+ #ouvira-plan .phone{width:100%;max-width:400px;align-self:center;padding:16px;min-height:480px}
+ #ouvira-plan .guide{display:contents}
+ #ouvira-plan .guidehead{order:-2;border:0;padding:0}
+ #ouvira-plan .steps{order:-1;grid-template-columns:repeat(4,1fr);gap:2px}
+ #ouvira-plan .steps button{display:grid;justify-items:center;text-align:center;gap:4px;padding:0}
+ #ouvira-plan .steps b{font-size:12px}
+ #ouvira-plan .steps small{display:none}
+ #ouvira-plan .num{height:25px;width:25px;font-size:12px}
+ #ouvira-plan .demoActions{padding-top:0;border:0}
+ #ouvira-plan .guide h1{font-size:15px}
+}
+@container (max-width:330px){
+ #ouvira-plan .phone{padding:13px}
+ #ouvira-plan .cover{width:42px;height:42px}
+ #ouvira-plan .row{gap:7px}
+ #ouvira-plan .secondary{padding:5px 10px}
+ #ouvira-plan .choices button[aria-pressed=true]::before{content:""}
+ #ouvira-plan .feature .cover{width:53px;height:53px}
+ #ouvira-plan .field input{width:80px}
+}
+</style>
+</head>
+<body>
+<main id="ouvira-plan" aria-label="Simulação local dos downloads do Ouvira">
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+<defs>
+ <symbol id="ou-logo" viewBox="0 0 48 48"><path fill-rule="evenodd" d="M4 23C5 11 13 4 24 4c9 0 16 5 19 13-5-1-9 .4-13.5 4.8L24 27c-3.3 3-6 4-10.5 3.5C9 30 6 27 4 23Zm40 2C43 37 35 44 24 44c-9 0-16-5-19-13 5 4 13 6 20.4-1.2l6-5.7C36 20 41 20 44 25ZM12.9,19.6a4.4,4.4 0,1 0,8.8 0a4.4,4.4 0,1 0,-8.8 0"/></symbol>
+ <symbol id="ou-lens" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.4"/><path d="m16 16 5 5"/></symbol>
+ <symbol id="ou-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+ <symbol id="ou-arrow" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+ <symbol id="ou-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+ <symbol id="ou-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+ <symbol id="ou-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+ <symbol id="ou-reset" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 3 8M3 4v7h7"/></symbol>
+ <linearGradient id="ou-sky" x2="0" y2="1"><stop stop-color="#61459d"/><stop offset=".56" stop-color="#e290a5"/><stop offset="1" stop-color="#ffca78"/></linearGradient>
+ <linearGradient id="ou-sea" x2=".3" y2="1"><stop stop-color="#5c4f8d"/><stop offset="1" stop-color="#13183b"/></linearGradient>
+ <symbol id="ou-art" viewBox="0 0 80 80">
+  <path fill="url(#ou-sky)" d="M0 0h80v80H0z"/><circle cx="50" cy="31" r="14" fill="#ffdea2"/>
+  <path fill="#624787" d="M0 17 13 32 19 30 36 41 80 44V65H0Z"/><path fill="#875590" d="m80 24-22 16-9-2-16 7h47z"/>
+  <path fill="url(#ou-sea)" d="M0 42h80v38H0Z"/><path stroke="#f4b9af" stroke-width="1.3" d="M32 44h36m-27 3h15m-12 2h19m-23 3h13m-15 4h21m-14 3h8m-6 4h9m-14 5h15m-5 7h-6"/>
+  <path d="m0 30 19 13 7 2 7 6-21 5L0 66zm80 20-12 9-4 10-15 11h31z" fill="#151634"/>
+ </symbol>
+</defs>
+</svg>
+<div class="board">
+<section class="phone" aria-label="Telas propostas para o aplicativo">
+ <section class="page" data-page="0" aria-label="Busca online">
+  <div class="row space"><div class="brand"><svg class="logo" aria-hidden="true"><use href="#ou-logo"/></svg>Ouvira</div><span class="stamp">Busca</span></div>
+  <div class="tabs row"><button id="goLibrary" aria-pressed="false">Biblioteca</button><button aria-pressed="true" id="goOnline">Online</button></div>
+  <div class="row field"><svg class="ico" aria-hidden="true"><use href="#ou-lens"/></svg><input aria-label="Pesquisar no catálogo fictício" id="term" spellcheck="false" autocomplete="off" value="Lina Mar" placeholder="Música ou artista"></div>
+  <div class="row space"><label class="muted" for="service">Serviço</label><select id="service"><option>YouTube Music</option><option>YouTube</option><option>Spotify</option></select></div>
+  <div class="results" id="matches" aria-live="polite"></div>
+  <p class="bottom muted" id="searchHelp">Resultados fictícios para testar o fluxo.</p>
+ </section>
+ <section class="page" data-page="1" aria-label="Confirmar o download" hidden>
+  <div class="row"><button class="iconbtn" data-to="0" aria-label="Voltar à busca"><svg class="ico" aria-hidden="true"><use href="#ou-arrow"/></svg></button><h2>Baixar música</h2></div>
+  <div class="row feature" id="selected"></div>
+  <div class="group"><span class="subhead">Formato</span><div role="group" aria-label="Formato" class="choices" id="formats"><button data-f="Original">Original</button><button data-f="MP3">MP3</button></div></div>
+  <div class="group" id="ratesBox"><span class="subhead">Qualidade em kbps</span><div role="group" aria-label="Qualidade em kbps" class="choices" id="rates"><button>128</button><button>192</button><button>256</button><button>320</button></div></div>
+  <div id="originalInfo" hidden class="muted">M4A · Arquivo original da simulação, sem conversão.</div>
+  <div class="row space"><label class="caption" for="folder"><svg class="ico" aria-hidden="true"><use href="#ou-folder"/></svg>Destino</label><select id="folder"><option>Músicas/Ouvira</option><option>Músicas/Rock</option><option>Download/Músicas</option></select></div>
+  <label class="tick"><input id="saveSetting" type="checkbox">Usar como padrão</label>
+  <button class="primary" id="download"><svg class="ico" aria-hidden="true"><use href="#ou-down"/></svg><span id="size">Baixar</span></button>
+ </section>
+ <section class="page locked" data-page="2" aria-label="Notificação com a tela bloqueada" hidden>
+  <div class="lockwall"></div><svg class="ico" aria-label="Tela bloqueada"><use href="#ou-lock"/></svg><div class="hour">21:54</div>
+  <div class="notice">
+   <div class="row space"><div class="row"><svg class="logo" aria-hidden="true"><use href="#ou-logo"/></svg><b>Ouvira</b></div><span class="stamp">Downloads</span></div>
+   <div class="row" id="working"></div>
+   <div class="group"><div class="row space"><span id="status" aria-live="polite"></span><b class="rate" id="pct"></b></div><div class="meter" id="bar" role="progressbar" aria-label="Progresso"><i></i></div></div>
+   <div class="row space" id="actions"><button id="cancel">Cancelar</button><button class="secondary" id="pause">Pausar</button></div>
+   <button id="showDone" class="secondary" hidden>Ver na biblioteca</button>
+  </div>
+  <p class="lockCaption" id="lockNote"></p>
+ </section>
+ <section class="page" data-page="3" aria-label="Biblioteca unificada" hidden>
+  <div class="row space"><div class="brand"><svg class="logo" aria-hidden="true"><use href="#ou-logo"/></svg>Ouvira</div><button class="iconbtn" data-to="0" aria-label="Pesquisar músicas"><svg class="ico" aria-hidden="true"><use href="#ou-lens"/></svg></button></div>
+  <h2>Biblioteca</h2>
+  <div class="tabs row" role="group" aria-label="Origem" id="filter"><button>Todas</button><button>Celular</button><button>Drive</button></div>
+  <div class="libraryMsg" id="complete"><svg class="ico" aria-hidden="true"><use href="#ou-check"/></svg>Download concluído · Ouça offline</div>
+  <div class="results" id="songs"></div>
+  <button class="secondary bottom" data-to="0">Buscar outra música</button>
+ </section>
+</section>
+<aside class="guide">
+ <div class="guidehead"><h1>Simulação do Ouvira</h1><p class="quiet">Faixas fictícias, sem acesso a contas ou áudio real.</p></div>
+ <nav class="steps" aria-label="Etapas da simulação">
+  <button data-step="0"><span class="num">1</span><span><b>Buscar</b><small>Escolha uma gravação disponível no catálogo de exemplo.</small></span></button>
+  <button data-step="1"><span class="num">2</span><span><b>Configurar</b><small>Compare os tamanhos e escolha o destino da música.</small></span></button>
+  <button data-step="2"><span class="num">3</span><span><b>Baixar</b><small>Teste a pausa e a perda de conexão com a tela bloqueada.</small></span></button>
+  <button data-step="3"><span class="num">4</span><span><b>Biblioteca</b><small>Veja como o arquivo local aparece junto às faixas do Drive.</small></span></button>
+ </nav>
+ <div class="demoActions"><button id="network" hidden>Simular queda de rede</button><button id="reset"><svg class="ico" aria-hidden="true"><use href="#ou-reset"/></svg>Reiniciar simulação</button></div>
+</aside>
+</div>
+</main>
+<script>
+(()=>{
+ const root=document.getElementById('ouvira-plan');
+ const one=q=>root.querySelector(q), all=q=>[...root.querySelectorAll(q)];
+ const $=id=>one('#'+id);
+ const list=[
+  {title:'Mar de vidro',artist:'Lina Mar',duration:'4:00',length:240,tone:0},
+  {title:'Mar de vidro (ao vivo)',artist:'Lina Mar',duration:'4:42',length:282,tone:165,unavailable:true},
+  {title:'Sinal de sol',artist:'Lina Mar',duration:'3:20',length:200,tone:260}
+ ];
+ const drive={title:'Fim de tarde',artist:'Léo Vale',tone:125};
+ const local={title:'Dezembro',artist:'Alva',tone:315};
+ let page=0,track=list[0],format='MP3',rate=192,pref={format,rate},progress=0,paused=false,net=true,filter='Todas',saved=[],timer=null;
+ const art=t=>'<svg class="cover" aria-hidden="true" style="filter:hue-rotate('+t.tone+'deg)"><use href="#ou-art"/></svg>';
+ const tile=(t,sub)=>art(t)+'<div class="grow"><b class="song">'+t.title+'</b><small>'+sub+'</small></div>';
+ const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+ const label=()=>format==='MP3'?'MP3 · '+rate+' kbps':'M4A · Original';
+ const size=()=>((format==='MP3'?rate:176)*track.length/8000).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1});
+ const mark=(group,fn)=>all('#'+group+' button').forEach(b=>b.setAttribute('aria-pressed',String(fn(b))));
+ function search(){
+   const q=norm($('term').value), result=$('matches');
+   result.replaceChildren();
+   list.forEach((t,i)=>{
+    if(!norm(t.title+' '+t.artist).includes(q))return;
+    const row=document.createElement('div');
+    row.className='track row';
+    row.innerHTML=tile(t,t.artist+' · '+t.duration+(t.unavailable?'<br>Download indisponível':''));
+    if(!t.unavailable){
+     const button=document.createElement('button');button.className='secondary';button.textContent='Baixar';
+     button.setAttribute('aria-label','Baixar '+t.title);
+     button.onclick=()=>{track=list[i];format=pref.format;rate=pref.rate;$('saveSetting').checked=false;show(1);$('formats').querySelector('[aria-pressed=true]').focus({preventScroll:true})};
+     row.append(button);
+    }
+    result.append(row);
+   });
+   $('searchHelp').textContent=result.children.length?'Resultados fictícios para testar o fluxo.':'Nenhum resultado. Tente “Lina Mar”.';
+ }
+ function config(){
+   $('selected').innerHTML=tile(track,track.artist+' · '+track.duration+'<br>'+$('service').selectedOptions[0].textContent);
+   mark('formats',b=>b.dataset.f===format);mark('rates',b=>Number(b.textContent)===rate);
+   $('ratesBox').hidden=format!=='MP3';$('originalInfo').hidden=format==='MP3';
+   $('size').textContent='Baixar · aprox. '+size()+' MB';
+ }
+ function library(){
+   mark('filter',b=>b.textContent===filter);
+   const songs=$('songs');
+   songs.replaceChildren();
+   function add(t,info){
+    const d=document.createElement('div');d.className='track row';d.innerHTML=tile(t,info);songs.append(d);
+   }
+   if(filter!=='Drive'){
+    saved.forEach(s=>add(s.track,s.track.artist+' · '+s.label+'<br>'+s.folder+' · Offline'));
+    add(local,'Alva · Celular · Offline');
+   }
+   if(filter!=='Celular')add(drive,'Léo Vale · Drive');
+   $('complete').hidden=!saved.length||filter==='Drive';
+ }
+ function commit(){
+   saved=[{track,label:label(),folder:$('folder').value},...saved.filter(s=>s.track!==track||s.label!==label())];
+ }
+ function status(){
+   const done=progress>=100;
+   const text=done?'Concluído':paused?'Pausado':!net?'Aguardando rede':progress>=96?'Verificando arquivo':'Baixando';
+   if($('status').textContent!==text)$('status').textContent=text;
+   $('pct').textContent=progress+'%';$('bar').setAttribute('aria-valuenow',String(progress));one('#bar i').style.width=progress+'%';
+   $('pause').textContent=paused?'Continuar':'Pausar';$('actions').hidden=done;$('showDone').hidden=!done;
+   $('network').hidden=done||page!==2;$('network').textContent=net?'Simular queda de rede':'Reconectar';
+   $('lockNote').textContent=done?'Arquivo verificado e salvo.':paused?'Aguardando sua confirmação.':!net?'O download continuará quando a rede voltar.':'O download continua com a tela bloqueada.';
+ }
+ function show(p){
+   page=p;clearInterval(timer);timer=null;
+   all('[data-page]').forEach(el=>el.hidden=Number(el.dataset.page)!==p);
+   all('[data-step]').forEach(b=>Number(b.dataset.step)===p?b.setAttribute('aria-current','step'):b.removeAttribute('aria-current'));
+   $('network').hidden=true;
+   if(p===0)search();
+   if(p===1)config();
+   if(p===2){
+     progress=32;net=true;paused=false;
+     $('working').innerHTML=tile(track,track.artist+' · '+label());status();
+     timer=setInterval(()=>{
+       if(paused||!net)return;
+       progress=Math.min(100,progress+2);
+       if(progress===100){clearInterval(timer);timer=null;commit()}
+       status();
+     },400);
+   }
+   if(p===3){filter='Todas';library()}
+ }
+ all('[data-step]').forEach(b=>b.onclick=()=>{
+   const p=Number(b.dataset.step);
+   if(p===3&&progress!==100){commit();progress=100}
+   show(p);
+ });
+ all('[data-to]').forEach(b=>b.onclick=()=>show(Number(b.dataset.to)));
+ $('goLibrary').onclick=()=>show(3);
+ $('goOnline').onclick=()=>$('term').focus();
+ $('term').oninput=search;
+ $('service').onchange=search;
+ all('#formats button').forEach(b=>b.onclick=()=>{format=b.dataset.f;config()});
+ all('#rates button').forEach(b=>b.onclick=()=>{rate=Number(b.textContent);config()});
+ all('#filter button').forEach(b=>b.onclick=()=>{filter=b.textContent;library()});
+ $('download').onclick=()=>{if($('saveSetting').checked)pref={format,rate};show(2);$('pause').focus({preventScroll:true})};
+ $('pause').onclick=()=>{paused=!paused;status()};
+ $('network').onclick=()=>{net=!net;status()};
+ $('cancel').onclick=()=>{progress=0;show(1);$('download').focus({preventScroll:true})};
+ $('showDone').onclick=()=>show(3);
+ $('reset').onclick=()=>{
+  track=list[0];format='MP3';rate=192;pref={format,rate};progress=0;saved=[];$('folder').selectedIndex=0;$('service').selectedIndex=0;
+  $('term').value='Lina Mar';$('saveSetting').checked=false;show(0);
+ };
+ show(0);
+})();
+</script>
+</body>
+</html>

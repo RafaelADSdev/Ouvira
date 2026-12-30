@@ -27,7 +27,8 @@ class LibraryUpgradeTest {
     @Test fun withListening() = exercise(2)
     @Test fun withSessions() = exercise(3)
     @Test fun withTrackEdits() = exercise(4)
-    @Test fun currentWithOfflineQueue() = exercise(5)
+    @Test fun withOfflineQueue() = exercise(5)
+    @Test fun currentWithPersonalDownloads() = exercise(6)
 
     private fun exercise(version: Int) = runBlocking(Dispatchers.IO) {
         val file = "upgrade-fixture-$version.db"
@@ -76,6 +77,7 @@ class LibraryUpgradeTest {
                 assertEquals(Checkpoint(ids=ids,current=2,position=34567,shuffle=true,repeat=2,
                     localOnlyIds=if(offline) listOf("a") else emptyList()), dao.checkpoint())
                 assertEquals(Transfer("b","",123), dao.next())
+                assertTrue(dao.personalQueue().first().isEmpty())
                 assertEquals(if (version >= 2) 42000L else 0L, dao.listening().first().sumOf { it.ms })
                 val sessions = dao.sessions().first()
                 if (version >= 3) assertEquals(ids,sessions.single().queue.ids) else assertTrue(sessions.isEmpty())

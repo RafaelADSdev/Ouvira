@@ -1,9 +1,15 @@
 package app.ouvira
 
+import androidx.compose.material.icons.rounded.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -81,34 +87,36 @@ internal fun GoogleBackupSection(app: Ouvira, profile: ProfileLibrary) {
         }
     }
 
-    Text("Backup no Google Drive", style = MaterialTheme.typography.titleMedium)
-    Text("Guarde a biblioteca e as configurações deste perfil, mesmo como visitante. O backup é manual e separado do login na Conta Ouvira.",
-        style = MaterialTheme.typography.bodyMedium, color = muted)
     val session = connection
-    if (session == null) {
-        Button(onClick = { runAction {
-            val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(BACKUP_SCOPE))).build()
-            val result = Identity.getAuthorizationClient(context).authorize(request).await()
-            checkActive()
-            if (result.hasResolution()) {
-                launcher.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
-                authorizing = true
-            } else connect(result.accessToken)
-        } }, enabled = !busy && !authorizing, modifier = Modifier.fillMaxWidth()) {
-            Text("Conectar Google Drive")
+    AccountCard {
+        CardHeader(I.Backup, "Backup no Google Drive", "Biblioteca e configurações deste perfil, mesmo como visitante") {
+            if (session != null) StatusPill("Conectado", AccountOk)
         }
-    } else {
-        Text(session.email, style = MaterialTheme.typography.bodyMedium)
-        Button(onClick = { includeHistory = false; destination = true }, enabled = !busy,
-            modifier = Modifier.fillMaxWidth()) { Text("Salvar backup") }
-        OutlinedButton(onClick = { runAction {
-            choices = withContext(Dispatchers.IO) { session.drive.list() }
-            if (choices.isEmpty()) notice = "Nenhum backup do Ouvira nesta conta Google."
-        } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Restaurar backup") }
-        TextButton(onClick = { connection = null; notice = null }, enabled = !busy) { Text("Encerrar acesso nesta tela") }
+        if (session == null) {
+            Label("O backup é manual e fica na sua própria conta Google, separado do login na Conta Ouvira.", 14, muted, lines = 4)
+            CardButton("Conectar Google Drive", I.AddToDrive, !busy && !authorizing) { runAction {
+                val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(BACKUP_SCOPE))).build()
+                val result = Identity.getAuthorizationClient(context).authorize(request).await()
+                checkActive()
+                if (result.hasResolution()) {
+                    launcher.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
+                    authorizing = true
+                } else connect(result.accessToken)
+            } }
+        } else {
+            DriveAccountRow(session.email, !busy) { connection = null; notice = null }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CardButton("Salvar", I.CloudUpload, !busy, Modifier.weight(1f)) { includeHistory = false; destination = true }
+                CardButton("Restaurar", I.Restore, !busy, Modifier.weight(1f), outlined = true) { runAction {
+                    choices = withContext(Dispatchers.IO) { session.drive.list() }
+                    if (choices.isEmpty()) notice = "Nenhum backup do Ouvira nesta conta Google."
+                } }
+            }
+            Label("Cada backup cria uma nova cópia privada. As anteriores são mantidas.", 12, muted, lines = 3)
+        }
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
+        notice?.let { CardNote(it) }
     }
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    notice?.let { Text(it, color = muted) }
     if (session == null) return
 
     if (choices.isNotEmpty()) {
@@ -199,6 +207,22 @@ internal fun GoogleBackupSection(app: Ouvira, profile: ProfileLibrary) {
                 }
             }
         }) { Text(if (choice == null) "Salvar" else "Restaurar") } })
+}
+
+@Composable
+private fun DriveAccountRow(email: String, enabled: Boolean, disconnect: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+        .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(38.dp).background(lilac, CircleShape), contentAlignment = Alignment.Center) {
+            Label(email.firstOrNull()?.uppercase() ?: "G", 16, MaterialTheme.colorScheme.onPrimary, FontWeight.ExtraBold)
+        }
+        Column(Modifier.weight(1f)) {
+            Label(email, 14, weight = FontWeight.SemiBold)
+            Label("Conta Google em uso nesta tela", 12, muted)
+        }
+        TextButton(onClick = disconnect, enabled = enabled) { Text("Desconectar") }
+    }
 }
 
 @Composable

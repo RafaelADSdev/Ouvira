@@ -1,6 +1,6 @@
 package app.ouvira
 
-import android.net.Uri
+import androidx.core.net.toUri
 import android.text.format.Formatter
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -31,6 +31,13 @@ internal enum class DownloadFilter(val label:String) {
     val library by vm.library.collectAsStateWithLifecycle()
     val progress by vm.app.progress.collectAsStateWithLifecycle()
     val target=LocalActions.current.target
+    val personalTarget=LocalActions.current.personalTarget
+    val familyRevision by FamilyGate.revision(vm.app).collectAsStateWithLifecycle()
+    val restricted=remember(profile,familyRevision){FamilyGate.isProtected(vm.app,profile)}
+    val personalFlow=remember(vm){vm.dao.personalQueue()}
+    val personal by personalFlow.collectAsStateWithLifecycle(emptyList())
+    var cancelPersonal by remember { mutableStateOf<Pair<String,String>?>(null) }
+    val askNotifications=rememberNotificationAsk()
     var filter by remember { mutableStateOf(DownloadFilter.ALL) }
     var cancelIds by remember { mutableStateOf(emptySet<String>()) }
     val visible=remember(jobs,filter){jobs.filter(filter::matches)}
@@ -50,6 +57,13 @@ internal enum class DownloadFilter(val label:String) {
             if(changed==0 && ids.isNotEmpty())vm.message("Nenhum download alterado. Confira o acesso e a pasta.")
         }
     }
+    fun runPersonal(command:TransferCommand, id:String) {
+        if(FamilyGate.isProtected(vm.app,profile))return
+        vm.task {
+            if(!vm.app.controlPersonal(profile,id,command))
+                vm.message("Nenhum download alterado. Confira o acesso e a pasta.")
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Top("Downloads",vm::back)
         val listState=rememberLazyListState()
@@ -58,35 +72,26 @@ internal enum class DownloadFilter(val label:String) {
         LazyColumn(state=listState,contentPadding=PaddingValues(bottom=28.dp+LocalPlayerInset.current)) {
             item {
                 ItemRow(I.Luggage,"Modo Viagem 2.0","Preparar músicas e manter playlists offline",highlight=true){vm.go("travel")}
-                if(vm.importingAudio) {
-                    val value=vm.directPercent
-                    val state=when {
-                        value<0 -> "Aguardando arquivo…"
-                        value>=100 -> "Verificando o áudio…"
-                        else -> "$value% recebido"
-                    }
-                    Row(Modifier.fillMaxWidth().padding(horizontal=20.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Label("Importando por link",16)
-                            Label(state,14,muted)
-                        }
-                        if(value<100) Action(I.Close,"Cancelar importação"){vm.directJob?.cancel()}
-                    }
-                    DownloadProgress(value)
-                } else if(vm.linkDraft!=null) DirectImport(vm,options)
-                else ItemRow(I.Link,"Importar por link","Arquivo de áudio próprio ou autorizado"){
-                    vm.selectingTarget=false
+                if(vm.linkDraft!=null) PersonalImport(vm,options,restricted,familyRevision,askNotifications)
+                else if(!restricted) ItemRow(I.Link,"Importar por link","Encontrar áudios em uma página ou baixar um arquivo"){
                     vm.linkDraft=""
                 }
-                val folder=Uri.parse(options.target).lastPathSegment?.substringAfter(':').orEmpty()
-                ItemRow(I.FolderOpen,"Pasta de destino",folder.ifBlank {
+                if(!restricted) ItemRow(I.FolderOpen,"Pasta dos novos downloads",
+                    if(options.personalTarget.isBlank())"Escolher no aparelho" else folderName(options.personalTarget),
+                    click=personalTarget)
+                val folder=options.target.toUri().lastPathSegment?.substringAfter(':').orEmpty()
+                ItemRow(I.FolderOpen,"Pasta das cópias do Drive",folder.ifBlank {
                     if(options.target.isBlank())"Escolher no aparelho" else "Pasta selecionada"
                 },click=target)
                 ItemRow(I.Settings,"Ajustes de downloads",if(options.wifi)"Só em rede sem franquia" else "Dados móveis permitidos"){
                     vm.go("downloadSettings")
                 }
                 HorizontalDivider()
-                Label("Fila de downloads",19,weight=FontWeight.Bold,modifier=Modifier.padding(start=20.dp,top=16.dp))
+            }
+            if(!restricted) personalQueue(personal,::runPersonal) { cancelPersonal=it.id to it.title }
+            item {
+                if(!restricted)HorizontalDivider()
+                Label("Cópias offline do Drive",19,weight=FontWeight.Bold,modifier=Modifier.padding(start=20.dp,top=16.dp))
             }
             if(jobs.isEmpty()) item {
                 Label("Nenhum download pendente",14,muted,modifier=Modifier.padding(20.dp))
@@ -149,9 +154,16 @@ internal enum class DownloadFilter(val label:String) {
         text={Text("Os originais e as cópias prontas serão preservados. Para baixar de novo, faça um pedido manual.")},
         dismissButton={TextButton({cancelIds=emptySet()}){Text("Voltar")}},
         confirmButton={TextButton({run(TransferCommand.CANCEL,cancelIds);cancelIds=emptySet()}){Text("Cancelar download")}})
+    cancelPersonal?.let { (id,title) ->
+        AlertDialog(onDismissRequest={cancelPersonal=null},
+            title={Text("Cancelar download?")},
+            text={Text("O pedido de $title e seus arquivos temporários serão removidos. Os demais arquivos serão preservados.")},
+            dismissButton={TextButton({cancelPersonal=null}){Text("Voltar")}},
+            confirmButton={TextButton({runPersonal(TransferCommand.CANCEL,id);cancelPersonal=null}){Text("Cancelar download")}})
+    }
 }
 
-@Composable private fun DownloadProgress(percent:Int) {
+@Composable internal fun DownloadProgress(percent:Int) {
     val modifier=Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=6.dp)
     if(percent in 0..99) LinearProgressIndicator(progress={percent/100f},modifier=modifier)
     else LinearProgressIndicator(modifier)

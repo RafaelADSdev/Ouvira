@@ -80,9 +80,13 @@ internal class LibraryIndex(rows:List<Song>) {
         val groups=rows.groupBy { song ->
             when {
                 song.cloud -> song.cloudKey()
-                song.offline && (downloads.isNotEmpty() || aliases.isNotEmpty()) -> {
+                song.offline -> {
                     val key=localKey(song)
-                    downloads[key] ?: Recording("row",if(key.startsWith("media:")) key else song.id)
+                    downloads[key] ?: when {
+                        key.startsWith("media:") -> Recording("row",key)
+                        key.startsWith("content:") && "/document/" in key -> Recording("local-document",key)
+                        else -> Recording("row",song.id)
+                    }
                 }
                 else -> Recording("row",song.id)
             }
