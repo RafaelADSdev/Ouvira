@@ -27,7 +27,7 @@ class AccessScreenTest {
 
     @Test fun createGroupAddMemberShareAndCheck() {
         open()
-        compose.onNodeWithText("O perfil ativo ainda não participa de nenhum grupo.").assertExists()
+        compose.onNodeWithText("Nenhum grupo por enquanto").assertExists()
         tap("Criar grupo")
         compose.onNode(hasSetTextAction()).performTextInput("Família")
         tap("Criar grupo")

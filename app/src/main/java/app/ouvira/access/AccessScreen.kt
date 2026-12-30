@@ -1,8 +1,11 @@
 package app.ouvira.access
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
@@ -11,9 +14,16 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role as SemanticRole
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -161,27 +171,131 @@ private fun deadline(days: Int) = if (days == 0) null else System.currentTimeMil
         if (ask) Ask("Recomeçar?", "Grupos, regras e bloqueios serão refeitos do zero. As músicas não mudam.", "Recomeçar", { ask = false }, startOver)
         return@Scroll
     }
-    Heading("Perfis neste aparelho")
-    ui.profiles.names.forEach { (id, name) ->
-        val blocked = state.blocks.count { it.group == null && it.profile == id }
-        val note = listOfNotNull(if (id == ui.me) "Perfil ativo" else null, if (blocked > 0) "$blocked bloqueio(s) de origem" else null).joinToString(" · ")
-        if (ui.me == PRINCIPAL && id != PRINCIPAL) ItemRow(I.Person, name, note.ifEmpty { "Escolher origens bloqueadas" }, id == ui.me) { ui.go("sources/$id") }
-        else Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 13.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Icon(I.Person, null, tint = if (id == ui.me) lilac else muted)
-            Column { Label(name, 16, weight = FontWeight.SemiBold); if (note.isNotEmpty()) Label(note, 13, muted) }
+    val otherProfiles = ui.profiles.names.filterKeys { it != ui.me }
+    val groups = state.groups.filter { ui.sees(it.id) }
+    val originsBlocked = state.blocks.filter { it.group == null }.groupingBy { it.profile }.eachCount()
+
+    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(26.dp)) {
+            ActiveProfile(ui.profiles.name(ui.me), blockedOriginsLabel(originsBlocked[ui.me] ?: 0))
+
+            if (otherProfiles.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AccessHomeHeading("Outros perfis neste aparelho")
+                    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Column {
+                            otherProfiles.entries.forEachIndexed { index, (id, name) ->
+                                if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
+                                val click: (() -> Unit)? = if (ui.me == PRINCIPAL) { { ui.go("sources/$id") } } else null
+                                val note = blockedOriginsLabel(originsBlocked[id] ?: 0)
+                                    .ifEmpty { if (click != null) "Escolher origens bloqueadas" else "" }
+                                AccessHomeRow(I.Person, name, note, click)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AccessHomeHeading("Grupos locais")
+                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    if (groups.isEmpty()) {
+                        Column(Modifier.fillMaxWidth().padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            AccessIcon(I.Groups)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Label("Nenhum grupo por enquanto", 17, weight = FontWeight.Bold, lines = 3)
+                                Label("Compartilhe músicas com outros perfis deste aparelho.", 14, muted, lines = 5)
+                            }
+                        }
+                    } else {
+                        Column {
+                            groups.forEachIndexed { index, group ->
+                                if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
+                                val role = state.membership(ui.me, group.id, ui.now)?.role?.label ?: "Gerencia pelo grupo superior"
+                                val parent = group.parent?.let { id -> state.groups.firstOrNull { it.id == id }?.name }
+                                val summary = listOfNotNull(role, parent?.let { "em $it" }).joinToString(" · ")
+                                AccessHomeRow(I.Groups, group.name, summary) { ui.go("group/${group.id}") }
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val shape = RoundedCornerShape(16.dp)
+                    Button({ ui.go("newGroup") }, Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = shape) {
+                        Icon(I.GroupAdd, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Label("Criar grupo", 15, MaterialTheme.colorScheme.onPrimary, FontWeight.Bold, lines = 3)
+                    }
+                    TextButton({ ui.go("join") }, Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = shape) {
+                        Icon(I.VpnKey, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Label("Usar convite", 15, lilac, FontWeight.Bold, lines = 3)
+                    }
+                }
+            }
         }
     }
-    Heading("Grupos")
-    val mine = state.groups.filter { ui.sees(it.id) }
-    if (mine.isEmpty()) Note("O perfil ativo ainda não participa de nenhum grupo.")
-    mine.forEach { group ->
-        val role = state.membership(ui.me, group.id, ui.now)?.role?.label ?: "Gerencia pelo grupo superior"
-        val parent = group.parent?.let { id -> state.groups.firstOrNull { it.id == id }?.name }
-        ItemRow(I.Groups, group.name, listOfNotNull(role, parent?.let { "em $it" }).joinToString(" · ")) { ui.go("group/${group.id}") }
+}
+
+private fun blockedOriginsLabel(count: Int) = when (count) {
+    0 -> ""
+    1 -> "1 bloqueio de origem"
+    else -> "$count bloqueios de origem"
+}
+
+@Composable private fun AccessHomeHeading(title: String) {
+    Label(title, 18, weight = FontWeight.ExtraBold, modifier = Modifier.semantics { heading() }, lines = 3)
+}
+
+@Composable private fun ActiveProfile(name: String, blocks: String) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp),
+        color = lerp(colors.surfaceContainer, colors.primary, .12f)) {
+        Box {
+            Canvas(Modifier.matchParentSize()) {
+                val center = Offset(size.width - 12.dp.toPx(), 8.dp.toPx())
+                for (radius in 34..106 step 12) {
+                    drawCircle(colors.primary.copy(alpha = .12f), radius.dp.toPx(), center,
+                        style = Stroke(width = 1.dp.toPx()))
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                AccessIcon(I.Person, 56)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Label("Perfil ativo", 13, lilac, FontWeight.Bold, lines = 2)
+                    Label(name, 26, weight = FontWeight.ExtraBold, lines = 3)
+                    if (blocks.isNotEmpty()) Label(blocks, 13, muted, lines = 3)
+                }
+            }
+        }
     }
-    ItemRow(I.GroupAdd, "Criar grupo", highlight = true) { ui.go("newGroup") }
-    ItemRow(I.VpnKey, "Usar convite", "Entrar em um grupo com o perfil ativo") { ui.go("join") }
-    Note("Os grupos ficam salvos neste aparelho e reúnem os perfis daqui.")
+}
+
+@Composable private fun AccessIcon(icon: ImageVector, size: Int = 40) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.size(size.dp), shape = RoundedCornerShape(14.dp),
+        color = lerp(colors.surfaceContainerHigh, colors.primary, .16f)) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(if (size == 56) 29.dp else 21.dp), tint = colors.primary)
+        }
+    }
+}
+
+@Composable private fun AccessHomeRow(icon: ImageVector, title: String, summary: String, click: (() -> Unit)?) {
+    val action = if (click != null) Modifier.clickable(role = SemanticRole.Button, onClick = click) else Modifier
+    Row(Modifier.fillMaxWidth().then(action).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        AccessIcon(icon)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Label(title, 16, weight = FontWeight.Bold, lines = 3)
+            if (summary.isNotEmpty()) Label(summary, 13, muted, lines = 4)
+        }
+        if (click != null) Icon(I.ChevronRight, null, Modifier.size(20.dp), tint = muted)
+    }
 }
 
 @Composable private fun NewGroup(ui: AccessUi, parent: String?, done: () -> Unit) = Scroll {
