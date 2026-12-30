@@ -36,7 +36,9 @@ internal data class StorageSource(
     val provider: String,
     val status: String,
     val count: Int,
-    val canRefresh: Boolean
+    val canRefresh: Boolean,
+    val needsAttention: Boolean = false,
+    val driveOffline: Boolean = false
 )
 
 internal data class StorageSnapshot(
@@ -108,7 +110,7 @@ private fun Ouvira.inspectDestination(value: String, grants: List<UriPermission>
 @Suppress("DEPRECATION")
 private fun Ouvira.providerLabel(uri: Uri): String {
     val authority = uri.authority.orEmpty()
-    if (authority in localAuthorities) return "Armazenamento do aparelho"
+    if (authority in localAuthorities) return "Aparelho"
     if (authority == DRIVE_DOCUMENTS) return "Google Drive pelo seletor"
     if (authority.isEmpty()) return "Seletor do Android"
     val provider = packageManager.resolveContentProvider(authority, 0)
@@ -148,12 +150,13 @@ private fun Ouvira.storageSources(
                     !connected -> "Sem internet"
                     else -> "Conta vinculada · acesso verificado ao abrir a pasta"
                 }
-                listOf(StorageSource(source.id, source, "Google Drive direto", status, tracks.size, false))
+                listOf(StorageSource(source.id, source, "Google Drive", status, tracks.size, false,
+                    needsAttention = !accountMatches || !connected, driveOffline = !connected))
             }
             source.id == deviceMusic.id -> {
                 val granted = canReadAudio()
-                val status = if (granted) "Detecção automática ativa" else "Permita o acesso ao áudio em Pastas e contas"
-                listOf(StorageSource(source.id, source, "Músicas do celular", status, tracks.size, granted))
+                val status = if (granted) "Detecção automática ativa" else "Acesso ao áudio necessário"
+                listOf(StorageSource(source.id, source, "Celular", status, tracks.size, granted, needsAttention = !granted))
             }
             source.id == "manual" -> tracks.groupBy { it.storageUri().authority }.map { (authority, rows) ->
                 val granted = rows.count { grants.allows(it.storageUri()) }
@@ -162,18 +165,21 @@ private fun Ouvira.storageSources(
                     granted < rows.size -> "$granted de ${rows.size} arquivos com permissão salva"
                     else -> "Permissões salvas · disponibilidade depende do provedor"
                 }
-                StorageSource("manual:$authority", source, providerLabel(rows.first().storageUri()), status, rows.size, false)
+                StorageSource("manual:$authority", source, providerLabel(rows.first().storageUri()), status, rows.size, false,
+                    needsAttention = granted < rows.size)
             }
             else -> {
                 val uri = Uri.parse(source.id)
                 val granted = grants.allows(uri)
+                val unavailable = granted && uri.authority == DEVICE_DOCUMENTS && !canReadDeviceFolder(uri)
                 val status = when {
                     !granted -> "Selecione novamente a pasta"
                     uri.authority != DEVICE_DOCUMENTS -> "Permissão salva · disponibilidade depende do provedor"
-                    canReadDeviceFolder(uri) -> "Pasta acessível neste aparelho"
-                    else -> "Pasta indisponível neste aparelho"
+                    unavailable -> "Pasta indisponível neste aparelho"
+                    else -> "Pasta acessível neste aparelho"
                 }
-                listOf(StorageSource(source.id, source, providerLabel(uri), status, tracks.size, granted))
+                listOf(StorageSource(source.id, source, providerLabel(uri), status, tracks.size, granted,
+                    needsAttention = !granted || unavailable))
             }
         }
     }

@@ -4,14 +4,25 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -53,8 +64,6 @@ fun StorageScreen(vm: LibraryModel, onBack: () -> Unit) {
     val scan by profile.files.status.collectAsStateWithLifecycle()
     val queue = vm.queue
     val current = vm.index
-    val tv = isTelevision()
-    val initialFocus = remember { FocusRequester() }
     var refresh by remember { mutableIntStateOf(0) }
     var reserve by remember(profile) { mutableLongStateOf(preferences.reserve()) }
     var selection by rememberSaveable(profile.id) { mutableStateOf(StorageSelection.BOTH) }
@@ -118,76 +127,60 @@ fun StorageScreen(vm: LibraryModel, onBack: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Top("Armazenamento híbrido", onBack)
-        BoxWithConstraints(
-            Modifier.fillMaxWidth().weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = if (tv) 28.dp else 20.dp)
-                .padding(bottom = LocalPlayerInset.current + 20.dp)
-        ) {
-            val wide = maxWidth >= 620.dp
-            val sourceContent: @Composable () -> Unit = {
-                StorageSourcesSection(
-                    sources = snapshot?.sources.orEmpty(),
-                    linkedDrive = settings.driveAccount.isNotBlank(),
-                    scanning = scan,
-                    folderFocus = if (tv) Modifier.focusRequester(initialFocus) else Modifier,
-                    onFolder = actions.tree,
-                    onFiles = actions.docs,
-                    onConnectDrive = actions.connect,
-                    onBrowseDrive = { vm.browse() },
-                    onRefresh = { source -> vm.task {
-                        if (app.profiles.active === profile) {
-                            try {
-                                profile.files.sync(source)
-                                vm.message("Pasta atualizada.")
-                            } finally {
-                                refresh++
-                            }
-                        }
-                    } }
-                )
-            }
-            val copyContent: @Composable () -> Unit = {
-                StorageOfflineSection(
-                    snapshot = snapshot,
-                    failed = failed,
-                    loading = loading || confirming,
-                    selection = selection,
-                    reserve = reserve,
-                    onSelection = { selection = it },
-                    onReserve = { bytes ->
-                        preferences.reserve(bytes)
-                        reserve = bytes
-                    },
-                    onChooseDestination = ::chooseDestination,
-                    onRefresh = { refresh++ },
-                    onReview = {
-                        snapshot?.let { data ->
-                            val estimate = data.estimate(selection, reserve)
-                            val songs = estimate.selected.mapNotNull { data.songs[it.id] }
-                            if (songs.isNotEmpty() && songs.size == estimate.selected.size) {
-                                review = CopyReview(selection, estimate, data.destination.uri, data.destination.label, songs)
-                            }
+    StorageLayout(
+        onBack = onBack,
+        sources = { folderFocus ->
+            StorageSourcesSection(
+                sources = snapshot?.sources.orEmpty(),
+                loading = loading && snapshot == null,
+                failed = failed,
+                onRetry = { refresh++ },
+                linkedDrive = settings.driveAccount.isNotBlank(),
+                scanning = scan,
+                modifier = folderFocus,
+                onFolder = actions.tree,
+                onFiles = actions.docs,
+                onMusicAccess = actions.music,
+                onConnectDrive = actions.connect,
+                onBrowseDrive = { vm.browse() },
+                onRefresh = { source -> vm.task {
+                    if (app.profiles.active === profile) {
+                        try {
+                            profile.files.sync(source)
+                            vm.message("Pasta atualizada.")
+                        } finally {
+                            refresh++
                         }
                     }
-                )
-            }
-            if (wide) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    Column(Modifier.weight(1f)) { sourceContent() }
-                    Column(Modifier.weight(1f)) { copyContent() }
+                } }
+            )
+        },
+        offline = {
+            StorageOfflineSection(
+                snapshot = snapshot,
+                failed = failed,
+                loading = loading || confirming,
+                selection = selection,
+                reserve = reserve,
+                onSelection = { selection = it },
+                onReserve = { bytes ->
+                    preferences.reserve(bytes)
+                    reserve = bytes
+                },
+                onChooseDestination = ::chooseDestination,
+                onRefresh = { refresh++ },
+                onReview = {
+                    snapshot?.let { data ->
+                        val estimate = data.estimate(selection, reserve)
+                        val songs = estimate.selected.mapNotNull { data.songs[it.id] }
+                        if (songs.isNotEmpty() && songs.size == estimate.selected.size) {
+                            review = CopyReview(selection, estimate, data.destination.uri, data.destination.label, songs)
+                        }
+                    }
                 }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                    sourceContent()
-                    copyContent()
-                }
-            }
+            )
         }
-    }
-    LaunchedEffect(tv) { if (tv) initialFocus.requestFocus() }
+    )
     review?.let { plan ->
         StorageReviewDialog(
             destination = plan.destinationLabel,
@@ -197,5 +190,67 @@ fun StorageScreen(vm: LibraryModel, onBack: () -> Unit) {
             onDismiss = { if (!confirming) review = null },
             onConfirm = { confirm(plan) }
         )
+    }
+}
+
+@Composable
+internal fun StorageLayout(
+    onBack: () -> Unit,
+    sources: @Composable (Modifier) -> Unit,
+    offline: @Composable () -> Unit
+) {
+    val tv = isTelevision()
+    val initialFocus = remember { FocusRequester() }
+    var showOffline by rememberSaveable { mutableStateOf(false) }
+    val sourceScroll = rememberScrollState()
+    val offlineScroll = rememberScrollState()
+    val tabState = rememberSaveableStateHolder()
+    Column(Modifier.fillMaxSize().padding(bottom = LocalPlayerInset.current)) {
+        Top("Armazenamento", onBack)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (tv) 28.dp else 16.dp)) {
+            val wide = maxWidth >= 620.dp
+            val folderFocus = if (tv) Modifier.focusRequester(initialFocus) else Modifier
+            val pane = Modifier.fillMaxHeight()
+            if (wide) {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    Column(pane.weight(1f).verticalScroll(sourceScroll)) {
+                        tabState.SaveableStateProvider("sources") { sources(folderFocus) }
+                    }
+                    Column(pane.weight(1f).verticalScroll(offlineScroll)) {
+                        tabState.SaveableStateProvider("offline") { offline() }
+                    }
+                }
+            } else {
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).selectableGroup()
+                        .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(18.dp))
+                        .padding(4.dp)) {
+                        listOf("Fontes", "Ouvir offline").forEachIndexed { index, title ->
+                            val selected = showOffline == (index == 1)
+                            Row(
+                                Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                                    .then(if (selected) Modifier.background(lilac) else Modifier)
+                                    .selectable(selected, role = Role.Tab, onClick = { showOffline = index == 1 })
+                                    .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                            ) {
+                                val color = if (selected) MaterialTheme.colorScheme.onPrimary else muted
+                                Icon(if (index == 0) I.Folder else I.OfflinePin, null, Modifier.size(19.dp), color)
+                                Label(title, 14, color, FontWeight.Bold, lines = 3)
+                            }
+                        }
+                    }
+                    if (showOffline) Column(pane.verticalScroll(offlineScroll)) {
+                        tabState.SaveableStateProvider("offline") { offline() }
+                    } else Column(pane.verticalScroll(sourceScroll)) {
+                        tabState.SaveableStateProvider("sources") { sources(folderFocus) }
+                    }
+                }
+            }
+            LaunchedEffect(tv, wide) {
+                if (tv && (wide || !showOffline)) initialFocus.requestFocus()
+            }
+        }
     }
 }
