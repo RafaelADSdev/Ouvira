@@ -75,6 +75,11 @@ class UiTest {
             compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
         awaitText("Só editadas")
+        val search = compose.onNodeWithContentDescription("Buscar música, artista ou álbum")
+        search.performTextInput("sem resultado")
+        awaitText("Nenhuma faixa encontrada.")
+        compose.onNodeWithContentDescription("Limpar busca").performClick()
+        awaitText("Chuva")
         compose.onNodeWithText("Chuva").performScrollTo().performClick()
         awaitText("Salvar alterações")
         compose.onNodeWithText("Título").performTextReplacement("Chuva azul")
@@ -518,7 +523,7 @@ class UiTest {
     @Test fun metadataOpensWithoutAutomaticLookup() {
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Gerenciar biblioteca").performScrollTo().performClick()
-        compose.onNodeWithText("Dados e capas").performScrollTo().performClick()
+        compose.onNodeWithText("Sugerir dados e capas").performScrollTo().performClick()
         compose.onNodeWithText("Buscar música, artista ou álbum").assertIsDisplayed()
     }
 
