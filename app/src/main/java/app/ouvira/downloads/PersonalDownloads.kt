@@ -38,7 +38,7 @@ data class PersonalDownload(
     val local: String = ""
 )
 
-internal enum class PersonalStep { NEXT, EMPTY, RETRY }
+internal enum class PersonalStep { NEXT, EMPTY, RETRY_SOON, RETRY }
 
 /** Video qualities share the format column with MP3 rates, as negative heights. */
 internal val VIDEO_FORMATS = listOf(-360, -480, -720, -1080)
@@ -286,6 +286,9 @@ internal suspend fun Ouvira.processNextPersonal(
     profileId: String,
     transport: PersonalTransport = PersonalTransport(this::fetchPersonalAudio),
     videos: VideoTransport = VideoTransport(this::fetchYouTube),
+    networkAllowed: (Boolean) -> Boolean = { wifiOnly ->
+        try { checkDownloadNetwork(wifiOnly); true } catch (_: IOException) { false }
+    },
     notify: suspend (PersonalDownload) -> Unit
 ): PersonalStep = profiles.work.withLock {
     withContext(Dispatchers.IO) {
@@ -360,23 +363,37 @@ internal suspend fun Ouvira.processNextPersonal(
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            val retry = phase == "running" && e is IOException && e !is PersonalSourceException &&
-                e !is DownloadSpaceException && request.attempts < 4
+            val transient = phase == "running" && e is IOException && e !is PersonalSourceException &&
+                e !is DownloadSpaceException && e !is VideoLimitException
+            val offline = transient && !networkAllowed(readOptionsFor(profileId).wifi)
+            val retry = transient && (offline || request.attempts < 4)
             val message = when {
                 e is PersonalSourceException -> e.message ?: "Confira o link."
                 e is DownloadSpaceException -> "Espaço insuficiente. Libere espaço e tente de novo."
                 e is SecurityException -> "Confira o perfil e autorize novamente a pasta."
                 e is VideoLimitException -> e.message.orEmpty()
-                retry -> "Aguardando a conexão para tentar novamente."
+                offline -> "Aguardando uma rede permitida."
+                retry -> "Nova tentativa automática em breve."
                 phase == "converting" -> "Não foi possível converter. Tente o formato original."
                 phase == "checking" -> "Confira o espaço e a permissão para gravar na pasta escolhida."
                 else -> "Confira o link e a conexão."
             }
             val row = owner.updatePersonal(request) {
-                it.copy(state = if (retry) "waiting" else "failed", error = message, attempts = it.attempts + 1)
+                it.copy(state = if (retry) "waiting" else "failed", error = message,
+                    attempts = if (offline) it.attempts else it.attempts + 1)
             }
             if (row != null) {
-                if (retry) result = PersonalStep.RETRY else workspaceFor(request).deleteRecursively()
+                if (retry) {
+                    // Give the other tracks their turn before backing off the entire queue.
+                    val next = dao.nextPersonal()
+                    result = when {
+                        next == null -> PersonalStep.EMPTY
+                        offline -> PersonalStep.RETRY
+                        next.attempts < row.attempts -> PersonalStep.NEXT
+                        row.attempts == 1 -> PersonalStep.RETRY_SOON
+                        else -> PersonalStep.RETRY
+                    }
+                } else workspaceFor(request).deleteRecursively()
                 notify(row)
             }
         }

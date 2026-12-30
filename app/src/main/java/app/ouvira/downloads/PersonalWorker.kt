@@ -73,6 +73,7 @@ internal suspend fun drainPersonal(current: () -> Boolean, next: suspend () -> P
         when (step) {
             PersonalStep.NEXT -> Unit
             PersonalStep.EMPTY -> break
+            PersonalStep.RETRY_SOON -> delay(1_500)
             PersonalStep.RETRY -> return ListenableWorker.Result.retry()
         }
     }

@@ -342,6 +342,43 @@ class PersonalPublicationTest {
         assertEquals(11, (mp3[2].toInt() and 255) ushr 4)
     }
 
+    @Test fun temporaryFailureDoesNotBlockTheNextTrackOrRequireManualResume() = runBlocking(Dispatchers.IO) {
+        mount()
+        val first = request().copy(created = 1)
+        val second = personalRequest(URI("https://files.example.invalid/Next.flac"), tree.toString(), 0).copy(created = 2)
+        app.dao.savePersonal(first)
+        app.dao.savePersonal(second)
+        val calls = mutableListOf<URI>()
+        val transport = PersonalTransport { url, folder, _, _ ->
+            calls.add(url)
+            if (calls.size == 1) throw java.io.IOException("temporary")
+            folder.mkdirs()
+            FetchedAudio(File(folder, "audio.part").apply { writeBytes(bytes) }, "audio/flac", "flac")
+        }
+        val result = drainPersonal({ true }) {
+            app.processNextPersonal(app.profiles.active.id, transport, networkAllowed = { true }) {}
+        }
+        assertEquals(androidx.work.ListenableWorker.Result.success(), result)
+        assertEquals(listOf(URI(first.address), URI(second.address), URI(first.address)), calls)
+        assertTrue(app.dao.personalQueue().first().isEmpty())
+    }
+
+    @Test fun offlineWaitDoesNotUseUpAttemptsAndRepeatedFailuresBackOff() = runBlocking(Dispatchers.IO) {
+        mount()
+        val item = request()
+        app.dao.savePersonal(item)
+        val transport = PersonalTransport { _, _, _, _ -> throw java.io.IOException("temporary") }
+        suspend fun step(online: Boolean) = app.processNextPersonal(
+            app.profiles.active.id, transport, networkAllowed = { online }
+        ) {}
+        assertEquals(PersonalStep.RETRY, step(false))
+        assertEquals(0, app.dao.personalById(item.id)?.attempts)
+        assertEquals(PersonalStep.RETRY_SOON, step(true))
+        assertEquals(PersonalStep.RETRY, step(true))
+        assertEquals(2, app.dao.personalById(item.id)?.attempts)
+        assertEquals("waiting", app.dao.personalById(item.id)?.state)
+    }
+
     @Test fun restartedQueueSkipsPausedAndExpiredLinksAndFinishesBothValidRequests() = runBlocking(Dispatchers.IO) {
         mount()
         val profile = app.profiles.active.id

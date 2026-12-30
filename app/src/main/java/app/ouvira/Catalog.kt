@@ -62,7 +62,7 @@ interface LibraryDao {
     @Query("SELECT * FROM personal_downloads WHERE state='done' AND local!='' AND bitrate>=0 ORDER BY created DESC, id")
     fun downloadedAudio():Flow<List<PersonalDownload>>
     @Query("""SELECT * FROM personal_downloads WHERE state IN ('queued','running','waiting','converting','checking')
-        ORDER BY created, id LIMIT 1""")
+        ORDER BY attempts, created, id LIMIT 1""")
     suspend fun nextPersonal():PersonalDownload?
     @Upsert suspend fun savePersonal(item:PersonalDownload)
     @Query("DELETE FROM personal_downloads WHERE id=:id")

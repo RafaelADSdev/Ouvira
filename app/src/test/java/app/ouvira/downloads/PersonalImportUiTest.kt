@@ -16,6 +16,7 @@ class PersonalImportUiTest {
         assertEquals("Baixando • 40%",personalStatus("running",40,""))
         assertEquals("Baixando",personalStatus("running",-1,""))
         assertEquals("Falhou • Sem espaço",personalStatus("failed",-1,"Sem espaço"))
+        assertEquals("Aguardando uma rede permitida.", personalStatus("waiting", -1, "Aguardando uma rede permitida."))
     }
 
     @Test fun confirmationNamesTheFileAndFormat() {

@@ -56,6 +56,7 @@ internal fun personalCommand(state:String):TransferCommand = when(state) {
 }
 
 internal fun personalStatus(state:String, progress:Int, error:String):String {
+    if (state == "waiting" && error.isNotBlank()) return error
     val label=when(state) {
         "queued" -> "Na fila"
         "running" -> "Baixando"
