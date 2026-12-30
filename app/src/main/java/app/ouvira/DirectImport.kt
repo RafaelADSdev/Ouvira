@@ -40,6 +40,10 @@ internal fun sharedDownloadPage(text:String):URI? {
     return extractionUrl(link)?.takeUnless { audioLink(link)!=null }
 }
 
+internal fun downloadLink(text: String): String? = singleSharedUrl(text)?.let { link ->
+    (sharedAudioLink(link) ?: sharedDownloadPage(link))?.toString() ?: musicPage(link)?.url
+}
+
 internal fun LibraryModel.acceptSharedLink(intent:Intent) {
     if(intent.action!=Intent.ACTION_SEND || intent.type!="text/plain")return
     if(FamilyGate.isProtected(app,app.profiles.active.id)) {
@@ -48,6 +52,11 @@ internal fun LibraryModel.acceptSharedLink(intent:Intent) {
     }
     val text=intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
     musicPage(text)?.let {
+        if (it.publicPlaylistId() != null) {
+            linkDraft = it.url
+            go("downloads")
+            return
+        }
         sharedMusicPage=it
         go("discover")
         return

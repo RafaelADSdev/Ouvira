@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 
 private const val PERSONAL_PROFILE = "profile"
 internal const val OPEN_PERSONAL_DOWNLOADS = "app.ouvira.OPEN_PERSONAL_DOWNLOADS"
+internal const val OPEN_VIDEO_QUEUE = "videoQueue"
 private const val PERSONAL_CHANNEL = "personal"
 private const val PERSONAL_NOTICE = 44
 private const val PERSONAL_ACTION = "app.ouvira.personal."
@@ -53,9 +54,9 @@ internal fun Ouvira.cancelPersonalWork(profileId: String) {
 
 /** The only fields a notification may use. */
 internal data class PersonalNotice(val id: String, val title: String, val state: String,
-    val progress: Int = -1, val error: String = "")
+    val progress: Int = -1, val error: String = "", val video: Boolean = false)
 
-private fun PersonalDownload.notice() = PersonalNotice(id, title, state, progress, error)
+private fun PersonalDownload.notice() = PersonalNotice(id, title, state, progress, error, isVideo)
 
 /** Runs items until the queue is empty, needs a delay or the profile is no longer active. */
 internal suspend fun drainPersonal(current: () -> Boolean, next: suspend () -> PersonalStep): ListenableWorker.Result {
@@ -224,8 +225,8 @@ internal fun Context.personalNotification(profileId: String, item: PersonalNotic
             item?.state == "failed" -> NotificationCompat.CATEGORY_ERROR
             else -> NotificationCompat.CATEGORY_STATUS
         })
-        .setContentIntent(PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java)
-            .setAction(OPEN_PERSONAL_DOWNLOADS),
+        .setContentIntent(PendingIntent.getActivity(this, if (item?.video == true) 4 else 3, Intent(this, MainActivity::class.java)
+            .setAction(OPEN_PERSONAL_DOWNLOADS).putExtra(OPEN_VIDEO_QUEUE, item?.video == true),
             PendingIntent.FLAG_IMMUTABLE))
     if (ongoing) {
         val progress = item?.progress ?: -1

@@ -21,7 +21,7 @@ class MenuSearchTest {
         assertEquals("downloads", entries("importar áudio por link").single().route)
         assertEquals("sources", entries("importar MP3 do celular").single().route)
         assertEquals("imports", entries("importar playlist do Spotify").single().route)
-        assertEquals("downloads", entries("salvar músicas para ouvir sem internet").single().route)
+        assertEquals("travel", entries("salvar músicas para ouvir sem internet").single().route)
     }
 
     @Test fun givesDirectionsToExistingParentScreens() {

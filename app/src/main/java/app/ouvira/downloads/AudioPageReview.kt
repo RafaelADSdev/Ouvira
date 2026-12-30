@@ -21,8 +21,6 @@ internal class ReviewedAudio(val file: OfferedAudio, val access: MusicSearchAcce
 internal class AudioPageReview(val page: URI, val access: MusicSearchAccess) {
     var options by mutableStateOf<List<OfferedAudio>>(emptyList())
         private set
-    var selected by mutableStateOf<ReviewedAudio?>(null)
-        private set
     var error by mutableStateOf<String?>(null)
         private set
     val loading get() = error == null && options.isEmpty()
@@ -30,11 +28,6 @@ internal class AudioPageReview(val page: URI, val access: MusicSearchAccess) {
 
     fun cancel() {
         job?.cancel()
-        selected = null
-    }
-
-    fun select(item: OfferedAudio?) {
-        if (item == null || item in options) selected = item?.let { ReviewedAudio(it, access) }
     }
 
     fun start(vm: LibraryModel, load: suspend (URI, () -> Unit) -> List<OfferedAudio> = { url, check ->
@@ -68,10 +61,7 @@ internal class AudioPageReview(val page: URI, val access: MusicSearchAccess) {
             }
             if (vm.pageReview !== this@AudioPageReview || app.downloadAccess() != access) return@task
             if (result.isEmpty()) error = "Esta página não oferece arquivos de áudio para baixar. Tente um link direto ou um feed."
-            else {
-                options = result
-                select(result.singleOrNull())
-            }
+            else options = result
         }
     }
 }

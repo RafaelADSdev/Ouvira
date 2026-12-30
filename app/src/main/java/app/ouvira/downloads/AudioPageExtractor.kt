@@ -11,12 +11,14 @@ private val feedTypes = setOf("application/rss+xml", "application/atom+xml", "ap
 internal val pageTypes = feedTypes + setOf("text/html", "application/xhtml+xml")
 
 // The URL can carry a short-lived signature. Keep it out of diagnostic text and saved UI state.
-internal class OfferedAudio(val url: URI, val title: String, val extension: String, val bytes: Long?)
+internal class OfferedAudio(val url: URI, val title: String, val extension: String, val bytes: Long?, val duration: Long = 0)
+
+internal val audioPlaylistTypes = setOf("audio/x-mpegurl", "audio/mpegurl", "application/x-mpegurl", "application/vnd.apple.mpegurl")
 
 private val downloadWord = Regex("""\b(baixar|baixe|descarregar|download)\b""", RegexOption.IGNORE_CASE)
 private val formatWord = Regex("""\b(${directAudioExtensions.joinToString("|")})\b""", RegexOption.IGNORE_CASE)
 private val unsafeTitle = Regex("""[\p{Cc}\p{Cf}]+""")
-private val unsupportedMedia = setOf("m3u", "m3u8", "mpd", "mp4", "webm", "mkv", "ts", "m4s", "pls", "exe", "apk", "zip")
+private val unsupportedMedia = setOf("m3u8", "mpd", "mp4", "webm", "mkv", "ts", "m4s", "pls", "exe", "apk", "zip")
 private val privateSuffixes = setOf("local", "internal", "localhost", "lan", "home", "arpa")
 
 internal fun extractionUrl(raw: String): URI? {
@@ -45,6 +47,28 @@ private fun String.audioExtension() =
 private fun String.audioTitle(): String? {
     val clean = replace(unsafeTitle, " ").trim().take(100)
     return clean.takeIf { it.isNotEmpty() && "://" !in it && '?' !in it && '=' !in it }
+}
+
+// A static playlist lists whole audio files. Streaming manifests and nested lists are excluded.
+internal fun extractPlaylistAudio(page: URI, body: ByteArray): List<OfferedAudio> {
+    val lines = body.toString(Charsets.UTF_8).removePrefix("\uFEFF").lineSequence().map(String::trim)
+    if (lines.any { it.startsWith("#EXT-X-", ignoreCase = true) }) return emptyList()
+    val result = linkedMapOf<URI, OfferedAudio>()
+    var description = ""
+    for (line in lines) {
+        if (line.startsWith("#EXTINF:", ignoreCase = true)) description = line.substringAfter(':')
+        if (line.isEmpty() || line.startsWith('#')) continue
+        val details = description
+        description = ""
+        val url = page.resolveOffer(line) ?: continue
+        val extension = url.path.audioExtension() ?: continue
+        val title = details.substringAfter(',', "").audioTitle()
+            ?: personalTitle(url).audioTitle() ?: "Arquivo de áudio"
+        val duration = details.substringBefore(',').trim().toLongOrNull()?.takeIf { it in 1..86_400 } ?: 0
+        result.putIfAbsent(url, OfferedAudio(url, title, extension, null, duration * 1_000))
+        if (result.size == MAX_AUDIO_OPTIONS) break
+    }
+    return result.values.toList()
 }
 
 private fun offer(

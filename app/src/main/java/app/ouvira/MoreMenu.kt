@@ -82,8 +82,10 @@ private val menuSections = linkedMapOf(
     "Biblioteca e downloads" to listOf(
         MenuEntry("sources", I.FolderOpen, "Pastas e contas", "google drive arquivos fontes celular local cartão sd adicionar incluir selecionar importar música músicas mp3 offline",
             hint = "Adicionar pasta ou selecionar arquivos"),
-        MenuEntry("downloads", I.Download, "Downloads", "baixar salvar música músicas ouvir tocar viagem viagens viajar offline sem internet sinal avião importar link url mp3 áudio fila dados móveis wifi",
-            hint = "Modo Viagem 2.0 e Importar por link"),
+        MenuEntry("downloads", I.Download, "Downloads", "baixar salvar música playlist importar link url mp3 áudio fila",
+            hint = "Baixar por link e ver músicas baixadas"),
+        MenuEntry("travel", I.Luggage, "Modo Viagem 2.0", "viagens viajar offline sem internet sinal avião playlist salvar ouvir músicas"),
+        MenuEntry("downloadSettings", I.Settings, "Ajustes de downloads", "pasta fila drive dados móveis wifi cópias offline"),
         MenuEntry("manageLibrary", I.LibraryMusic, "Gerenciar biblioteca", "restaurar restauração cópia segurança exportar salvar levar migrar transferir capa tags metadados corrigir limpar organização biblioteca",
             subtitle = "Backup, edições e duplicatas", hint = "Backup e restauração, edições e duplicatas"),
         MenuEntry("discover", I.Search, "Integrações e busca", "spotify youtube music serviços pendências faixas faltantes procurar catálogo"),

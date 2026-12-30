@@ -633,6 +633,7 @@ internal fun DiscoveryScreen(
                     Text(
                         when {
                             kind == OnlineItemKind.ALBUM -> "Link de álbum. Para consultar uma música, cole o link da faixa."
+                            page?.publicPlaylistId() != null -> "Escolha as faixas e baixe a playlist inteira."
                             kind == OnlineItemKind.PLAYLIST -> "Link de playlist. Você pode abrir a lista ou importar um arquivo exportado."
                             page?.publicYouTubeVideo() != null -> "Baixe o áudio ou o vídeo ou confira os links que o canal publicou."
                             page != null && canIdentify -> "Conferir gravação no ${page.service}."
@@ -813,6 +814,16 @@ internal fun DiscoveryScreen(
     }
 
     if (!restricted) linkNotice?.let { notice ->
+        val playlist = notice.page?.publicPlaylistId()
+        if (playlist != null && active) {
+            key(owner, playlist) {
+                PlaylistLinkDialog(vm, owner, playlist, checkWeb, { linkNotice = null }) {
+                    linkNotice = null
+                    vm.openDownloadHistory()
+                }
+            }
+            return@let
+        }
         val video = notice.page?.publicYouTubeVideo()
         if (video != null && active) {
             YouTubeLinksDialog(

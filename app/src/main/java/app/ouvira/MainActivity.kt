@@ -58,7 +58,8 @@ class MainActivity:FragmentActivity(){
     }
     private fun handleIntent(intent:Intent) {
         if(intent.action==OPEN_PERSONAL_DOWNLOADS) {
-            library.go("downloads")
+            if (intent.getBooleanExtra(OPEN_VIDEO_QUEUE, false)) library.go("videoDownload")
+            else library.openDownloadHistory()
             return
         }
         if(intent.action==Intent.ACTION_VIEW && intent.data?.scheme=="app.ouvira" && intent.data?.host=="auth" && intent.data?.path=="/callback") {
@@ -111,10 +112,18 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         private set
     internal var videoDraft by mutableStateOf<YouTubeDraft?>(null)
         private set
+    internal var downloadLinkInput by mutableStateOf("")
+    internal var downloadHistory by mutableStateOf(false)
+    internal var autoReviewLink by mutableStateOf(false)
+    internal fun openDownloadHistory() {
+        downloadHistory = true
+        go("downloads")
+    }
     private var directDraft by mutableStateOf<String?>(null)
     var linkDraft:String?
         get()=directDraft
         set(value) {
+            autoReviewLink=false
             pageReview?.cancel()
             pageReview=null
             catalogDraft=null
@@ -127,7 +136,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         if(access.isProtected || app.downloadAccess()!=access) return
         linkDraft=video.url
         videoDraft=YouTubeDraft(video,title)
-        go("downloads")
+        go("videoDownload")
     }
     internal fun reviewChannelLink(link:ChannelLink,access:MusicSearchAccess) {
         if(access.isProtected || app.downloadAccess()!=access) return
@@ -251,7 +260,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         if(stack.getOrNull(stack.lastIndex-1)==name) back() else stack.add(name)
     }
     fun back(){
-        if(stack.last()=="downloads") linkDraft=null
+        if(stack.last() in setOf("downloads", "videoDownload")) linkDraft=null
         if(stack.last()=="drive"){
             folderJob?.cancel()
             folderAccount=""
@@ -280,7 +289,7 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         }
     }}
     fun trip(rows:List<Song>){
-        if(app.options.value.target.isEmpty()) {go("downloads");message("Escolha a pasta onde salvar as músicas.");return}
+        if(app.options.value.target.isEmpty()) {go("downloadSettings");message("Escolha a pasta das cópias do Drive.");return}
         task { if(app.queue(rows,true)>0) message("Adicionado aos downloads.") else message("Nenhuma nova faixa liberada para baixar.") }
     }
     fun browse(path:List<Pair<String,String>> = listOf("root" to "Meu Drive")){
@@ -484,6 +493,8 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                             "metadata"->MetadataScreen(vm,vm.lookupSongId,vm::back)
                                             "services"->MusicServicesScreen(vm,vm.serviceQuery,vm::back)
                                             "downloads"->DownloadCenter(vm,o)
+                                            "videoDownload"->VideoDownloads(vm,o)
+                                            "driveDownloads"->DriveDownloadQueue(vm)
                                             "travel"->TravelScreen(vm,vm::back)
                                             "imports"->{
                                                 val parts=page.split('|')

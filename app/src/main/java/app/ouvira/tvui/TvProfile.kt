@@ -64,7 +64,9 @@ internal fun TvShortcuts(focus: TvFocus, go: (String) -> Unit) {
         TvShortcut("dj", "Ouvira DJ", "Mix, rádio e redescobertas", I.GraphicEq),
         TvShortcut("smartlists", "Playlists por regras", "Atualizadas sozinhas", I.Tune),
         TvShortcut("manageLibrary", "Gerenciar biblioteca", "Backup, edições e duplicatas", I.LibraryMusic),
-        TvShortcut("downloads", "Downloads", "Fila e Modo Viagem 2.0", I.Download),
+        TvShortcut("downloads", "Downloads", "Baixar por link e ver músicas baixadas", I.Download),
+        TvShortcut("downloadSettings", "Ajustes de downloads", "Pastas, rede e fila do Drive", I.Settings),
+        TvShortcut("travel", "Modo Viagem 2.0", "Preparar playlists offline", I.Luggage),
         TvShortcut("sound", "Áudio e filas", "Som por saída e filas salvas", I.Speaker),
     )
     // One lazy item on purpose: every shortcut exists as soon as the grid comes into view.

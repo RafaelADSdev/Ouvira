@@ -9,7 +9,7 @@ class MoreMenuTest {
 
     @Test fun noLostActionsOrDuplicateDestinations() {
         val all = routes(" ")
-        assertEquals(18, all.size)
+        assertEquals(20, all.size)
         assertEquals(all.toSet().size, all.size)
         assertEquals(all - "recognize", routes("", true))
         assertTrue(routes("microfone", true).isEmpty())
@@ -20,7 +20,7 @@ class MoreMenuTest {
         assertEquals(listOf("about"), routes("diagnostico versao", true))
         assertEquals(listOf("connect"), routes("chromecast"))
         assertEquals(listOf("discover", "imports"), routes("spotify"))
-        assertEquals(listOf("downloads"), routes("viagem"))
+        assertEquals(listOf("travel"), routes("viagem"))
         assertTrue(routes("sem resultado aqui").isEmpty())
     }
 }

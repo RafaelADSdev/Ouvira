@@ -211,7 +211,7 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
             }
             if(selection!=null && tracks.isNotEmpty()) item(key="trip",contentType="trip") { TripRow(vm,tracks) }
             items(content.groups,key={"group:"+it.title},contentType={"group"}){group->
-                LibraryGroupRow(group){vm.selection=group.title}
+                LibraryGroupRow(group,tab==Section.LISTS){vm.selection=group.title}
             }
             itemsIndexed(tracks,key={i,s->if(tab==Section.LISTS) "song:$i:${s.id}" else "song:${s.id}"},contentType={_,_->"song"}){i,s->
                 val selected=vm.isCurrent(s.id)
@@ -252,11 +252,19 @@ private val sourceLabels=listOf("Todas","Celular","Drive")
     }
 }
 
-@Composable private fun LibraryGroupRow(group:Group,onClick:()->Unit){
+@Composable private fun LibraryGroupRow(group:Group,playlist:Boolean,onClick:()->Unit){
     Row(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(horizontal=16.dp,vertical=9.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
         val cover=group.tracks.firstOrNull()
-        if(cover!=null) Cover(cover,Modifier.size(52.dp))
+        val app=LocalContext.current.applicationContext as? Ouvira
+        val profile=app?.profiles?.active?.id
+        val image by produceState<File?>(null,profile,group.title,cover?.id,playlist){
+            value=if(playlist && app!=null && profile!=null) withContext(Dispatchers.IO) {
+                app.mixImage(profile,group.title).takeIf { it.isFile }
+            } else null
+        }
+        if(image!=null) AsyncImage(image,null,Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)),contentScale=ContentScale.Crop)
+        else if(cover!=null) Cover(cover,Modifier.size(52.dp))
         else Box(Modifier.size(52.dp).background(tray,RoundedCornerShape(12.dp)),Alignment.Center){Icon(I.QueueMusic,null,tint=lilac)}
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
             Label(group.title,16,weight=FontWeight.Bold,lines=2)

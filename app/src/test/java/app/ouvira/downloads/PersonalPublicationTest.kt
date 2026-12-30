@@ -183,6 +183,63 @@ class PersonalPublicationTest {
         }
     }
 
+    @Test fun youtubePlaylistDownloadsEachVideoOnceAndKeepsTheOrder() = runBlocking(Dispatchers.IO) {
+        mount()
+        val original = app.readOptions()
+        val owner = app.profiles.active
+        val target = tree.toString()
+        fun entry(id: String) = ImportEntry(ImportTrack("Faixa $id", "Lia", reference = "YouTube $id"))
+        val list = ImportedPlaylist("x", "Viagem", listOf("Exemplo0001", "Exemplo0002", "Exemplo0001", "Exemplo0003").map(::entry))
+        val none = List<Song?>(4) { null }
+        var broken = true
+        val videos = VideoTransport { page, _, folder, _, _ ->
+            if (broken && page.videoId() == "Exemplo0001") throw PersonalSourceException("Vídeo indisponível")
+            folder.mkdirs()
+            FetchedVideo("Lia - ${page.videoId()}", FetchedAudio(File(folder, "a").apply { writeBytes(waveform()) }, "audio/wav", "wav"))
+        }
+        val direct = PersonalTransport { _, _, _, _ -> error("Transporte incorreto") }
+        suspend fun drain(): List<PersonalDownload> {
+            val told = mutableListOf<PersonalDownload>()
+            while (app.processNextPersonal(owner.id, direct, videos) { told += it } == PersonalStep.NEXT) Unit
+            return told
+        }
+        suspend fun titles() = app.dao.mix("Viagem")!!.ids.map { app.dao.find(it)!!.title }
+        try {
+            app.editOptions(owner.prefix) { it.copy(personalTarget = target) }
+            app.dao.save(Mix("Viagem", listOf("minha")))
+            val other = app.enqueuePlaylist(owner.id, list, none, target, 0)
+            assertEquals("Viagem (2)", other.name)
+            assertEquals(3, other.added)
+            assertEquals(listOf("minha"), app.dao.mix("Viagem")?.ids)
+            app.dao.deleteMix("Viagem (2)")
+            app.dao.deleteMix("Viagem")
+
+            // The queue still holds the three requests, so nothing is added twice.
+            assertEquals(0, app.enqueuePlaylist(owner.id, list, none, target, 0).added)
+            val queued = app.dao.personalQueue().first().mapTo(HashSet()) { it.id }
+            assertEquals(3, app.controlPersonalAll(owner.id, queued, TransferCommand.PAUSE))
+            assertNull(app.dao.nextPersonal())
+            assertEquals(3, app.controlPersonalAll(owner.id, queued, TransferCommand.RESUME))
+            assertEquals(emptyList<String>(), app.dao.mix("Viagem")?.ids)
+            val told = drain()
+            assertEquals(listOf("Viagem"), told.filter { it.state == "done" }.map { it.title })
+            assertEquals(listOf("Exemplo0002", "Exemplo0003"), titles())
+
+            // Downloading the same list again retries only what failed and fills both places.
+            broken = false
+            val again = app.enqueuePlaylist(owner.id, list, none, target, 0)
+            assertEquals("Viagem", again.name)
+            assertEquals(1, again.added)
+            drain()
+            assertEquals(listOf("Exemplo0001", "Exemplo0002", "Exemplo0001", "Exemplo0003"), titles())
+            assertEquals(3, app.dao.visibleRows().size)
+            assertEquals(0, app.enqueuePlaylist(owner.id, list, none, target, 0).added)
+        } finally {
+            app.cancelPersonalWork(owner.id)
+            app.editOptions(owner.prefix) { it.copy(personalTarget = original.personalTarget) }
+        }
+    }
+
     @Test fun youtubeVideoIsSavedInTheFolderWithoutEnteringTheMusicLibrary() = runBlocking(Dispatchers.IO) {
         mount()
         val original = app.readOptions()

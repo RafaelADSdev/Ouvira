@@ -98,10 +98,12 @@ class UiTest {
     @Test fun downloadCenterOpensTravelAndImport(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Downloads").performScrollTo().performClick()
-        compose.onNodeWithText("Importar por link").performClick()
-        compose.onNodeWithText("Importar áudio por link").assertIsDisplayed()
-        compose.onNodeWithText("Cancelar").performClick()
-        compose.onNodeWithText("Modo Viagem 2.0").performClick()
+        compose.onNodeWithText("Link da música ou playlist").assertIsDisplayed()
+        compose.onNodeWithText("Modo Viagem 2.0").assertDoesNotExist()
+        compose.onNodeWithText("Baixados").performClick()
+        compose.onNodeWithText("No aparelho").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Modo Viagem 2.0").performScrollTo().performClick()
         compose.onNodeWithText("Modo Viagem").assertIsDisplayed()
     }
 
@@ -112,16 +114,32 @@ class UiTest {
             putExtra(android.content.Intent.EXTRA_TEXT,"Anotação privada\nhttps://files.example.invalid/Sample.flac")
         }
         compose.runOnIdle { vm.acceptSharedLink(intent) }
-        compose.onNodeWithText("Importar áudio por link").assertIsDisplayed()
-        compose.onNodeWithText("Título • Sample").assertExists()
+        compose.onNodeWithText("Baixar música").assertIsDisplayed()
+        compose.onNodeWithText("Sample").assertExists()
         compose.onNodeWithText("Original").assertExists()
-        compose.onNodeWithText("Escolher pasta").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.onNodeWithText("Escolher pasta").assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performClick()
         compose.runOnIdle { Assert.assertNull(vm.linkDraft) }
         runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
     }
 
-    @Test fun sharedDownloadPageWaitsForReviewAndCanSwitchBetweenFilesWithoutEnqueueing(){
+    @Test fun downloadLinkCanBePastedFromClipboardAndReviewed(){
+        val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val url = "https://example.invalid/Audio-autorizado.flac"
+        compose.runOnIdle {
+            val clipboard = compose.activity.getSystemService(android.content.ClipboardManager::class.java)
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Link", "Nota pessoal $url"))
+            vm.go("downloads")
+        }
+        compose.onNodeWithText("Colar link").performClick()
+        compose.onNodeWithText("Continuar").performClick()
+        compose.onNodeWithText("Baixar música").assertIsDisplayed()
+        compose.onNodeWithText("Audio-autorizado").assertExists()
+        compose.onNodeWithText("Escolher pasta").assertIsDisplayed()
+        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
+    }
+
+    @Test fun sharedDownloadPageWaitsForReviewAndAllowsBatchSelectionWithoutEnqueueing(){
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
         val page=java.net.URI("https://studio.example.invalid/faixas")
         val intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -143,15 +161,15 @@ class UiTest {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
             vm.pageReview?.options?.size==2
         }
+        compose.onNodeWithText("2/2").assertExists()
+        compose.onNodeWithText("Selecionar tudo").performClick()
+        compose.onNodeWithText("Escolher pasta").assertIsNotEnabled()
         compose.onNodeWithText("Segunda").performClick()
-        compose.onNodeWithText("FLAC • studio.example.invalid").assertExists()
-        compose.onNodeWithText("Original").assertExists()
-        compose.onNodeWithText("Escolher outro áudio").performScrollTo().performClick()
-        compose.onNodeWithText("Primeira").performClick()
-        compose.onNodeWithText("MP3 • studio.example.invalid").assertExists()
-        compose.onNodeWithText("Editar link").performScrollTo().performClick()
-        compose.onNodeWithText("Procurar áudios").assertExists()
-        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.onNodeWithText("1/2").assertExists()
+        compose.onNodeWithText("Qualidade · Original").assertExists()
+        compose.onNodeWithText("Escolher pasta").assertIsEnabled()
+        compose.onNodeWithText("Editar link").performClick()
+        compose.onNodeWithText("Link da música ou playlist").assertExists()
         compose.runOnIdle {
             Assert.assertNull(vm.pageReview)
             Assert.assertNull(vm.linkDraft)
@@ -187,7 +205,7 @@ class UiTest {
         }
         compose.onNodeWithText("Tentar novamente").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Baixar").assertDoesNotExist()
-        compose.onNodeWithText("Editar link").performScrollTo().performClick()
+        compose.onNodeWithText("Editar link").performClick()
         compose.onNodeWithText("Nota privada",substring=true).assertDoesNotExist()
         runBlocking(Dispatchers.IO){Assert.assertNull(vm.dao.nextPersonal())}
     }
@@ -206,9 +224,9 @@ class UiTest {
             }
         }
         compose.waitUntil(10_000){started.isCompleted}
-        compose.onNodeWithText("Editar link").performScrollTo().performClick()
+        compose.onNodeWithText("Editar link").performClick()
         compose.waitUntil(10_000){canceled.isCompleted}
-        compose.onNodeWithText("Procurar áudios").assertExists()
+        compose.onNodeWithText("Link da música ou playlist").assertExists()
         compose.runOnIdle { Assert.assertNull(vm.pageReview) }
         runBlocking(Dispatchers.IO){Assert.assertNull(vm.dao.nextPersonal())}
     }
@@ -277,7 +295,7 @@ class UiTest {
             compose.onAllNodesWithText("Recuperar capa").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Recuperar capa").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.onNodeWithText("Cancelar").performClick()
         runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
     }
 
@@ -289,9 +307,9 @@ class UiTest {
         compose.onNodeWithText("não entra na lista de músicas",substring=true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Usar como padrão").assertDoesNotExist()
         compose.onNodeWithText("Original").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Escolher pasta").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Escolher pasta").assertIsDisplayed()
         compose.onNodeWithText("private",substring=true).assertDoesNotExist()
-        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.onNodeWithText("Cancelar").performClick()
         compose.runOnIdle { Assert.assertNull(vm.videoDraft) }
         runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
     }
@@ -300,12 +318,11 @@ class UiTest {
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
         val offer=publishedDownloads("Baixe https://audio.example/Faixa.mp3?ref=private").single()
         compose.runOnIdle { vm.reviewChannelLink(offer,vm.app.downloadAccess()) }
-        compose.onNodeWithText("Link publicado pelo canal no YouTube").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Origem • Link direto de audio.example").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Link do canal · audio.example").assertIsDisplayed()
         compose.onNodeWithText("ref=private",substring=true).assertDoesNotExist()
         compose.onNodeWithText("Original").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Escolher pasta").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        compose.onNodeWithText("Escolher pasta").assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performClick()
         compose.runOnIdle {
             Assert.assertNull(vm.channelDraft)
             Assert.assertNull(vm.linkDraft)
@@ -829,7 +846,7 @@ class UiTest {
         compose.onNodeWithText("Disco 23").assertIsDisplayed()
         compose.onNodeWithContentDescription("Ouvira DJ").performClick()
         compose.onNodeWithContentDescription("Downloads").performClick()
-        compose.onNodeWithText("Modo Viagem 2.0").assertIsDisplayed()
+        compose.onNodeWithText("Por link").assertIsDisplayed()
         compose.runOnIdle { Assert.assertEquals(listOf("home","downloads"), vm.stack.toList()) }
         compose.onNodeWithContentDescription("Biblioteca").performClick()
         awaitText("Disco 23")
@@ -897,6 +914,10 @@ class UiTest {
         compose.onNodeWithText("Em órbita").assertIsDisplayed()
         compose.onNodeWithContentDescription("Buscar músicas").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("orbita")
+        compose.waitUntil(10_000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32, java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Em órbita").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Em órbita").assertIsDisplayed()
     }
 }

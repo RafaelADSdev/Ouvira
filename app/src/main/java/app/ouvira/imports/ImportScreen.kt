@@ -29,7 +29,7 @@ fun ImportScreen(vm: LibraryModel, onBack: () -> Unit, initialListId: String? = 
     val jobs by vm.jobs.collectAsStateWithLifecycle()
     val progress by vm.app.progress.collectAsStateWithLifecycle()
     ImportFileWorkflow(vm.app, library, jobs, progress, onBack, canStream = { vm.app.online() },
-        onPlay = { vm.play(it, 0) }, onDownload = vm::trip, onTransfers = { vm.go("downloads") },
+        onPlay = { vm.play(it, 0) }, onDownload = vm::trip, onTransfers = { vm.go("driveDownloads") },
         initialListId = initialListId, initialPosition = initialPosition)
 }
 

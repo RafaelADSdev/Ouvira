@@ -152,6 +152,94 @@ internal suspend fun Ouvira.enqueuePersonal(
     }
 }
 
+internal class QueuedPlaylist(val name: String, val added: Int)
+
+/**
+ * Creates the playlist now and queues what is missing. Each finished song enters at its original position,
+ * so the order survives failures, pauses and a restart. [songs] are the copies already on the phone.
+ */
+internal suspend fun Ouvira.enqueuePlaylist(
+    profileId: String, list: ImportedPlaylist, songs: List<Song?>, target: String, bitrate: Int
+): QueuedPlaylist = withContext(Dispatchers.IO) {
+    val owner = profiles.active
+    if (owner.id != profileId || !mayDownload(owner)) throw SecurityException()
+    require(list.entries.isNotEmpty() && list.entries.size == songs.size)
+    val missing = songs.any { it == null }
+    if (missing) {
+        require(bitrate == 0 || bitrate in availableMp3Rates())
+        requirePersonalFolder(target.toUri())
+    }
+    val videos = list.entries.map { it.track.reference.removePrefix("YouTube ") }
+    val pages = videos.map { requireNotNull(musicPage("https://www.youtube.com/watch?v=$it")?.publicYouTubeVideo()) }
+    val dao = owner.db.dao()
+    personalChanges.withLock {
+        val options = readOptionsFor(profileId)
+        if (!mayDownload(owner) || (missing && options.personalTarget != target))
+            throw IOException("A pasta mudou. Confirme novamente o destino.")
+        val replaced = mutableListOf<PersonalDownload>()
+        var added = 0
+        val name = owner.db.withTransaction {
+            val name = dao.playlistName(list.name, videos)
+            val previous = dao.slotsOf(name)
+            val found = HashMap<String, String>()
+            for (i in videos.indices) {
+                val id = previous.getOrNull(i)?.song?.takeIf { dao.find(it)?.run { offline && !hidden && !trashed } == true }
+                    ?: songs[i]?.id ?: continue
+                found.putIfAbsent(videos[i], id)
+            }
+            val now = System.currentTimeMillis()
+            for (i in videos.indices) {
+                val video = videos[i]
+                if (video in found) continue
+                found[video] = ""
+                val request = youTubeRequest(YouTubeDraft(pages[i], list.entries[i].track.title), target, bitrate)
+                    .copy(created = now + i)
+                val old = dao.personalForSource(request.sourceKey)
+                if (old?.state == "done") {
+                    val saved = dao.find("doc:${old.local}")?.takeIf { !it.hidden && !it.trashed }
+                    if (saved != null && owner.files.readable(old.local)) {
+                        found[video] = saved.id
+                        continue
+                    }
+                } else if (old?.state == "paused") {
+                    old.command(TransferCommand.RESUME)?.let { dao.savePersonal(it); added++ }
+                    continue
+                } else if (old != null && old.state != "failed") continue
+                if (old != null) {
+                    dao.forgetPersonal(old.id)
+                    replaced += old
+                }
+                dao.savePersonal(request)
+                added++
+            }
+            // A song whose copy is gone leaves its place empty until the new copy arrives.
+            val before = previous.map { if (it.song == found[it.video]) it else it.copy(song = "") }
+            val gone = previous.filterIndexed { i, slot -> slot.song != before[i].song }.mapTo(HashSet()) { it.song }
+            val after = videos.mapIndexed { i, video -> PlaylistSlot(name, i, video, found.getValue(video)) }
+            val ids = dao.mix(name)?.ids.orEmpty().filterNot { it in gone }
+            dao.save(Mix(name, placeSongs(ids, before.ifEmpty { after.map { it.copy(song = "") } }, after)))
+            dao.saveSlots(after)
+            name
+        }
+        withContext(NonCancellable) {
+            for (old in replaced) {
+                clearPersonal(old)
+                dismissPersonalNotice(profileId, old.id)
+            }
+            if (added > 0) schedulePersonal(profileId, options.wifi)
+        }
+        QueuedPlaylist(name, added)
+    }
+}
+
+/** Cancels, pauses or resumes many items at once, such as a whole playlist. Returns how many changed. */
+internal suspend fun Ouvira.controlPersonalAll(profileId: String, ids: Set<String>, command: TransferCommand): Int {
+    // The running item goes last, so stopping it does not start another one that is about to stop too.
+    val dao = profiles.active.takeIf { it.id == profileId }?.db?.dao() ?: return 0
+    val rows = ids.mapNotNull { dao.personalById(it) }
+    return rows.sortedBy { it.state != "queued" }.count { controlPersonal(profileId, it.id, command) }
+}
+
 internal suspend fun Ouvira.controlPersonal(
     profileId: String, id: String, command: TransferCommand
 ): Boolean = withContext(Dispatchers.IO + NonCancellable) {
@@ -220,6 +308,8 @@ internal suspend fun Ouvira.processNextPersonal(
             personalRuns.run(profileId, request.id, {
                 dao.personalById(request.id)?.let { it.pending && it.generation == request.generation } == true
             }) {
+                val playlist = if (request.isVideo) null else youTubeSource(request.address)
+                    ?.let { dao.playlistsWaiting(it.videoId()).firstOrNull() }
                 report(if (request.fileName.isEmpty()) "queued" else "checking", -1)
                 val work = workspaceFor(request)
                 val cover = File(work, VIDEO_COVER).takeIf { it.isFile }
@@ -254,6 +344,13 @@ internal suspend fun Ouvira.processNextPersonal(
                 }
                 dao.personalById(request.id)?.takeIf { it.state == "done" }?.let {
                     clearPersonal(request)
+                    if (playlist != null) {
+                        // One notice for the whole playlist instead of one for each song.
+                        val ready = dao.playlistPending(playlist) == 0
+                        notify(if (ready) it.copy(title = playlist) else it.copy(state = "canceled"))
+                        if (ready) notices.tryEmit("Downloads da playlist $playlist concluídos.")
+                        return@let
+                    }
                     notify(it)
                     notices.tryEmit(if (it.isVideo) "${it.title} foi salvo na pasta escolhida."
                         else "${it.title} foi adicionada à biblioteca.")
@@ -269,6 +366,7 @@ internal suspend fun Ouvira.processNextPersonal(
                 e is PersonalSourceException -> e.message ?: "Confira o link."
                 e is DownloadSpaceException -> "Espaço insuficiente. Libere espaço e tente de novo."
                 e is SecurityException -> "Confira o perfil e autorize novamente a pasta."
+                e is VideoLimitException -> e.message.orEmpty()
                 retry -> "Aguardando a conexão para tentar novamente."
                 phase == "converting" -> "Não foi possível converter. Tente o formato original."
                 phase == "checking" -> "Confira o espaço e a permissão para gravar na pasta escolhida."

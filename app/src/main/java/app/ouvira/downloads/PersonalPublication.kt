@@ -137,6 +137,7 @@ internal suspend fun Ouvira.saveVerifiedPersonal(
     if (song != null) {
         dao.save(Source("manual", "Arquivos escolhidos"))
         dao.merge(song)
+        youTubeSource(current.address)?.let { dao.fillSlots(it.videoId(), song.id) }
     }
     dao.savePersonal(current.copy(state = "done", progress = 100, local = song?.local ?: file?.toString().orEmpty(), address = "", error = ""))
     true

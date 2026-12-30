@@ -28,7 +28,8 @@ class LibraryUpgradeTest {
     @Test fun withSessions() = exercise(3)
     @Test fun withTrackEdits() = exercise(4)
     @Test fun withOfflineQueue() = exercise(5)
-    @Test fun currentWithPersonalDownloads() = exercise(6)
+    @Test fun withPersonalDownloads() = exercise(6)
+    @Test fun currentWithPlaylistDownloads() = exercise(7)
 
     private fun exercise(version: Int) = runBlocking(Dispatchers.IO) {
         val file = "upgrade-fixture-$version.db"

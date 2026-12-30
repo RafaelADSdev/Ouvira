@@ -125,6 +125,25 @@ class AudioPageExtractorTest {
         assertFalse(redirect.readBody)
     }
 
+    @Test fun staticPlaylistListsWholeFilesWithoutFetchingThem() = runBlocking {
+        val link = page.resolve("disco.m3u")
+        val response = Response(headers = mapOf("Content-Type" to "application/x-mpegurl"), body = """
+            #EXTM3U
+            #EXTINF:127,Faixa A
+            audio/a.flac
+            audio/a.flac
+            http://example.invalid/audio/b.mp3
+            #EXTINF:159,Faixa B
+            https://cdn.example.invalid/audio/b.mp3
+            stream.m3u8
+        """.trimIndent())
+        val offers = findPageAudio(link, {}) { url -> assertEquals(link, url); response }
+        assertEquals(listOf("Faixa A", "Faixa B"), offers.map { it.title })
+        assertEquals(listOf(127_000L, 159_000L), offers.map { it.duration })
+        assertEquals("https://studio.example.invalid/musicas/audio/a.flac", offers.first().url.toString())
+        assertTrue(extractPlaylistAudio(link, "#EXTM3U\n#EXT-X-VERSION:3\na.mp3".toByteArray()).isEmpty())
+    }
+
     @Test fun anAttachmentIsOfferedWithoutConsumingTheAudioAndInlineMediaIsIgnored() = runBlocking {
         val response = Response(headers = mapOf("Content-Type" to "audio/mpeg", "Content-Length" to "3000000",
             "Content-Disposition" to "attachment; filename=\"Amostra.mp3\""))

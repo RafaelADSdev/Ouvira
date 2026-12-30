@@ -84,7 +84,7 @@ import androidx.media3.common.MediaItem
                         vm.task { app.files.removeCopy(song) };close()
                     }
                     "deleteList"->Confirm("Excluir playlist?","As músicas continuarão na biblioteca.","Excluir",close){
-                        vm.selection?.let {vm.task {vm.dao.deleteMix(it)}};vm.selection=null;close()
+                        vm.selection?.let {vm.task {vm.dao.deleteMix(it);app.mixImage(app.profiles.active.id,it).delete()}};vm.selection=null;close()
                     }
                     "song"->if(song!=null) SongMenu(vm,song,close)
                     "list"->{

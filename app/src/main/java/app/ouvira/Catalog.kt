@@ -30,6 +30,9 @@ data class Song(
 data class Source(@PrimaryKey val id:String, val name:String, val driveId:String="", val auto:Boolean=false)
 @Entity(tableName="mix")
 data class Mix(@PrimaryKey val name:String, val ids:List<String> = emptyList())
+/** One position of a downloaded playlist. [song] stays empty until that [video] is in the library. */
+@Entity(tableName="playlist_slots",primaryKeys=["mix","position"],indices=[Index("video")])
+data class PlaylistSlot(val mix:String,val position:Int,val video:String,val song:String="")
 @Entity(tableName="checkpoint")
 data class Checkpoint(@PrimaryKey val key:Int = 1, val ids:List<String>, val current:Int,
                       val position:Long, val shuffle:Boolean, val repeat:Int,
@@ -54,6 +57,10 @@ interface LibraryDao {
     suspend fun personalById(id:String):PersonalDownload?
     @Query("SELECT * FROM personal_downloads WHERE sourceKey=:sourceKey AND state!='canceled' ORDER BY created DESC LIMIT 1")
     suspend fun personalForSource(sourceKey:String):PersonalDownload?
+    @Query("SELECT * FROM personal_downloads WHERE state='done' AND local!='' ORDER BY created")
+    suspend fun completedPersonalFiles():List<PersonalDownload>
+    @Query("SELECT * FROM personal_downloads WHERE state='done' AND local!='' AND bitrate>=0 ORDER BY created DESC, id")
+    fun downloadedAudio():Flow<List<PersonalDownload>>
     @Query("""SELECT * FROM personal_downloads WHERE state IN ('queued','running','waiting','converting','checking')
         ORDER BY created, id LIMIT 1""")
     suspend fun nextPersonal():PersonalDownload?
@@ -154,7 +161,28 @@ interface LibraryDao {
     suspend fun updateTags(id:String,revision:String,previous:String,title:String,artist:String,album:String,art:String)
     @Query("UPDATE songs SET local=:uri,savedRevision=:version,managed=:owned,checksum=:checksum WHERE id=:id")
     suspend fun copyAt(id:String,uri:String,version:String,owned:Boolean,checksum:Long = -1)
-    @Query("DELETE FROM mix WHERE name=:name") suspend fun deleteMix(name:String)
+    @Query("DELETE FROM mix WHERE name=:name") suspend fun dropMix(name:String)
+    @Transaction suspend fun deleteMix(name:String) { dropMix(name); forgetSlots(name) }
+    @Query("SELECT * FROM playlist_slots WHERE mix=:mix ORDER BY position") suspend fun slotsOf(mix:String):List<PlaylistSlot>
+    @Query("SELECT DISTINCT mix FROM playlist_slots WHERE video=:video AND song='' ORDER BY mix")
+    suspend fun playlistsWaiting(video:String):List<String>
+    @Upsert suspend fun saveSlots(rows:List<PlaylistSlot>)
+    @Query("DELETE FROM playlist_slots WHERE mix=:mix") suspend fun forgetSlots(mix:String)
+    @Query("""SELECT COUNT(DISTINCT p.id) FROM personal_downloads p
+        JOIN playlist_slots s ON p.address='https://www.youtube.com/watch?v=' || s.video
+        WHERE s.mix=:mix AND p.bitrate>=0 AND p.state IN ('queued','running','waiting','converting','checking')""")
+    suspend fun playlistPending(mix:String):Int
+    /** Puts a finished download in every playlist that waits for it, at its original position. */
+    @Transaction suspend fun fillSlots(video:String,song:String) {
+        for(name in playlistsWaiting(video)) {
+            val current=mix(name)
+            if(current==null) { forgetSlots(name); continue }
+            val before=slotsOf(name)
+            val after=before.map { if(it.video==video && it.song.isEmpty()) it.copy(song=song) else it }
+            save(Mix(name,placeSongs(current.ids,before,after)))
+            saveSlots(after)
+        }
+    }
     @Query("DELETE FROM sources WHERE id=:id") suspend fun remove(id:String)
     @Query("UPDATE songs SET hidden=1 WHERE source=:source AND (remote='' OR local='')") suspend fun hide(source:String)
     @Query("DELETE FROM transfers WHERE id IN (SELECT id FROM songs WHERE source=:source)") suspend fun clearJobs(source:String)
@@ -186,8 +214,8 @@ interface LibraryDao {
     }
 }
 
-@Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class, SavedSession::class, PersonalDownload::class],
-    version=6,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3),AutoMigration(from=3,to=4),AutoMigration(from=4,to=5),AutoMigration(from=5,to=6)],exportSchema=true)
+@Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class, SavedSession::class, PersonalDownload::class, PlaylistSlot::class],
+    version=7,autoMigrations=[AutoMigration(from=1,to=2),AutoMigration(from=2,to=3),AutoMigration(from=3,to=4),AutoMigration(from=4,to=5),AutoMigration(from=5,to=6),AutoMigration(from=6,to=7)],exportSchema=true)
 @TypeConverters(IdConverter::class)
 abstract class LibraryDb: RoomDatabase() { abstract fun dao():LibraryDao }
 

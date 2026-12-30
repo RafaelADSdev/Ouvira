@@ -59,7 +59,7 @@ import kotlinx.coroutines.flow.first
 @Composable private fun Preferences(vm:LibraryModel,o:Options){
     val app=vm.app
     ItemRow(I.FolderOpen,"Pastas e contas","Celular e Google Drive"){vm.go("sources")}
-    ItemRow(I.DownloadForOffline,"Downloads","Fila, pasta e Modo Viagem"){vm.go("downloads")}
+    ItemRow(I.DownloadForOffline,"Ajustes de downloads","Pastas, rede e fila do Drive"){vm.go("downloadSettings")}
     ItemRow(I.DirectionsCar,"Android Auto","Abas da biblioteca e acesso pelo carro"){vm.go("car")}
     Heading("Biblioteca")
     ItemRow(I.Palette,"Tema",skinName(o.skin)){vm.show("theme")}
@@ -151,8 +151,10 @@ fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de exclui
     if(!FamilyGate.isProtected(app,app.profiles.active.id)) {
         ItemRow(I.FolderOpen,"Pasta dos novos downloads",
             if(o.personalTarget.isBlank()) "Escolher no celular" else folderName(o.personalTarget),click=a.personalTarget)
+        ItemRow(I.VideoLibrary,"Fila de vídeos", "Acompanhar downloads iniciados pela busca"){vm.go("videoDownload")}
     }
     ItemRow(I.FolderOpen,"Pasta das cópias do Drive",location,click=a.target)
+    ItemRow(I.CloudDownload,"Cópias offline do Drive","Ver e gerenciar a fila"){vm.go("driveDownloads")}
     Toggle(I.Wifi,"Só em rede sem franquia","Aguardar Wi-Fi ou rede sem limite de dados",o.wifi){
         vm.task {
             val owner=app.profiles.active

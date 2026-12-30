@@ -8,11 +8,17 @@ A pessoa pesquisa uma música no Ouvira, escolhe a gravação e a qualidade, con
 
 ## Como testar a implementação
 
+### Tela Baixar na versão 1.0.10
+
+**Por link** aceita um endereço de música ou playlist. Um link válido da área de transferência pode preencher o campo automaticamente. Toque em **Continuar** para revisar a origem e o formato. Em uma playlist, marque todas as faixas ou escolha quais baixar antes de confirmar. O Ouvira também aceita listas M3U estáticas com links diretos de áudio.
+
+**Baixados** reúne a fila dos novos áudios e as músicas já salvas. É possível pesquisar por música ou artista e tocar um arquivo da lista. As playlists do YouTube aparecem na biblioteca conforme as faixas ficam prontas. O **Modo Viagem 2.0** fica no menu **Mais**. Pastas, regras de rede e filas de cópias do Drive e de vídeos ficam em **Mais → Ajustes de downloads**.
+
 ### Capa da música na biblioteca a partir da versão 1.0.7
 
 Quando uma faixa nova do YouTube ou YouTube Music chega sem imagem embutida, o Ouvira tenta usar a miniatura do vídeo. A capa fica armazenada na biblioteca do perfil, com recorte central quadrado. Se a miniatura estiver indisponível, a faixa continua disponível. O arquivo de áudio original permanece intacto, então outros players podem mostrar uma capa diferente ou nenhuma.
 
-Para recuperar uma capa ausente na versão 1.0.6, abra **Downloads → Importar por link**, cole o endereço do mesmo vídeo e toque em **Recuperar capa**. A opção aparece quando o histórico do perfil identifica a faixa na biblioteca e ela está sem capa. Não é preciso selecionar novamente o formato ou a pasta. As capas escolhidas manualmente são preservadas.
+Para recuperar uma capa ausente na versão 1.0.6, abra **Baixar → Por link**, cole o endereço do mesmo vídeo e toque em **Recuperar capa** no modal. A opção aparece quando o histórico do perfil identifica a faixa na biblioteca e ela está sem capa. Não é preciso selecionar novamente o formato ou a pasta. As capas escolhidas manualmente são preservadas.
 
 ### Buscar ou compartilhar um vídeo do YouTube
 
@@ -26,20 +32,20 @@ O formato da página pode mudar e alguns links aparecem abreviados. Uma descriç
 
 ### Baixar por um link externo
 
-1. Em **Downloads → Importar por link**, cole um endereço HTTPS. Você também pode usar **Busca → Colar link** ou **Compartilhar → Ouvira** no Android. Para uma página ou feed, toque em **Procurar áudios** e escolha uma faixa. Confira o domínio do arquivo, que pode ser diferente do domínio da página. Para um arquivo com extensão de áudio reconhecida, o Ouvira abre a confirmação diretamente.
+1. Em **Baixar → Por link**, informe um endereço HTTPS e toque em **Continuar**. Você também pode usar **Busca → Colar link** ou **Compartilhar → Ouvira** no Android. Para uma página, feed ou lista M3U, selecione as faixas oferecidas. Confira o domínio de cada arquivo antes de confirmar.
 2. Toque em **Escolher pasta**. Selecione uma pasta local gravável, por exemplo uma subpasta de Músicas. O destino das cópias do Drive é independente. Cada pedido conserva a pasta e a qualidade escolhidas no momento da confirmação.
 3. Escolha **Original** para manter os bytes recebidos ou **MP3** a 128, 192, 256 ou 320 kbps. O Ouvira verifica as taxas disponíveis e permite salvar a preferência. A conversão aceita áudio mono ou estéreo e até quatro horas de duração. Os créditos e a capa disponíveis no arquivo original são reaproveitados na biblioteca do Ouvira.
-4. Confirme em **Baixar**. Se a página oferecer várias faixas, você poderá escolher outra sem refazer a consulta. Acompanhe em **Novos downloads** ou pela notificação. Depois da verificação, procure a faixa na biblioteca em **Celular**. Arquivos de outros aplicativos são descobertos nas pastas locais acompanhadas.
+4. Confirme em **Baixar**. Selecione várias faixas na mesma consulta para baixá-las em lote. Acompanhe em **Baixados** ou pela notificação. Depois da verificação, procure a faixa em **Baixados** ou na biblioteca em **Celular**. Arquivos de outros aplicativos são descobertos nas pastas locais acompanhadas.
 
 ### Extrator de páginas e feeds
 
 O [extrator](../../app/src/main/java/app/ouvira/downloads/AudioPageExtractor.kt) usa [jsoup](https://jsoup.org/download) para ler HTML e XML no aparelho. Procura links de download identificados na página, anexos de feeds RSS ou Atom e respostas de áudio marcadas como anexo. A página pode indicar o formato no nome do arquivo, no tipo de mídia ou em um botão como “Baixar MP3”. Players, scripts e listas de streaming ficam fora da análise. Os links dos serviços musicais continuam no fluxo de catálogo.
 
-A [consulta](../../app/src/main/java/app/ouvira/downloads/AudioPageFetch.kt) só começa depois do toque em **Procurar áudios**. Aceita páginas públicas HTTPS de até 1 MiB e até três redirecionamentos no mesmo domínio. Mostra até 50 opções distintas. A partir de seis, é possível filtrar por título ou formato. Editar o link descarta a consulta. As regras do perfil e a preferência de rede também valem para a análise.
+A [consulta](../../app/src/main/java/app/ouvira/downloads/AudioPageFetch.kt) começa ao tocar em **Continuar** ou, para páginas recebidas por compartilhamento, após **Procurar áudios**. Aceita páginas públicas HTTPS de até 1 MiB e até três redirecionamentos no mesmo domínio. Mostra até 50 opções distintas. Editar o link descarta a consulta. As regras do perfil e a preferência de rede também valem para a análise.
 
 O servidor deve entregar o arquivo de áudio diretamente, sem redirecionamento, com um tipo de áudio compatível e até 200 MiB. O Ouvira verifica o conteúdo antes de publicar o arquivo. Endereços com parâmetros de consulta ou sem extensão reconhecida ficam apenas na memória. Depois que o processo é encerrado, pode ser preciso abrir a página e escolher a faixa outra vez. Uma parte já recebida só é aproveitada se o servidor confirmar a mesma versão do arquivo.
 
-A [fila de downloads](../../app/src/main/java/app/ouvira/downloads/PersonalDownloads.kt) usa uma tabela própria no [esquema 6](../../app/schemas/app.ouvira.LibraryDb/6.json). O [trabalho em segundo plano](../../app/src/main/java/app/ouvira/downloads/PersonalWorker.kt) usa WorkManager. A [gravação na pasta](../../app/src/main/java/app/ouvira/downloads/PersonalPublication.kt) verifica tamanho e conteúdo antes de registrar a faixa. A [busca online](../../app/src/main/java/app/ouvira/discovery/OnlineCatalog.kt) mantém os provedores simulados restritos aos testes.
+A [fila de downloads](../../app/src/main/java/app/ouvira/downloads/PersonalDownloads.kt) usa uma tabela própria. O [esquema 7](../../app/schemas/app.ouvira.LibraryDb/7.json) também registra as posições das faixas que ainda estão na fila de uma playlist. O [trabalho em segundo plano](../../app/src/main/java/app/ouvira/downloads/PersonalWorker.kt) usa WorkManager. A [gravação na pasta](../../app/src/main/java/app/ouvira/downloads/PersonalPublication.kt) verifica tamanho e conteúdo antes de registrar a faixa. A [busca online](../../app/src/main/java/app/ouvira/discovery/OnlineCatalog.kt) mantém os provedores simulados restritos aos testes.
 
 ## Experiência definida
 
@@ -196,7 +202,8 @@ Abra **Integrações e busca → Online** em um perfil sem restrições. Escolha
 - **YouTube sem login.** Esta é a opção inicial. A pesquisa consulta o site público e usa o NewPipe Extractor para ler os resultados no aparelho. A leitura dos links da descrição depende da confirmação da pessoa.
 - **YouTube com conta, opcional.** Para **Usar uma conta do YouTube**, confira a ativação da [YouTube Data API v3](https://developers.google.com/youtube/data/getting-started) e o cadastro do cliente Android com o pacote `app.ouvira` e a assinatura da instalação testada. O [login do Android](https://developer.android.com/identity/authorization) pede acesso de leitura do YouTube somente depois da confirmação. Um link de vídeo permite consultar título, canal e duração. A assinatura de depuração pode exigir um cadastro diferente do piloto.
 - **Spotify.** Para buscar por nome, registre o retorno `app.ouvira.spotify://oauth/callback` no aplicativo Spotify e forneça o identificador público pela variável de ambiente `OUVIRA_SPOTIFY_CLIENT_ID` ao compilar. O [fluxo PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow) usa o navegador e não pede escopos privados. Não use o segredo do cliente. Sem o identificador, o login fica desativado. Para uma faixa com link completo em `open.spotify.com`, **Consultar título no Spotify** usa o [oEmbed oficial](https://developer.spotify.com/personal/documentation/embeds/reference/oembed) sem login e ignora o HTML da resposta.
-- **YouTube Music.** A pesquisa sem login lista músicas com artista e duração. O Ouvira também reconhece links de faixas. Playlists abrem no próprio serviço.
+- **YouTube Music.** A pesquisa sem login lista músicas com artista e duração. O Ouvira também reconhece links de faixas e de playlists públicas.
+- **Playlist do YouTube ou do YouTube Music.** Cole ou compartilhe o link, escolha as faixas, o formato e a pasta e toque em **Baixar**. A playlist aparece na hora em **Playlists** e cada música entra na posição original quando termina. Baixar a mesma lista de novo repete só o que falta. Vídeos privados ou removidos ficam de fora.
 
 Os [testes de catálogo](../../app/src/test/java/app/ouvira/discovery/CatalogMetadataTest.kt) usam respostas fictícias. Para validar as contas reais, confira o login e o cancelamento, a consulta e a abertura na origem, a expiração da sessão e a mudança de perfil. Uma consulta de dados não deve criar pedido na fila de downloads.
 

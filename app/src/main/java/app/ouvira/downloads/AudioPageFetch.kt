@@ -12,7 +12,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.coroutineContext
 
 private const val PAGE_TOO_LARGE = "A página ultrapassa 1 MiB. Use o link direto do arquivo."
-private const val UNSUPPORTED_PAGE = "Use uma página com links para baixar áudio, um feed RSS ou Atom ou um arquivo de áudio."
+private const val UNSUPPORTED_PAGE = "Use um arquivo de áudio, uma playlist M3U ou uma página ou feed que ofereça áudio para baixar."
 private const val UNSAFE_ADDRESS = "Confira o endereço. Use um site público com HTTPS."
 
 internal fun publicDownloadConnection(url: URI): HttpURLConnection {
@@ -58,7 +58,7 @@ internal suspend fun findPageAudio(
                     connection.readTimeout = 10_000
                     connection.useCaches = false
                     connection.setRequestProperty("Accept-Encoding", "identity")
-                    connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/rss+xml,application/atom+xml,application/xml,text/xml")
+                    connection.setRequestProperty("Accept", (pageTypes + audioPlaylistTypes).joinToString(","))
                     val status = connection.responseCode
                     coroutineContext.ensureActive()
                     checkAccess()
@@ -80,13 +80,15 @@ internal suspend fun findPageAudio(
                             ?: throw PersonalSourceException(UNSUPPORTED_PAGE)
                         return@withTimeoutOrNull listOf(item)
                     }
-                    if (mime !in pageTypes) throw PersonalSourceException(UNSUPPORTED_PAGE)
+                    val playlist = mime in audioPlaylistTypes || (mime in setOf("text/plain", "application/octet-stream", "") &&
+                        current.path.endsWith(".m3u", ignoreCase = true))
+                    if (!playlist && mime !in pageTypes) throw PersonalSourceException(UNSUPPORTED_PAGE)
                     if (length != null && length > MAX_PAGE_BYTES) throw PersonalSourceException(PAGE_TOO_LARGE)
                     val body = connection.readPage(checkAccess)
                     if (length != null && length != body.size.toLong()) throw IOException()
                     coroutineContext.ensureActive()
                     checkAccess()
-                    return@withTimeoutOrNull extractPageAudio(current, body, type)
+                    return@withTimeoutOrNull if (playlist) extractPlaylistAudio(current, body) else extractPageAudio(current, body, type)
                 } finally {
                     connection.disconnect()
                 }

@@ -52,6 +52,12 @@ private const val VIDEO_CHANGED = "Não foi possível obter o áudio deste víde
 private const val VIDEO_NETWORK = "A conexão com o YouTube foi interrompida."
 private val blockRange = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)", RegexOption.IGNORE_CASE)
 
+/** YouTube refuses the whole network for a while. Waiting helps, while failing would discard a full playlist. */
+internal class VideoLimitException(message: String) : IOException(message)
+
+/** Expects an address that [publicYouTubeVideo] already normalized. */
+internal fun MusicPage.videoId() = url.substringAfter("v=")
+
 internal fun youTubeSource(address: String): MusicPage? = musicPage(address)?.publicYouTubeVideo()
 
 /** "Artist - Title" is the file name pattern that the library already reads. */
@@ -165,9 +171,9 @@ internal fun readVideo(page: MusicPage, height: Int, downloader: Downloader = Vi
     } catch (e: PersonalSourceException) {
         throw e
     } catch (_: ReCaptchaException) {
-        throw PersonalSourceException("O YouTube limitou as consultas desta rede. Tente mais tarde.")
+        throw VideoLimitException("O YouTube limitou as consultas desta rede. Tente mais tarde.")
     } catch (_: SignInConfirmNotBotException) {
-        throw PersonalSourceException("O YouTube pediu uma verificação para esta rede. Tente mais tarde ou use outra conexão.")
+        throw VideoLimitException("O YouTube pediu uma verificação para esta rede. Tente mais tarde ou use outra conexão.")
     } catch (_: ContentNotAvailableException) {
         throw PersonalSourceException("Vídeo indisponível, privado, pago ou com restrição de idade ou região.")
     } catch (_: ExtractionException) {

@@ -7,15 +7,15 @@ import android.text.format.Formatter
 import androidx.core.net.toUri
 import androidx.core.content.edit
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.triStateToggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -23,11 +23,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.net.URI
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,219 +85,286 @@ internal fun personalStatus(state:String, progress:Int, error:String):String {
     }
 }
 
-@Composable internal fun PersonalImport(vm:LibraryModel, options:Options, restricted:Boolean, revision:Long, confirmed:()->Unit) {
-    val text=vm.linkDraft ?: return
-    val owner=remember(vm){vm.app.profiles.active.id}
-    val access=MusicSearchAccess(owner,revision,restricted)
-    val catalog=vm.catalogDraft
-    val channel=vm.channelDraft
-    if(channel!=null && channel.access!=access) {
-        LaunchedEffect(channel) { if(vm.channelDraft===channel) vm.linkDraft=null }
-        return
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun PersonalImport(
+    vm: LibraryModel, options: Options, access: MusicSearchAccess, startScan: Boolean,
+    askNotifications: () -> Unit, editLink: (() -> Unit)? = null, confirmed: () -> Unit
+) {
+    val text = vm.linkDraft ?: return
+    val catalog = vm.catalogDraft
+    val channel = vm.channelDraft?.takeIf { it.access == access }
+    val service = remember(text) { musicPage(text) }
+    val video = service?.publicYouTubeVideo()?.let { page ->
+        vm.videoDraft?.takeIf { it.page == page } ?: YouTubeDraft(page)
     }
-    val service=remember(text){musicPage(text)}
-    val page=remember(text){sharedDownloadPage(text)}
-    val review=vm.pageReview?.takeIf { it.page==page && it.access==access }
-    val selected=review?.selected ?: channel?.direct
-    val video=service?.publicYouTubeVideo()?.let { page ->
-        vm.videoDraft?.takeIf { it.page==page } ?: YouTubeDraft(page)
-    }
-    val url=video?.page?.url?.let(::URI) ?: selected?.file?.url ?: remember(text){sharedAudioLink(text)}
-    LaunchedEffect(access) {
-        vm.pageReview?.takeIf { it.access!=access }?.let {
-            it.cancel()
-            vm.pageReview=null
-        }
-    }
-    val chooseFolder=LocalActions.current.personalTarget
-    // UNPICKED follows the saved preference until the person picks a format for this request.
+    val page = remember(text) { sharedDownloadPage(text) }
+    val review = vm.pageReview?.takeIf { it.page == page && it.access == access }
+    val offers = review?.options.orEmpty()
+    val direct = remember(text) { sharedAudioLink(text) }
+    val single = video?.page?.url?.let(::URI) ?: channel?.direct?.file?.url ?: direct
+    val isList = offers.size > 1
+    var excluded by rememberSaveable(review) { mutableStateOf(emptyList<Int>()) }
+    val selected = offers.filterIndexed { index, _ -> index !in excluded }
+    val count = if (single == null) selected.size else 1
     var picked by rememberSaveable { mutableIntStateOf(UNPICKED) }
     var saveDefault by rememberSaveable { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
-    val mp3Rates by produceState<List<Int>?>(null) {
-        value=withContext(Dispatchers.Default) { availableMp3Rates() }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val chooseFolder = LocalActions.current.personalTarget
+    val mp3Rates by produceState<List<Int>?>(null) { value = withContext(Dispatchers.Default) { availableMp3Rates() } }
+    val videoTools = vm.stack.lastOrNull() == "videoDownload"
+    val rates = listOf(0) + mp3Rates.orEmpty() + if (videoTools && video != null) VIDEO_FORMATS else emptyList()
+    val rate = catalog?.format?.bitrateKbps ?: picked.takeIf { it in rates }
+        ?: options.personalBitrate.takeIf { it in rates && picked == UNPICKED } ?: 0
+    fun dismiss() { if (!sending) vm.linkDraft = null }
+    fun scan() { if (page != null) AudioPageReview(page, access).start(vm) }
+    fun enqueue() {
+        if (sending || count == 0 || vm.app.downloadAccess() != access || access.isProtected) return
+        sending = true
+        failure = null
+        askNotifications()
+        scope.launch {
+            var processed = 0
+            try {
+                val inputs = if (single != null) listOf(single to channel?.direct)
+                    else selected.map { it.url to ReviewedAudio(it, access) }
+                var message = ""
+                for ((url, proof) in inputs) {
+                    if (vm.app.downloadAccess() != access) throw SecurityException()
+                    message = vm.app.enqueuePersonal(access.profile, url, options.personalTarget, rate,
+                        saveDefault && rate >= 0 && processed == 0, catalog, proof, video)
+                    processed++
+                }
+                vm.message(if (inputs.size == 1) message else "${inputs.size} faixas verificadas. Acompanhe em Baixados.")
+                if (vm.linkDraft == text && vm.app.downloadAccess() == access) {
+                    vm.linkDraft = null
+                    confirmed()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failure = if (processed == 0) "Confira o acesso e a pasta antes de tentar de novo."
+                    else "$processed faixas verificadas. Confira o acesso e a pasta para continuar."
+            } finally { sending = false }
+        }
     }
-    val rates=listOf(0)+mp3Rates.orEmpty()+if(video!=null) VIDEO_FORMATS else emptyList()
-    val wanted=if(picked==UNPICKED)options.personalBitrate else picked
-    val bitrate=catalog?.format?.bitrateKbps ?: wanted.takeIf { it in rates }
-    BackHandler {
-        if(review?.selected!=null && review.options.size>1) review.select(null) else vm.linkDraft=null
+    LaunchedEffect(page, access, startScan) {
+        if (startScan && review == null) scan()
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        Label(if(catalog==null)"Importar áudio por link" else "Baixar música",18)
-        if(restricted) {
-            Text("Downloads por link não estão disponíveis em perfis protegidos.")
-            TextButton(onClick={vm.linkDraft=null},modifier=Modifier.align(Alignment.End)){Text("Cancelar")}
-            return@Column
-        }
-        if(channel!=null) {
-            Text("Link publicado pelo canal no YouTube",fontWeight=FontWeight.Bold)
-            Text("Baixe apenas arquivos próprios ou autorizados de até 200 MiB.")
-        } else if(catalog==null && review==null && vm.videoDraft==null) {
-            Text("Cole o link HTTPS de uma página, feed ou arquivo. Baixe apenas áudios próprios ou autorizados de até 200 MiB.")
-            OutlinedTextField(text,{vm.linkDraft=it.take(4096)},modifier=Modifier.fillMaxWidth(),enabled=!sending,
-                label={Text("Link da página ou do arquivo")},maxLines=3,
-                isError=text.isNotBlank() && url==null && service==null && page==null)
-        } else if(catalog!=null) {
-            Text(catalog.recording.title, fontWeight=FontWeight.Bold)
-            Text(catalog.recording.artist+" • "+catalog.service.label)
-            Text(catalog.format.label)
-        }
-        if(video!=null) {
-            Text(video.title.ifBlank { "Vídeo do YouTube" },fontWeight=FontWeight.Bold)
-            Text("YouTube • Baixe apenas conteúdo próprio ou autorizado.")
-            key(video.page, access) {
-                val scope = rememberCoroutineScope()
-                var missing by remember { mutableStateOf(false) }
-                var repairing by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) {
-                    val profile = vm.app.profiles.active
-                    if (profile.id == owner && vm.app.downloadAccess() == access)
-                        missing = profile.missingVideoCovers(video.page).isNotEmpty()
+    LaunchedEffect(access) {
+        if (vm.channelDraft?.access?.let { it != access } == true) dismiss()
+        vm.pageReview?.takeIf { it.access != access }?.let { it.cancel(); vm.pageReview = null }
+    }
+
+    val colors = MaterialTheme.colorScheme
+    val supporting = when {
+        isList -> "${offers.size} faixas encontradas · ${page?.host.orEmpty()}"
+        catalog != null -> "${catalog.recording.artist} · ${catalog.service.label}"
+        channel != null -> "Link do canal · ${single?.host ?: page?.host.orEmpty()}"
+        video != null -> "YouTube"
+        page != null -> page.host
+        else -> single?.host ?: service?.service.orEmpty()
+    }
+    ModalBottomSheet(onDismissRequest = ::dismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.87f).padding(horizontal = 20.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Label(when {
+                        isList -> "Baixar playlist"
+                        single != null || offers.isNotEmpty() -> "Baixar música"
+                        else -> "Abrir link"
+                    }, 24, weight = FontWeight.ExtraBold)
+                    Text(supporting, maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
                 }
-                if (missing) {
-                    Text("Esta música já está na biblioteca. Você pode buscar só a capa do vídeo.")
-                    OutlinedButton(enabled = !sending && !repairing, onClick = {
-                        repairing = true
-                        scope.launch {
-                            try {
-                                val restored = vm.app.repairVideoCovers(video.page, access)
-                                if (restored) vm.linkDraft = null
-                                vm.message(if (restored) "Capa atualizada na biblioteca." else "Capa indisponível. Confira a conexão e tente novamente.")
-                            } catch (_: java.io.IOException) {
-                                vm.message("Não foi possível salvar a capa.")
-                            } finally { repairing = false }
+                IconButton(::dismiss, enabled = !sending) { Icon(I.Close, "Fechar") }
+            }
+            if (isList) {
+                DownloadQualityMenu(rate, rates, sending) { picked = it }
+                Text("Selecione os áudios próprios ou autorizados.", style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp))
+            }
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (page != null && offers.isEmpty()) item {
+                    when {
+                        review == null -> {
+                            Text("Consulte a página para ver os arquivos de áudio disponíveis.")
+                            TextButton(::scan) { Text("Procurar áudios") }
                         }
-                    }) { Text(if (repairing) "Buscando capa…" else "Recuperar capa") }
-                }
-            }
-            TextButton(enabled=!sending,onClick={
-                vm.sharedMusicPage=service
-                vm.linkDraft=null
-                vm.go("discover")
-            }){Text("Ver links do canal")}
-        } else if(service!=null) {
-            val kind = service.catalogLink()?.kind?.label ?: "Link"
-            Text("$kind • ${service.service}")
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                TextButton(onClick={vm.linkDraft=null}){Text("Cancelar")}
-                TextButton(onClick={
-                    vm.sharedMusicPage=service
-                    vm.linkDraft=null
-                    vm.go("discover")
-                }){Text("Ver na busca")}
-            }
-            return@Column
-        }
-        if(page!=null) {
-            PageOptions(page,review,sending,
-                analyze={AudioPageReview(page,access).start(vm)},
-                edit={vm.linkDraft=text},cancel={vm.linkDraft=null})
-            if(selected==null) return@Column
-        } else if(url!=null && catalog==null && video==null) {
-            Text("Origem • Link direto de "+url.host)
-            Text("Título • "+personalTitle(url))
-        }
-        Text("Pasta dos novos downloads • "+
-            if(options.personalTarget.isBlank())"ainda não escolhida" else folderName(options.personalTarget))
-        if(options.personalTarget.isNotBlank())TextButton(onClick=chooseFolder){Text("Alterar pasta")}
-        if(catalog==null) {
-            Label("Formato",15)
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                rates.forEach { rate -> FilterChip(bitrate==rate,{picked=rate},{Text(personalFormat(rate))}) }
-            }
-        }
-        if(mp3Rates==null && catalog==null) Text("Conferindo as opções de MP3…")
-        else if(bitrate==null)Text("O formato padrão não está disponível. Escolha outro.")
-        else if(bitrate>0 && catalog==null)Text("Converta somente se tiver autorização. O MP3 precisa de espaço extra. "+
-            "Uma taxa maior não recupera detalhes perdidos na origem.")
-        else if(bitrate<0)Text("O vídeo fica na pasta escolhida e não entra na lista de músicas. "+
-            "Se não houver essa resolução, o Ouvira baixa a mais próxima.")
-        // A video quality is a choice for one download. Audio stays the default for everything else.
-        if(bitrate==null || bitrate>=0) Row(Modifier.fillMaxWidth().toggleable(saveDefault,role=Role.Checkbox,onValueChange={saveDefault=it}),
-            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Checkbox(saveDefault,null)
-            Text("Usar como padrão")
-        }
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-            TextButton(onClick={vm.linkDraft=null}){Text("Cancelar")}
-            if(options.personalTarget.isBlank())TextButton(onClick=chooseFolder){Text("Escolher pasta")}
-            else TextButton(enabled=url!=null && bitrate!=null && !sending,onClick={
-                val source=url ?: return@TextButton
-                val rate=bitrate ?: return@TextButton
-                val target=options.personalTarget
-                val keep=saveDefault && rate>=0
-                if(vm.app.profiles.active.id!=owner || FamilyGate.isProtected(vm.app,owner))return@TextButton
-                sending=true
-                confirmed()
-                vm.task {
-                    try {
-                        vm.message(vm.app.enqueuePersonal(owner,source,target,rate,keep,catalog,selected,video))
-                        if(vm.linkDraft==text && vm.pageReview===review) {
-                            if(review!=null && review.options.size>1) review.select(null)
-                            else vm.linkDraft=null
+                        review.loading -> {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text("Procurando áudios…", Modifier.padding(top = 8.dp))
                         }
-                    } finally { sending=false }
+                        else -> {
+                            Text(review.error.orEmpty(), color = colors.error)
+                            TextButton(::scan) { Text("Tentar novamente") }
+                        }
+                    }
                 }
-            }){Text("Baixar")}
+                if (isList) {
+                    item {
+                        val checked = when (selected.size) {
+                            offers.size -> ToggleableState.On
+                            0 -> ToggleableState.Off
+                            else -> ToggleableState.Indeterminate
+                        }
+                        Row(Modifier.fillMaxWidth().triStateToggleable(checked, enabled = !sending, role = Role.Checkbox) {
+                            excluded = if (checked == ToggleableState.On) offers.indices.toList() else emptyList()
+                        }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TriStateCheckbox(checked, null, Modifier.padding(horizontal = 8.dp))
+                            Text("Selecionar tudo", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                            Text("$count/${offers.size}", color = colors.onSurfaceVariant)
+                        }
+                        if (offers.size == MAX_AUDIO_OPTIONS) Text("Mostrando até $MAX_AUDIO_OPTIONS faixas.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    items(offers.size) { index ->
+                        val offer = offers[index]
+                        val checked = index !in excluded
+                        val detail = listOfNotNull(offer.extension.uppercase(), offer.bytes?.let {
+                            Formatter.formatShortFileSize(context, it)
+                        }, durationLabel(offer.duration).takeIf { offer.duration > 0 }, offer.url.host).joinToString(" · ")
+                        Row(Modifier.fillMaxWidth().toggleable(checked, enabled = !sending, role = Role.Checkbox) {
+                            excluded = if (it) excluded - index else excluded + index
+                        }.heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Checkbox(checked, null, Modifier.padding(start = 8.dp))
+                            ReviewArtwork()
+                            Column(Modifier.weight(1f)) {
+                                Text(offer.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                                Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                            }
+                        }
+                    }
+                } else if (count > 0) item {
+                    val title = catalog?.recording?.title ?: video?.title?.ifBlank { "Áudio do YouTube" }
+                        ?: channel?.direct?.file?.title ?: offers.singleOrNull()?.title ?: single?.let(::personalTitle).orEmpty()
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ReviewArtwork()
+                        Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (!isList && count > 0) item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider()
+                        Label("Qualidade do áudio", 17, weight = FontWeight.Bold)
+                        if (catalog != null) Text(catalog.format.label)
+                        else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rates.forEach { value ->
+                                FilterChip(rate == value, { picked = value }, { Text(personalFormat(value)) }, enabled = !sending)
+                            }
+                        }
+                        when {
+                            mp3Rates == null && catalog == null -> Text("Conferindo opções de MP3…")
+                            rate < 0 -> Text("O vídeo fica na pasta escolhida e não entra na lista de músicas.")
+                            rate > 0 && catalog == null -> Text("A taxa de conversão não aumenta a qualidade da fonte.")
+                            rate == 0 -> Text("Mantém o arquivo de áudio da fonte.")
+                        }
+                        if (rate >= 0) Row(Modifier.fillMaxWidth().toggleable(saveDefault, enabled = !sending,
+                            role = Role.Checkbox, onValueChange = { saveDefault = it }).heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Checkbox(saveDefault, null)
+                            Text("Usar como padrão")
+                        }
+                        if (options.personalTarget.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(folderName(options.personalTarget), Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            TextButton(chooseFolder, enabled = !sending) { Text("Alterar pasta") }
+                        }
+                        Text("Baixe somente áudios próprios ou autorizados.", style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant)
+                    }
+                }
+                if (video != null) item { RecoverDownloadCover(vm, video, access) }
+                if (service != null && video == null && catalog == null) item {
+                    Text("Consulte este link nas integrações do Ouvira.")
+                    TextButton(onClick = {
+                        vm.sharedMusicPage = service
+                        vm.linkDraft = null
+                        vm.go("discover")
+                    }) { Text("Ver na busca") }
+                }
+            }
+            if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())
+            failure?.let { Text(it, color = colors.error) }
+            if (isList && options.personalTarget.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(folderName(options.personalTarget), Modifier.weight(1f), maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(chooseFolder, enabled = !sending) { Text("Alterar pasta") }
+                }
+            }
+            if (single != null || offers.isNotEmpty()) Button(
+                onClick = if (options.personalTarget.isBlank()) chooseFolder else ::enqueue,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = count > 0 && !sending
+            ) {
+                Icon(I.Download, null)
+                Spacer(Modifier.width(8.dp))
+                Text(when {
+                    options.personalTarget.isBlank() -> "Escolher pasta"
+                    isList -> "Baixar ($count)"
+                    else -> "Baixar"
+                })
+            }
+            Row(Modifier.align(Alignment.CenterHorizontally)) {
+                TextButton(::dismiss, enabled = !sending) { Text("Cancelar") }
+                if (editLink != null && page != null) TextButton(editLink, enabled = !sending) { Text("Editar link") }
+            }
         }
     }
 }
 
-@Composable private fun PageOptions(
-    page:URI, review:AudioPageReview?, sending:Boolean, analyze:()->Unit, edit:()->Unit, cancel:()->Unit
-) {
-    val chosen=review?.selected?.file
-    val context=LocalContext.current
-    fun details(item:OfferedAudio) = item.extension.uppercase() +
-        (item.bytes?.let { " • "+Formatter.formatShortFileSize(context,it) } ?: "")+" • "+item.url.host
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Text("Página • "+page.host,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
-        if(review!=null)TextButton(onClick=edit,enabled=!sending){Text("Editar link")}
-    }
-    when {
-        review==null -> Text("O Ouvira vai consultar a página. Você escolhe o áudio antes de baixar.")
-        review.loading -> {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text("Procurando áudios para baixar…")
+@Composable internal fun DownloadQualityMenu(rate: Int, rates: List<Int>, busy: Boolean, select: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.padding(top = 8.dp)) {
+        OutlinedButton({ open = true }, enabled = !busy) {
+            Icon(I.Headphones, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Qualidade · ${personalFormat(rate)}")
+            Icon(I.ArrowDropDown, null)
         }
-        review.error!=null -> Text(review.error.orEmpty())
-        chosen!=null -> {
-            Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    Text(chosen.title,fontWeight=FontWeight.Bold)
-                    Text(details(chosen),style=MaterialTheme.typography.bodyMedium)
-                    if(review.options.size>1)TextButton(onClick={review.select(null)},enabled=!sending) {
-                        Text("Escolher outro áudio")
-                    }
-                }
-            }
-        }
-        else -> {
-            var filter by remember(review){mutableStateOf("")}
-            val options=review.options
-            val matches=remember(filter,options) {
-                val needle=filter.trim().folded()
-                options.filter { needle in it.title.folded() || needle in it.extension }
-            }
-            Label(if(options.size==MAX_AUDIO_OPTIONS)"Escolha entre os primeiros $MAX_AUDIO_OPTIONS áudios"
-                else "Escolha um áudio • ${options.size} encontrados",16)
-            if(options.size>5) OutlinedTextField(filter,{filter=it.take(100)},singleLine=true,
-                label={Text("Filtrar por título ou formato")},modifier=Modifier.fillMaxWidth())
-            if(matches.isEmpty()) Text("Nenhum áudio com esse filtro.")
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max=260.dp)) {
-                items(matches) { file ->
-                    ItemRow(I.MusicNote,file.title,details(file)){review.select(file)}
-                }
+        DropdownMenu(open, { open = false }) {
+            rates.forEach { value ->
+                DropdownMenuItem(text = { Text(personalFormat(value)) }, onClick = {
+                    select(value)
+                    open = false
+                }, trailingIcon = { if (rate == value) Icon(I.Check, "Selecionado") })
             }
         }
     }
-    if(chosen==null) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-        TextButton(onClick=cancel){Text("Cancelar")}
-        if(review==null || review.error!=null) Button(onClick=analyze) {
-            Text(if(review==null)"Procurar áudios" else "Tentar novamente")
-        }
+}
+
+@Composable private fun ReviewArtwork() {
+    Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center) {
+        Icon(I.MusicNote, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
     }
+}
+
+@Composable private fun RecoverDownloadCover(vm: LibraryModel, video: YouTubeDraft, access: MusicSearchAccess) {
+    val scope = rememberCoroutineScope()
+    var missing by remember(video, access) { mutableStateOf(false) }
+    var repairing by remember(video, access) { mutableStateOf(false) }
+    LaunchedEffect(video, access) {
+        if (vm.app.downloadAccess() == access) missing = vm.app.profiles.active.missingVideoCovers(video.page).isNotEmpty()
+    }
+    if (missing) TextButton(enabled = !repairing, onClick = {
+        repairing = true
+        scope.launch {
+            try {
+                if (vm.app.repairVideoCovers(video.page, access)) {
+                    vm.linkDraft = null
+                    vm.message("Capa atualizada na biblioteca.")
+                } else vm.message("Capa indisponível. Confira a conexão e tente novamente.")
+            } catch (_: java.io.IOException) {
+                vm.message("Não foi possível salvar a capa.")
+            } finally { repairing = false }
+        }
+    }) { Text(if (repairing) "Buscando capa…" else "Recuperar capa") }
 }
 
 internal fun LazyListScope.personalQueue(jobs:List<PersonalDownload>,
