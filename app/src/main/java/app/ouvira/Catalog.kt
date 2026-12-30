@@ -50,6 +50,10 @@ class IdConverter {
 interface LibraryDao {
     @Query("SELECT * FROM listening") fun listening():Flow<List<Listening>>
     @Query("DELETE FROM listening") suspend fun clearListening()
+    @Query("UPDATE listening SET ms=MAX(ms,:ms) WHERE song=:id AND day=:day AND hour=:hour")
+    suspend fun mergeListening(id:String,day:Long,hour:Int,ms:Long)
+    @Query("UPDATE songs SET count=MAX(count,:plays), played=MAX(played,:last) WHERE id=:id")
+    suspend fun mergePlayback(id:String,plays:Int,last:Long)
     @Query("""SELECT song,SUM(ms) AS total FROM listening JOIN songs ON songs.id=song
         WHERE hidden=0 AND day BETWEEN :first AND :last GROUP BY song""")
     fun annualTimes(first:Long,last:Long):Flow<List<TrackTime>>
@@ -226,6 +230,9 @@ class Ouvira: Application(), androidx.work.Configuration.Provider {
     }
     fun change(transform:(Options)->Options) = changeFor(profiles.active.prefix,transform)
     private fun changeFor(prefix:String,transform:(Options)->Options) = scope.launch {
+        editOptions(prefix,transform)
+    }
+    internal suspend fun editOptions(prefix:String,transform:(Options)->Options) {
         preferences.edit { p ->
             val o = transform(prefs(p,prefix))
             fun set(k:String,v:Any) { if(v is Boolean) p[booleanPreferencesKey(prefix+k)] = v else p[stringPreferencesKey(prefix+k)] = v.toString() }

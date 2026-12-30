@@ -54,6 +54,18 @@ internal class OutputSettings(context:Context,profileId:String) {
         if(device!=mutable.value.device) mutable.value=selection(device)
     }
     private fun refresh(){ mutable.value=selection(mutable.value.device) }
+    fun portableSound()=PortableSound(mutable.value.general,manualSounds.map {
+        OutputTuning.decode(prefs.getString(it.key,null))
+    })
+    fun restoreSound(sound:PortableSound) {
+        prefs.edit(commit=true) {
+            putString("general",sound.general.name)
+            manualSounds.zip(sound.tunings).forEach { (output,tuning) ->
+                if(tuning!=null) putString(output.key,tuning.encode())
+            }
+        }
+        refresh()
+    }
     private fun save(key:String,tuning:OutputTuning) {
         prefs.edit { putString(key,tuning.encode()) }
         refresh()

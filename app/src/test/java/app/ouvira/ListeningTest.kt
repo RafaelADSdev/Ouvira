@@ -6,6 +6,41 @@ import org.junit.Test
 
 class ListeningTest {
     private val song=Song("a","f","Sol","Ana","Ar","f","a","audio/mpeg")
+    @Test fun liveTimeContinuesAcrossWritesTrackChangesAndPauses(){
+        val meter=ListeningMeter()
+        val saved=mutableListOf<Listening>()
+        val wall=Instant.parse("2026-01-01T17:40:00Z").toEpochMilli()
+        fun update(id:String,t:Long,force:Boolean=true){
+            saved+=meter.update(id,t,wall+t,ZoneOffset.UTC,force)
+        }
+        fun visible(t:Long)=ListeningSnapshot(saved,meter.active).rows(t,wall+t,ZoneOffset.UTC)
+        update("a",0)
+        update("a",5000,false)
+        assertTrue(saved.isEmpty())
+        assertEquals(5000L,visible(5000).single().ms)
+        assertEquals(10000L,visible(10000).sumOf { it.ms })
+        update("a",10000,false)
+        assertEquals(10000L,visible(10000).sumOf { it.ms })
+        update("b",11450)
+        assertEquals(11450L,visible(12000).filter { it.song=="a" }.sumOf { it.ms })
+        assertEquals(550L,visible(12000).last().ms)
+        update("",12000)
+        assertEquals(12000L,visible(80000).sumOf { it.ms })
+        update("a",80000)
+        assertEquals(13000L,visible(81000).sumOf { it.ms })
+    }
+
+    @Test fun liveTimeRespectsPeriodBoundariesAndSecondsBeyondOneHour(){
+        val wall=Instant.parse("2027-01-01T00:00:02Z").toEpochMilli()
+        val rows=ListeningSnapshot(emptyList(),ListeningSegment("a",0)).rows(5000,wall,ZoneOffset.UTC)
+        val today=LocalDate.of(2027,1,1)
+        val current=report(rows,listOf(song),PeriodFilter.MONTH,today)
+        assertEquals(2000L,current.total)
+        assertEquals(2000L,current.hours[0])
+        assertEquals(3000L,report(rows,listOf(song),PeriodFilter.YEAR,today.minusDays(1)).total)
+        assertEquals("1 h 1 min 2 s",listeningTime(3662000))
+        assertEquals("8 min 12 s",listeningTime(492000))
+    }
     @Test fun meterSplitsMidnightAndExcludesPausedTime(){
         val meter=ListeningMeter()
         val midnight=Instant.parse("2026-01-01T00:00:00Z").toEpochMilli()

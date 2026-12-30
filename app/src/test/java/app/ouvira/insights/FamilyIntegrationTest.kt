@@ -50,6 +50,35 @@ class FamilyIntegrationTest {
         assertFalse(FamilyGate.isProtected(app,"local"))
     }
 
+    @Test fun liveSnapshotIncludesEachCheckpointOnceAndResetsOnClear()=runBlocking(Dispatchers.IO) {
+        val privacy=app.profiles.active.privacy
+        val generation=privacy.generation
+        val live=ListeningSegment("s",1000)
+        privacy.save(emptyList(),generation,live)
+        suspend fun total(at:Long)=privacy.snapshots().first().rows(at,at,java.time.ZoneOffset.UTC).sumOf { it.ms }
+        assertEquals(4000L,total(5000))
+        assertTrue(app.dao.listening().first().isEmpty())
+        privacy.save(live.rows(11000,11000,java.time.ZoneOffset.UTC),generation,ListeningSegment("s",11000))
+        assertEquals(11000L,total(12000))
+        privacy.clear()
+        privacy.save(emptyList(),generation,live)
+        assertEquals(0L,total(13000))
+    }
+
+    @Test fun disablingSavesTheVisibleSecondsAndStopsTheLiveClock()=runBlocking(Dispatchers.IO) {
+        val privacy=app.profiles.active.privacy
+        val start=android.os.SystemClock.elapsedRealtime()-2500L
+        val generation=privacy.generation
+        privacy.save(emptyList(),generation,ListeningSegment("s",start))
+        privacy.enable(false)
+        val snapshot=privacy.snapshots().first()
+        assertNull(snapshot.active)
+        assertTrue(snapshot.saved.sumOf { it.ms }>=2500L)
+        privacy.enable(true)
+        privacy.save(emptyList(),generation,ListeningSegment("s",start))
+        assertEquals(snapshot,privacy.snapshots().first())
+    }
+
     @Test fun clearingDiscardsPendingWritesAndPausingStopsCollection()=runBlocking(Dispatchers.IO) {
         val privacy=app.profiles.active.privacy
         val rows=listOf(Listening("s",101,17,3000))

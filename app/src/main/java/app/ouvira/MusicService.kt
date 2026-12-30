@@ -84,12 +84,14 @@ class MusicService:MediaLibraryService(),Player.Listener {
         val privacy=profile.privacy
         val generation=privacy.generation
         if(measuredGeneration!=generation) { meter=ListeningMeter();measuredGeneration=generation }
+        val previous=meter.active
         val rows=meter.update(if(privacy.enabled)id else "",android.os.SystemClock.elapsedRealtime(),System.currentTimeMillis(),
             java.time.ZoneId.systemDefault(),force)
-        if(rows.isNotEmpty()) app.scope.launch {
+        val next=meter.active
+        if(rows.isNotEmpty() || previous!=next) app.scope.launch {
             try {
-                privacy.save(rows,generation)
-                catalog.refresh(library,CarChange.LISTENING)
+                privacy.save(rows,generation,next)
+                if(rows.isNotEmpty())catalog.refresh(library,CarChange.LISTENING)
             }
             catch(e:android.database.sqlite.SQLiteException){ app.notices.tryEmit("Não foi possível salvar a escuta.") }
         }

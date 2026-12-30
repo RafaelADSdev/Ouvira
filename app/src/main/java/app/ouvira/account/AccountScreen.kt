@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -37,20 +38,29 @@ import kotlinx.coroutines.launch
 @Composable
 fun AccountScreen(vm: LibraryModel, onBack: () -> Unit, onSync: () -> Unit) {
     val account = remember(vm.app) { OuviraAccount.repository(vm.app) }
-    val profileId = vm.app.profiles.active.id
+    val profile = vm.app.profiles.active
+    val profileId = profile.id
     Column(Modifier.fillMaxSize()) {
         Top("Conta Ouvira", onBack)
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp).padding(top = 16.dp, bottom = LocalPlayerInset.current + 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            verticalArrangement = Arrangement.spacedBy(12.dp)) content@{
             if (account == null) {
                 Text("Modo visitante", style = MaterialTheme.typography.titleLarge)
                 Text("Esta instalação está sem acesso à Conta Ouvira. Se você recebeu um convite, fale com quem enviou. Sua biblioteca continua disponível.")
             } else {
                 AccountContent(account, profileId, { vm.app.profiles.active.id == profileId }, onSync)
             }
+            if (!FamilyGate.isProtected(vm.app, profileId)) {
+                HorizontalDivider()
+                androidx.compose.runtime.key(profile) { GoogleBackupSection(vm.app, profile) }
+            }
+            if (account != null && account.view.collectAsState().value[profileId]?.mode != AccountMode.SIGNED_IN) {
+                return@content
+            }
+            HorizontalDivider()
             Text("Recursos online", style = MaterialTheme.typography.titleMedium)
-            Text("Para usar estes recursos, entre na conta e vincule este aparelho em Sincronização.")
+            Text(if (account == null) "Disponíveis em instalações com acesso à Conta Ouvira." else "Vincule este aparelho em Sincronização para ativar estes recursos.")
             for ((route, title) in listOf(
                 "collection" to "Sincronizar biblioteca",
                 "shared" to "Seleções compartilhadas",
@@ -74,9 +84,10 @@ private fun AccountContent(account: AccountRepository, profileId: String, isActi
     val diagnostic by account.diagnostic.collectAsState()
     val settings = diagnostic?.settings
     var busy by remember(profileId) { mutableStateOf(false) }
-    var browserNotice by remember(profileId) { mutableStateOf<String?>(null) }
-    var email by remember(profileId) { mutableStateOf("") }
-    var password by remember(profileId) { mutableStateOf("") }
+    var browserNotice by remember(profileId, state?.mode) { mutableStateOf<String?>(null) }
+    var showEmail by remember(profileId, state?.mode) { mutableStateOf(false) }
+    var email by remember(profileId, state?.mode) { mutableStateOf("") }
+    var password by remember(profileId, state?.mode) { mutableStateOf("") }
 
     fun perform(action: suspend () -> Unit) {
         if (busy || !isActive()) return
@@ -111,59 +122,84 @@ private fun AccountContent(account: AccountRepository, profileId: String, isActi
         }
         AccountMode.STORAGE_ERROR -> Text("Sessão indisponível", style = MaterialTheme.typography.titleLarge)
         AccountMode.VISITOR -> {
-            Text("Modo visitante", style = MaterialTheme.typography.titleLarge)
-            Text("Sua biblioteca continua disponível sem conta.")
-            if (settings?.emailEnabled == false) {
-                Text(ACCOUNT_EMAIL_UNAVAILABLE)
-            } else {
-                Text("Se você já tem acesso ao piloto, entre com seu e-mail e sua senha.")
-                OutlinedTextField(email, { email = it.take(254) }, Modifier.fillMaxWidth(), enabled = !busy,
-                    label = { Text("E-mail") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                OutlinedTextField(password, { password = it.take(512) }, Modifier.fillMaxWidth(), enabled = !busy,
-                    label = { Text("Senha") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation())
-                val canSubmit = !busy && validAccountEmail(email.trim())
-                fun submit(signUp: Boolean) {
-                    val address = email
-                    val secret = password
-                    password = ""
-                    perform { account.authenticate(profileId, address, secret, signUp) }
-                }
-                Button(onClick = { submit(false) }, enabled = canSubmit && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-                    Text("Entrar")
-                }
-                if (settings?.canSignUp == true) {
-                    OutlinedButton(onClick = { submit(true) }, enabled = canSubmit && password.length >= 6,
-                        modifier = Modifier.fillMaxWidth()) { Text("Criar conta") }
+            Text("Entre na sua conta", style = MaterialTheme.typography.titleLarge)
+            Text("Use o e-mail do convite para sincronizar sua coleção e suas filas. Você também pode continuar como visitante.")
+            ProviderChoices(!busy) { provider ->
+                password = ""
+                perform {
+                    account.checkSettings()
+                    if (!isActive()) return@perform
+                    val result = account.diagnostic.value
+                    if (result?.settings == null || provider !in result.settings.providers) {
+                        browserNotice = if (result?.settings == null) result?.notice ?: "Confira a conexão."
+                            else "O login com ${provider.label} ainda não foi habilitado no servidor. Use seu convite por e-mail."
+                        return@perform
+                    }
+                    val url = account.beginOAuth(profileId, provider) ?: return@perform
+                    if (!isActive()) return@perform
+                    val browser = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+                    try {
+                        context.startActivity(browser)
+                    } catch (_: ActivityNotFoundException) {
+                        browserNotice = "Nenhum navegador está disponível para abrir o login."
+                    } catch (_: SecurityException) {
+                        browserNotice = "Não foi possível abrir o navegador para iniciar o login."
+                    }
                 }
             }
-            for (provider in settings?.providers.orEmpty()) {
-                OutlinedButton(onClick = {
-                    password = ""
-                    perform {
-                        val url = account.beginOAuth(profileId, provider) ?: return@perform
-                        if (!isActive()) return@perform
-                        val browser = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
-                        try {
-                            context.startActivity(browser)
-                        } catch (_: ActivityNotFoundException) {
-                            browserNotice = "Nenhum navegador está disponível para abrir o login."
-                        } catch (_: SecurityException) {
-                            browserNotice = "Não foi possível abrir o navegador para iniciar o login."
-                        }
+            browserNotice?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            TextButton(onClick = { showEmail = !showEmail; password = ""; browserNotice = null },
+                enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (showEmail) "Ocultar e-mail e senha" else "Entrar com e-mail e senha")
+            }
+            if (showEmail) {
+                if (settings?.emailEnabled == false) {
+                    Text(ACCOUNT_EMAIL_UNAVAILABLE)
+                } else {
+                    Text("Use o e-mail e a senha do seu convite.")
+                    OutlinedTextField(email, { email = it.take(254) }, Modifier.fillMaxWidth(), enabled = !busy,
+                        label = { Text("E-mail") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    OutlinedTextField(password, { password = it.take(512) }, Modifier.fillMaxWidth(), enabled = !busy,
+                        label = { Text("Senha") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation())
+                    val canSubmit = !busy && validAccountEmail(email.trim())
+                    fun submit(signUp: Boolean) {
+                        val address = email
+                        val secret = password
+                        password = ""
+                        perform { account.authenticate(profileId, address, secret, signUp) }
                     }
-                }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Continuar com ${provider.label}") }
+                    Button(onClick = { submit(false) }, enabled = canSubmit && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                        Text("Entrar")
+                    }
+                    if (settings?.canSignUp == true) {
+                        OutlinedButton(onClick = { submit(true) }, enabled = canSubmit && password.length >= 6,
+                            modifier = Modifier.fillMaxWidth()) { Text("Criar conta") }
+                    }
+                }
             }
         }
     }
     if (state != null && state.mode != AccountMode.VISITOR) {
         TextButton(onClick = { perform { account.logout(profileId) } }, enabled = !busy) { Text("Sair desta conta") }
     }
-    (browserNotice ?: state?.notice)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    if (state != null) {
+    state?.notice?.takeIf { browserNotice == null }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    if (showEmail) {
         OutlinedButton(onClick = { perform { account.checkSettings() } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text("Verificar opções de acesso")
         }
         diagnostic?.let { Text(it.notice, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+internal fun ProviderChoices(enabled: Boolean, onProvider: (AccountProvider) -> Unit) {
+    Button(onClick = { onProvider(AccountProvider.GOOGLE) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text("Continuar com Google")
+    }
+    for (name in listOf(AccountProvider.MICROSOFT.label, "Apple")) {
+        OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
+            Text("$name · Em breve")
+        }
     }
 }

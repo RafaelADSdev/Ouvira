@@ -4,6 +4,9 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -12,23 +15,52 @@ import kotlinx.coroutines.withContext
 internal class ListeningPrivacy(private val owner:ProfileLibrary,app:Ouvira) {
     private val prefs=app.getSharedPreferences("ouvira_listening",0)
     private val lock=Mutex()
+    private val revision=MutableStateFlow(0L)
+    private var active:ListeningSegment?=null
     @Volatile var enabled=prefs.getBoolean(owner.id,true)
         private set
     @Volatile var generation=0L
         private set
-    suspend fun save(rows:List<Listening>,expected:Long)=lock.withLock {
-        if(enabled && expected==generation)owner.db.dao().record(rows)
+    // Read both sides of the last checkpoint together. A Room emission alone could
+    // count the last ten seconds twice, or drop them until the query completes.
+    fun snapshots()=revision.map {
+        lock.withLock { ListeningSnapshot(owner.db.dao().listening().first(),active) }
+    }
+    private fun publish(segment:ListeningSegment?) {
+        active=segment
+        revision.value++
+    }
+    internal suspend fun <T> mergeBackup(expected:Long,merge:suspend ()->T):T=lock.withLock {
+        check(enabled && generation==expected)
+        merge().also { revision.value++ }
+    }
+    suspend fun save(rows:List<Listening>,expected:Long,next:ListeningSegment?=null)=lock.withLock {
+        if(enabled && expected==generation) {
+            try {
+                if(rows.isNotEmpty())owner.db.dao().record(rows)
+            } finally {
+                publish(next)
+            }
+        }
     }
     suspend fun enable(value:Boolean):Unit=withContext(Dispatchers.IO) {
         lock.withLock {
+            if(value==enabled) return@withLock
+            val last=active?.rows(android.os.SystemClock.elapsedRealtime(),System.currentTimeMillis(),
+                java.time.ZoneId.systemDefault()).orEmpty()
             check(prefs.edit().putBoolean(owner.id,value).commit())
             enabled=value
             generation++
+            try {
+                if(!value && last.isNotEmpty())owner.db.dao().record(last)
+            } finally {
+                publish(null)
+            }
         }
     }
     suspend fun clear()=lock.withLock {
         generation++
-        owner.db.dao().clearListening()
+        try { owner.db.dao().clearListening() } finally { publish(null) }
     }
 }
 

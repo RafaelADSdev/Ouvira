@@ -51,6 +51,10 @@ internal class LibraryBackupStore(private val app: Ouvira, private val profile: 
     suspend fun preview(uri: Uri): LibraryBackupPreview = withContext(Dispatchers.IO) {
         checkProfile()
         val backup = app.contentResolver.openInputStream(uri)?.use(::readLibraryBackup) ?: throw IOException()
+        preview(backup)
+    }
+
+    suspend fun preview(backup: LibraryBackup): LibraryBackupPreview =
         transaction { dao ->
             val rows = dao.visibleRows()
             val visible = allowed(rows, exporting = false)
@@ -58,9 +62,8 @@ internal class LibraryBackupStore(private val app: Ouvira, private val profile: 
             checkAccess(rows, visible, exporting = false)
             LibraryBackupPreview(backup, plan)
         }
-    }
 
-    suspend fun restore(preview: LibraryBackupPreview): LibraryBackupRestore = transaction { dao ->
+    suspend fun restore(preview: LibraryBackupPreview, history: BackupHistory? = null): LibraryBackupRestore = transaction { dao ->
         val rows = dao.visibleRows()
         val visible = allowed(rows, exporting = false)
         val plan = plan(dao, preview.backup, visible)
@@ -83,7 +86,33 @@ internal class LibraryBackupStore(private val app: Ouvira, private val profile: 
             dao.saveSession(SavedSession(UUID.randomUUID().toString(), session.name, savedAt, queue))
         }
         checkAccess(rows, visible, exporting = false)
+        history?.merge(dao,plan.matches)
         LibraryBackupRestore.Applied(plan)
+    }
+
+    suspend fun googleBackup(includeHistory:Boolean): ProfileBackup = transaction { dao ->
+        check(!FamilyGate.isProtected(app,profile.id))
+        val rows=dao.visibleRows()
+        val visible=allowed(rows,exporting=true)
+        val index=LibraryIndex(visible)
+        val sessions=dao.sessions().first().filter { it.queue.localOnlyIds.isEmpty() }.toMutableList()
+        for (named in MultiQueueStore(app,profile.id).read().queues) {
+            if (!named.automatic && named.queue.localOnlyIds.isEmpty()) {
+                sessions.add(SavedSession(named.id,named.name,named.savedAt,named.queue))
+            }
+        }
+        dao.checkpoint()?.takeIf { it.ids.isNotEmpty() && it.localOnlyIds.isEmpty() }?.let {
+            sessions.add(SavedSession("current","Fila do backup",0,it))
+        }
+        val export=prepareLibraryBackup(index,dao.lists().first(),sessions)
+        val history=if(includeHistory) {
+            check(profile.privacy.enabled)
+            BackupHistory.capture(index,dao.listening().first())
+        } else null
+        val options=app.readOptionsFor(profile.id)
+        checkAccess(rows,visible,exporting=true)
+        ProfileBackup(export.backup,portableOptions(options),profile.sound.portableSound(),history,
+            export.omittedPlaylists+export.omittedSessions,PortableDj.capture(index,DjPreferences(app,profile).read()))
     }
 
     suspend fun checkExport() {

@@ -9,28 +9,41 @@ import java.util.Locale
 data class Listening(val song:String,val day:Long,val hour:Int,val ms:Long)
 
 // Measure elapsed playback, independent of media position, seeks and wall-clock changes.
-class ListeningMeter {
-    private var active=""
-    private var since=0L
-    fun update(id:String,elapsed:Long,wall:Long,zone:ZoneId,force:Boolean=true):List<Listening> {
+internal data class ListeningSegment(val song:String,val since:Long) {
+    fun rows(elapsed:Long,wall:Long,zone:ZoneId):List<Listening> {
         val delta=elapsed-since
-        if(!force && id==active && delta<10000) return emptyList()
-        val previous=active
-        active=id
-        since=elapsed
-        if(previous.isBlank() || delta<=0) return emptyList()
+        if(delta<=0) return emptyList()
         var start=wall-delta
         return buildList {
             while(start<wall) {
                 val time=Instant.ofEpochMilli(start).atZone(zone)
                 val next=minOf(wall,time.truncatedTo(java.time.temporal.ChronoUnit.HOURS)
                     .plusHours(1).toInstant().toEpochMilli().coerceAtLeast(start+1))
-                add(Listening(previous,time.toLocalDate().toEpochDay(),time.hour,next-start))
+                add(Listening(song,time.toLocalDate().toEpochDay(),time.hour,next-start))
                 start=next
             }
         }
     }
 }
+
+class ListeningMeter {
+    internal var active:ListeningSegment?=null
+        private set
+    fun update(id:String,elapsed:Long,wall:Long,zone:ZoneId,force:Boolean=true):List<Listening> {
+        val previous=active
+        if(!force && previous!=null && previous.song==id && elapsed-previous.since<10000) return emptyList()
+        active=if(id.isBlank()) null else ListeningSegment(id,elapsed)
+        return previous?.rows(elapsed,wall,zone).orEmpty()
+    }
+}
+
+internal data class ListeningSnapshot(val saved:List<Listening>,val active:ListeningSegment?) {
+    fun rows(elapsed:Long,wall:Long,zone:ZoneId):List<Listening> =
+        if(active==null) saved else saved+active.rows(elapsed,wall,zone)
+}
+
+internal fun listeningTime(ms:Long)=if(ms<3600000) durationLabel(ms)
+    else "${durationLabel(ms)} ${ms/1000%60} s"
 
 enum class PeriodFilter(val label:String) { WEEK("Semana"), MONTH("Mês"), YEAR("Ano"), ALL("Tudo") }
 val ptBR=Locale.forLanguageTag("pt-BR")

@@ -18,11 +18,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.*
 
-@Composable private fun Dial(r:Report) {
+private val clockFormat=DateTimeFormatter.ofPattern("HH:mm",ptBR)
+
+@Composable private fun Dial(r:Report,now:LocalTime?) {
     val accent=lilac
     val faint=muted.copy(alpha=.2f)
     Box(Modifier.widthIn(max=310.dp).fillMaxWidth().aspectRatio(1f),contentAlignment=Alignment.Center){
@@ -41,12 +50,17 @@ import kotlin.math.*
                 drawLine(if(ms==0L)faint else accent.copy(alpha=.42f+.58f*level),
                     point(.49f),end,radius*.078f,StrokeCap.Round)
             }
+            if(now!=null){
+                val angle=now.toSecondOfDay()*PI/43200-PI/2
+                val position=center+Offset(cos(angle).toFloat(),sin(angle).toFloat())*radius
+                drawCircle(accent,4.dp.toPx(),position)
+            }
         }
         listOf(Alignment.TopCenter,Alignment.CenterEnd,Alignment.BottomCenter,Alignment.CenterStart)
             .forEachIndexed { i,a->Label("${i*6}",13,muted,FontWeight.Bold,Modifier.align(a)) }
         Column(horizontalAlignment=Alignment.CenterHorizontally){
-            Label(r.clock,24,ink,FontWeight.ExtraBold)
-            Label(r.phase,12,muted)
+            Label(now?.format(clockFormat) ?: r.clock,24,ink,FontWeight.ExtraBold)
+            Label(if(now!=null)"agora" else "pico",12,muted)
         }
     }
 }
@@ -77,13 +91,20 @@ import kotlin.math.*
 }
 
 @Composable fun ListeningScreen(vm:LibraryModel,songs:Map<String,Song>,dynamic:Boolean){
-    val history by remember(vm){vm.dao.listening()}.collectAsStateWithLifecycle(null)
+    val profile=vm.app.profiles.active
+    val privacy=profile.privacy
+    val history by remember(privacy){privacy.snapshots()}.collectAsStateWithLifecycle(null)
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
     var filter by rememberSaveable { mutableStateOf(PeriodFilter.MONTH) }
     var offset by rememberSaveable { mutableLongStateOf(0) }
     var category by rememberSaveable { mutableIntStateOf(0) }
     var replay by remember { mutableStateOf<Report?>(null) }
     var today by remember { mutableStateOf(LocalDate.now()) }
-    LaunchedEffect(Unit){while(true){delay(60000);today=LocalDate.now()}}
+    LaunchedEffect(lifecycle){
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            while(isActive){ today=LocalDate.now();delay(60000) }
+        }
+    }
     val end=when(filter){
         PeriodFilter.MONTH->today.withDayOfMonth(1).plusMonths(1-offset).minusDays(1)
         PeriodFilter.YEAR->today.withDayOfYear(1).plusYears(1-offset).minusDays(1)
@@ -99,7 +120,6 @@ import kotlin.math.*
             end.minusDays(end.dayOfWeek.value-1L).format(fmt)+" – "+end.format(fmt)
         }
     }
-    val privacy=vm.app.profiles.active.privacy
     var measuring by remember(privacy){ mutableStateOf(privacy.enabled) }
     var confirmClear by remember { mutableStateOf(false) }
     if(confirmClear)AlertDialog(onDismissRequest={confirmClear=false},
@@ -111,12 +131,33 @@ import kotlin.math.*
             vm.task { privacy.clear(); vm.message("Tempos de escuta apagados.") }
         }){Text("Apagar")}})
     val data=history
-    var result by remember(filter,end){mutableStateOf<Report?>(null)}
-    LaunchedEffect(data,songs,filter,end){
-        if(data!=null)result=withContext(Dispatchers.Default){
-            val visible=if(FamilyGate.isProtected(vm.app,vm.app.profiles.active.id))
-                data.filter { it.song in songs } else data
-            report(visible,songs,filter,end)
+    var result by remember(privacy,filter,end){mutableStateOf<Report?>(null)}
+    var now by remember(privacy,filter,end){mutableStateOf<LocalTime?>(null)}
+    val currentPeriod=end==today
+    LaunchedEffect(data,songs,filter,end,currentPeriod,lifecycle){
+        if(data==null)return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            val visible=withContext(Dispatchers.Default){
+                if(!FamilyGate.isProtected(vm.app,profile.id))data else ListeningSnapshot(data.saved.filter { it.song in songs },
+                    data.active?.takeIf { it.song in songs })
+            }
+            val live=currentPeriod && visible.active!=null
+            while(isActive){
+                val elapsed=android.os.SystemClock.elapsedRealtime()
+                val wall=System.currentTimeMillis()
+                val zone=ZoneId.systemDefault()
+                val local=Instant.ofEpochMilli(wall).atZone(zone)
+                if(local.toLocalDate()!=today){ today=local.toLocalDate();break }
+                val next=withContext(Dispatchers.Default){
+                    report(visible.rows(elapsed,wall,zone),songs,filter,end)
+                }
+                result=next
+                now=if(live)local.toLocalTime() else null
+                if(!live)break
+                // Align the next frame to the counter, without accumulating rendering delays.
+                val due=elapsed+1000-next.total%1000
+                delay((due-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(50))
+            }
         }
     }
     val r=result
@@ -143,7 +184,7 @@ import kotlin.math.*
                             privacy.enable(enabled)
                             measuring=privacy.enabled
                         } })
-                        TextButton({confirmClear=true},enabled=!history.isNullOrEmpty()){Text("Apagar")}
+                        TextButton({confirmClear=true},enabled=data!=null && (data.saved.isNotEmpty() || data.active!=null)){Text("Apagar")}
                     }
                     if(!measuring) Label("Medição pausada. Os tempos já salvos permanecem disponíveis.",13,muted,lines=3)
                 }
@@ -160,12 +201,13 @@ import kotlin.math.*
                     return@LazyColumn
                 }
                 item { StatBox("Relógio de escuta"){
-                    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Dial(r)}
+                    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){Dial(r,now)}
+                    if(now!=null)Label("Pico de escuta · ${r.clock} (${r.phase})",13,muted,lines=2)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        listOf("Tempo ouvido" to durationLabel(r.total),"Sequência" to dayCount(r.streak)).forEach { (name,value)->
+                        listOf("Tempo ouvido" to listeningTime(r.total),"Sequência" to dayCount(r.streak)).forEach { (name,value)->
                             Column(Modifier.weight(1f).background(MaterialTheme.colorScheme.secondaryContainer,RoundedCornerShape(18.dp)).padding(12.dp)){
                                 Label(name,12,muted)
-                                Label(value,18,lilac,FontWeight.ExtraBold,lines=2)
+                                Label(value,18,lilac,FontWeight.ExtraBold,lines=3)
                             }
                         }
                     }
@@ -188,7 +230,10 @@ import kotlin.math.*
                 }
                 item {
                     val online=vm.app.online()
-                    val insight=remember(r,songs,online){listeningInsight(r,songs.values,online)}
+                    val suggestionState=produceState<ListeningInsight?>(null,r,songs,online){
+                        value=withContext(Dispatchers.Default){listeningInsight(r,songs.values,online)}
+                    }
+                    val insight=suggestionState.value
                     if(insight!=null)StatBox("Seu ritmo"){
                         Label(insight.summary,14,muted,lines=5)
                         insight.song?.let { suggestion->

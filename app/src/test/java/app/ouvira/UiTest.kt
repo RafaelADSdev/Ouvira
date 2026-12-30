@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import org.junit.*
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -133,6 +134,24 @@ class UiTest {
         compose.onNodeWithText("Seleção para amigos").assertExists()
         compose.onNodeWithText("Biblioteca do PC").performScrollTo().performClick()
         compose.onNodeWithText("Ouça aqui as músicas do seu computador").assertExists()
+    }
+
+    @Test fun accountShowsProvidersAndIndependentBackupWithoutStartingAuthorization(){
+        org.junit.Assume.assumeTrue(BuildConfig.OUVIRA_SUPABASE_URL.isNotBlank())
+        compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Conta Ouvira").performClick()
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Continuar com Google").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Continuar com Google").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Continuar com Microsoft").assertDoesNotExist()
+        compose.onNodeWithText("Microsoft · Em breve").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Apple · Em breve").assertIsNotEnabled()
+        compose.onNodeWithText("Conectar Google Drive").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Senha").assertDoesNotExist()
+        compose.onNodeWithText("Entrar com e-mail e senha").performScrollTo().performClick()
+        compose.onNodeWithText("Senha").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun noCloudConfigurationKeepsVisitorAndLocalSessions(){
@@ -342,6 +361,49 @@ class UiTest {
         compose.onNodeWithText("Restaurar padrão").performScrollTo().performClick()
         awaitPreset(EqPreset.FLAT)
         compose.onNodeWithText("Padrão").assertExists()
+    }
+
+    @Test fun listeningTicksBeforeFirstDatabaseWriteAndStopsWhenPaused(){
+        val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        val privacy=app.profiles.active.privacy
+        compose.onNodeWithContentDescription("Minha escuta").performClick()
+        val start=android.os.SystemClock.elapsedRealtime()
+        runBlocking(Dispatchers.IO){
+            privacy.save(emptyList(),privacy.generation,ListeningSegment("a",start))
+        }
+        val looper=org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        fun waitText(text:String)=compose.waitUntil(10000){
+            looper.idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitText("agora")
+        // Compose schedules delay on its own clock, independent of elapsedRealtime in Robolectric.
+        val counter=SemanticsMatcher("tempo em segundos"){
+            it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text){emptyList()}
+                .any { line->line.text.matches(Regex("[0-9]+ s")) }
+        }
+        compose.waitUntil(10000){
+            looper.idleFor(100,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.mainClock.advanceTimeBy(100)
+            compose.onAllNodes(counter).fetchSemanticsNodes().isNotEmpty()
+        }
+        fun seconds()=compose.onNode(counter).fetchSemanticsNode().config[
+            androidx.compose.ui.semantics.SemanticsProperties.Text].single().text.substringBefore(" ").toInt()
+        val before=seconds()
+        compose.waitUntil(10000){
+            looper.idleFor(100,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.mainClock.advanceTimeBy(100)
+            seconds()>before
+        }
+        runBlocking(Dispatchers.IO){
+            Assert.assertTrue(app.dao.listening().first().isEmpty())
+            privacy.save(listOf(Listening("a",java.time.LocalDate.now().toEpochDay(),17,3000)),privacy.generation)
+        }
+        waitText("pico")
+        looper.idleFor(2,java.util.concurrent.TimeUnit.SECONDS)
+        compose.mainClock.advanceTimeBy(2000)
+        compose.onNodeWithText("3 s").assertExists()
+        compose.onNodeWithText("17:00").assertExists()
     }
 
     @Test fun listeningReplay(){
