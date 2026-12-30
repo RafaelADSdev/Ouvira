@@ -33,6 +33,29 @@ class UiTest {
     }
     @get:Rule(order=1) val compose=createAndroidComposeRule<MainActivity>()
 
+    @Test @Config(qualifiers="w320dp-h640dp")
+    fun onlinePartyWithoutLinkOffersSyncAndLocalPartyOnNarrowScreen() {
+        val vm = androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        compose.runOnIdle { vm.go("onlineParty") }
+        val sync = "Ir para Sincronização"
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText(sync).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(sync).performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            Assert.assertEquals("sync", vm.stack.last())
+            vm.back()
+        }
+        val local = "Abrir Festa local"
+        val screen = compose.onNode(hasScrollAction())
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText(sync).fetchSemanticsNodes().isNotEmpty()
+        }
+        screen.performScrollToNode(hasText(local))
+        compose.onNodeWithText(local).assertIsDisplayed().performClick()
+        compose.runOnIdle { Assert.assertEquals("party", vm.stack.last()) }
+    }
+
     @Test @Config(qualifiers="w960dp-h540dp-land-television")
     fun televisionStartsWithoutTouchAndOpensSessions(){
         compose.onNodeWithText("Adicione músicas a esta TV").assertIsDisplayed()

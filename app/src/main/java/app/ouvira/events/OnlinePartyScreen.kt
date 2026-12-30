@@ -4,17 +4,20 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -43,7 +46,7 @@ private fun eventErrorText(error: Throwable): String = when (error) {
     else -> "Não foi possível concluir a ação agora. Sua fila pessoal foi preservada."
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -57,6 +60,7 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
     var myProfile by remember { mutableStateOf<String?>(null) }
     var linked by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var loadedRooms by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
 
     var rooms by remember { mutableStateOf<List<EventSummary>>(emptyList()) }
@@ -140,6 +144,11 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
             manager.setPrimaryClip(ClipData.newPlainText("Convite Ouvira", code))
             vm.message("Código copiado.")
         }
+    }
+
+    fun refreshRooms() = runAction { client ->
+        rooms = client.list()
+        loadedRooms = true
     }
 
     fun leaveRoomLocal() {
@@ -226,9 +235,7 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        runAction { client ->
-            rooms = client.list()
-        }
+        refreshRooms()
     }
 
     // Atualização automática leve da sala aberta enquanto estiver ativa.
@@ -268,9 +275,10 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
     }
 
     val currentRoom = snapshot
+    val listState = remember(activeEventId) { LazyListState() }
     BackHandler(enabled = currentRoom != null) {
         leaveRoomLocal()
-        runAction { client -> rooms = client.list() }
+        refreshRooms()
     }
     Column(Modifier.fillMaxSize()) {
         Top(
@@ -278,74 +286,90 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
             back = {
                 if (currentRoom != null) {
                     leaveRoomLocal()
-                    runAction { client -> rooms = client.list() }
+                    refreshRooms()
                 } else {
                     onBack()
                 }
             }
         )
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy && linked != null) LinearProgressIndicator(Modifier.fillMaxWidth())
 
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().imePadding(),
-            contentPadding = PaddingValues(bottom = LocalPlayerInset.current + 24.dp)
+            state = listState,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+                .widthIn(max = 600.dp).fillMaxWidth().weight(1f).imePadding(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = LocalPlayerInset.current + 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (notice.isNotBlank()) {
+            if (notice.isNotBlank() && linked != null) {
                 item {
-                    Label(
-                        notice,
-                        size = 13,
-                        color = MaterialTheme.colorScheme.error,
-                        lines = 4,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                    )
+                    Surface(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(notice, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
 
             if (linked == false) {
                 item {
-                    Column(
-                        Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Conta e vínculo necessários", style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            "Para abrir ou entrar em uma festa online, entre na Conta Ouvira e vincule este aparelho em Sincronização. A Festa local continua disponível sem conta.",
-                            color = muted
+                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        PartyHero(
+                            "Ouça junto com amigos",
+                            "Crie uma sala ou entre com um convite para pedir músicas, votar e acompanhar a reprodução."
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { vm.go("sync") }) { Text("Ir para Sincronização") }
-                            TextButton(onClick = { runAction { rooms = it.list() } }) { Text("Tentar de novo") }
+                        PartyPanel {
+                            PartyHeading("Prepare seu acesso")
+                            PartyDetail(I.PersonOutline, "Conta Ouvira", "Entre com sua conta.")
+                            PartyDetail(I.Link, "Vínculo do aparelho", "Vincule este celular em Sincronização.")
+                            Button(
+                                onClick = { vm.go("sync") },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) { Text("Ir para Sincronização") }
+                            TextButton(onClick = ::refreshRooms, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (busy) "Verificando vínculo…" else "Verificar vínculo")
+                            }
+                        }
+                        PartyPanel {
+                            PartyDetail(I.Celebration, "Festa local", "Disponível sem Conta Ouvira.")
+                            OutlinedButton(onClick = { vm.go("party") }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Abrir Festa local")
+                            }
                         }
                     }
                 }
-            } else if (linked == null && !busy) {
+            } else if (linked == null) {
                 item {
-                    Column(Modifier.padding(20.dp)) {
-                        Text("Verificando vínculo da conta…", color = muted)
+                    PartyPanel(Modifier.padding(horizontal = 20.dp)) {
+                        if (notice.isBlank() || busy) {
+                            PartyHeading("Verificando vínculo da conta…")
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        } else {
+                            PartyHeading("Não foi possível verificar o vínculo")
+                            PartyBody(notice)
+                            Button(onClick = ::refreshRooms) { Text("Tentar de novo") }
+                        }
                     }
                 }
             } else if (currentRoom == null) {
-                // Lobby
                 item {
-                    Column(
-                        Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            "Peçam músicas e votem entre perfis autenticados. Nenhum áudio sai do aparelho: cada pessoa acompanha apenas com músicas autorizadas na própria biblioteca.",
-                            color = muted
+                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        PartyHero(
+                            "Ouça junto com amigos",
+                            "Peçam músicas e votem na fila. Cada pessoa ouve as faixas disponíveis na própria biblioteca."
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { showCreateForm = !showCreateForm }) {
-                                Text(if (showCreateForm) "Fechar formulário" else "Abrir sala")
-                            }
-                            OutlinedButton(enabled = !busy, onClick = { runAction { rooms = it.list() } }) {
-                                Text("Atualizar")
-                            }
+                        if (!showCreateForm) {
+                            Button(
+                                onClick = { showCreateForm = true },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) { Text("Criar sala") }
                         }
 
-                        if (showCreateForm) {
+                        if (showCreateForm) PartyPanel {
+                            PartyHeading("Criar sala")
                             OutlinedTextField(
                                 value = roomName,
                                 onValueChange = { roomName = it.take(80) },
@@ -353,44 +377,48 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                                 singleLine = true,
                                 label = { Text("Nome da festa") }
                             )
-                            Row(
-                                Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                FilterChip(
-                                    selected = createApproval,
-                                    onClick = { createApproval = !createApproval },
-                                    label = { Text(if (createApproval) "Com aprovação" else "Entrada direta") }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Aprovar pedidos manualmente", Modifier.weight(1f))
+                                Spacer(Modifier.width(12.dp))
+                                Switch(
+                                    checked = createApproval,
+                                    onCheckedChange = { createApproval = it },
+                                    modifier = Modifier.semantics { contentDescription = "Aprovar pedidos manualmente" }
                                 )
+                            }
+                            PartyHeading("Pedidos por pessoa")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(2, 3, 5).forEach { limit ->
                                     FilterChip(
                                         selected = createPerPerson == limit,
                                         onClick = { createPerPerson = limit },
-                                        label = { Text("$limit pedidos/pessoa") }
+                                        label = { Text("$limit") }
                                     )
                                 }
                             }
-                            Row(
-                                Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            PartyHeading("Duração da sala")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(60 to "1 h", 240 to "4 h", 720 to "12 h").forEach { (mins, label) ->
                                     FilterChip(
                                         selected = createDurationMinutes == mins,
                                         onClick = { createDurationMinutes = mins },
-                                        label = { Text("Dura $label") }
+                                        label = { Text(label) }
                                     )
                                 }
+                            }
+                            PartyHeading("Usos do convite")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(5, 10, 25).forEach { uses ->
                                     FilterChip(
                                         selected = createMaxUses == uses,
                                         onClick = { createMaxUses = uses },
-                                        label = { Text("Até $uses usos") }
+                                        label = { Text("$uses") }
                                     )
                                 }
                             }
                             Button(
                                 enabled = !busy && roomName.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     runAction { client ->
                                         val created = client.create(
@@ -408,22 +436,25 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                                     }
                                 }
                             ) { Text("Criar sala e gerar convite") }
+                            TextButton(
+                                onClick = { showCreateForm = false },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Fechar formulário") }
                         }
 
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        Text("Entrar com convite", style = MaterialTheme.typography.titleMedium)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        PartyPanel {
+                            PartyHeading("Entrar com convite")
                             OutlinedTextField(
                                 value = joinCode,
                                 onValueChange = { joinCode = it.take(40) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
+                                leadingIcon = { Icon(I.Link, null) },
                                 label = { Text("Código do convite") }
                             )
                             Button(
+                                modifier = Modifier.fillMaxWidth(),
                                 enabled = !busy && joinCode.isNotBlank(),
                                 onClick = {
                                     runAction { client ->
@@ -433,35 +464,42 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                                         tab = 0
                                     }
                                 }
-                            ) { Text("Entrar") }
+                            ) { Text("Entrar na sala") }
                         }
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                        Text("Suas salas", style = MaterialTheme.typography.titleMedium)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PartyHeading("Suas salas", Modifier.weight(1f))
+                            TextButton(enabled = !busy, onClick = ::refreshRooms) { Text("Atualizar") }
+                        }
                     }
                 }
-                if (rooms.isEmpty()) {
+                if (loadedRooms && rooms.isEmpty()) {
                     item {
-                        Label(
-                            "Nenhuma sala aberta ainda. Crie uma festa ou cole um convite.",
-                            14,
-                            muted,
-                            lines = 2,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                        )
+                        PartyPanel(Modifier.padding(horizontal = 20.dp)) {
+                            PartyDetail(I.Celebration, "Nenhuma sala ainda", "As salas que você criar ou entrar aparecem aqui.")
+                        }
                     }
                 } else {
                     items(rooms, key = { it.id }) { room ->
                         val roleLabel = if (room.role == EventRole.HOST) "Anfitrião" else "Convidado"
                         val stateLabel = if (room.live) "Aberta até ${eventTimestampLabel(room.endsAt)}" else "Encerrada"
-                        ItemRow(
-                            icon = if (room.live) I.Celebration else I.History,
-                            title = room.name,
-                            summary = "$roleLabel · ${room.memberCount} pessoa(s) · ${room.itemCount} na fila · $stateLabel",
-                            highlight = room.live
+                        Surface(
+                            onClick = {
+                                runAction { client ->
+                                    saveSnapshot(client.get(room.id))
+                                    tab = 0
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                            enabled = !busy,
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
-                            runAction { client ->
-                                saveSnapshot(client.get(room.id))
-                                tab = 0
+                            Box(Modifier.padding(14.dp)) {
+                                PartyDetail(
+                                    if (room.live) I.Celebration else I.History,
+                                    room.name,
+                                    "$roleLabel · ${room.memberCount} participante(s) · ${room.itemCount} na fila\n$stateLabel"
+                                ) { Icon(I.ChevronRight, null, tint = muted) }
                             }
                         }
                     }
@@ -480,127 +518,112 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                 item {
                     Column(
                         Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         val roleText = if (isHost) "Anfitrião" else "Convidado"
                         val statusText = if (room.live) "Ativa até ${eventTimestampLabel(room.endsAt)}" else "Encerrada"
-                        Label("$roleText · ${currentRoom.members.size} pessoa(s) · $statusText", 13, muted, lines = 2)
+                        PartyDetail(I.Groups, statusText, "$roleText · ${currentRoom.members.size} participante(s)") {
+                            IconButton(
+                                enabled = !busy,
+                                onClick = { runAction { saveSnapshot(it.get(room.id)) } }
+                            ) { Icon(I.Refresh, "Atualizar sala") }
+                        }
 
                         latestInvite?.let { inv ->
                             inv.code?.let { code ->
-                                Card(colors = CardDefaults.cardColors(containerColor = tray)) {
-                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Label("Convite gerado (exibido só agora)", 13, lilac, FontWeight.Bold)
-                                        Label(code, 13, ink, lines = 2)
-                                        Label(
-                                            "Expira em ${eventTimestampLabel(inv.expiresAt)} · Até ${inv.maxUses} uso(s)",
-                                            12,
-                                            muted,
-                                            lines = 2
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            TextButton(onClick = { copyCode(code) }) { Text("Copiar código") }
-                                            TextButton(onClick = { latestInvite = null }) { Text("Ocultar") }
-                                        }
+                                PartyPanel {
+                                    PartyHeading("Código do convite")
+                                    Text(code, color = lilac, fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.titleMedium)
+                                    PartyBody("Expira em ${eventTimestampLabel(inv.expiresAt)} · Até ${inv.maxUses} uso(s). O código é exibido só agora.")
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilledTonalButton(onClick = { copyCode(code) }) { Text("Copiar código") }
+                                        TextButton(onClick = { latestInvite = null }) { Text("Ocultar") }
                                     }
                                 }
                             }
                         }
 
                         // Painel de reprodução coletiva opcional com consentimento.
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Label("Escuta coletiva (opcional)", 14, lilac, FontWeight.Bold)
-                                if (playingItem != null) {
-                                    val matched = remember(playingItem, libraryIndex) {
-                                        matchEventTrack(playingItem, libraryIndex) { vm.app.permits(it) }
+                        PartyPanel {
+                            PartyHeading("Escuta coletiva")
+                            if (playingItem != null) {
+                                val matched = remember(playingItem, libraryIndex) {
+                                    matchEventTrack(playingItem, libraryIndex) { vm.app.permits(it) }
+                                }
+                                val playbackText = when (room.playbackState) {
+                                    EventPlaybackState.PLAYING -> "Tocando"
+                                    EventPlaybackState.PAUSED -> "Pausado"
+                                    EventPlaybackState.STOPPED -> "Parado"
+                                }
+                                val matchText = if (matched != null) "Disponível neste aparelho" else "Sem correspondência autorizada"
+                                PartyDetail(
+                                    I.MusicNote,
+                                    playingItem.title,
+                                    listOf(playingItem.artist, "$playbackText · $matchText")
+                                        .filter { it.isNotBlank() }.joinToString("\n")
+                                )
+                            } else {
+                                PartyDetail(I.MusicNote, "Nenhuma faixa tocando",
+                                    if (room.live) "A reprodução começa quando o anfitrião iniciar uma faixa."
+                                    else "A escuta coletiva terminou.")
+                            }
+
+                            if (followStatus.isNotBlank()) {
+                                Text(followStatus, color = lilac, style = MaterialTheme.typography.bodyMedium)
+                            }
+
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (room.live) {
+                                    if (!following) {
+                                        Button(onClick = {
+                                            dialog = EventDialog(
+                                                title = "Ativar escuta coletiva?",
+                                                body = "Nenhum áudio será enviado pela rede. O Ouvira apenas procura a música atual entre as faixas autorizadas neste aparelho. A sincronização é aproximada e pode variar alguns segundos. Antes de trocar a faixa, sua fila pessoal será salva em Minhas filas.",
+                                                confirm = "Concordo e acompanhar"
+                                            ) {
+                                                following = true
+                                                followStatus = "Escuta coletiva ativada."
+                                            }
+                                        }) { Text("Acompanhar reprodução") }
+                                    } else {
+                                        OutlinedButton(onClick = {
+                                            following = false
+                                            queueBackedUpForEvent = null
+                                            followStatus = "Você saiu da escuta coletiva. Sua fila pessoal foi mantida."
+                                        }) { Text("Parar de acompanhar") }
                                     }
-                                    Label(
-                                        "${playingItem.title}${if (playingItem.artist.isNotBlank()) " · ${playingItem.artist}" else ""}",
-                                        15,
-                                        ink,
-                                        FontWeight.SemiBold,
-                                        lines = 2
-                                    )
-                                    val playbackText = when (room.playbackState) {
-                                        EventPlaybackState.PLAYING -> "Tocando"
-                                        EventPlaybackState.PAUSED -> "Pausado"
-                                        EventPlaybackState.STOPPED -> "Parado"
-                                    }
-                                    val matchText = if (matched != null) "Disponível neste aparelho" else "Sem correspondência autorizada"
-                                    Label("$playbackText · $matchText", 12, muted, lines = 2)
-                                } else {
-                                    Label("Nenhuma faixa em reprodução agora.", 13, muted)
                                 }
 
-                                if (followStatus.isNotBlank()) {
-                                    Label(followStatus, 12, lilac, lines = 3)
-                                }
-
-                                Row(
-                                    Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (room.live) {
-                                        if (!following) {
-                                            Button(onClick = {
-                                                dialog = EventDialog(
-                                                    title = "Ativar escuta coletiva?",
-                                                    body = "Nenhum áudio será enviado pela rede. O Ouvira apenas procura a música atual entre as faixas autorizadas neste aparelho. A sincronização é aproximada e pode variar alguns segundos. Antes de trocar a faixa, sua fila pessoal será salva em Sessões.",
-                                                    confirm = "Concordo e acompanhar"
-                                                ) {
-                                                    following = true
-                                                    followStatus = "Escuta coletiva ativada."
-                                                }
-                                            }) { Text("Acompanhar reprodução") }
-                                        } else {
-                                            OutlinedButton(onClick = {
-                                                following = false
-                                                queueBackedUpForEvent = null
-                                                followStatus = "Você saiu da escuta coletiva. Sua fila pessoal foi mantida."
-                                            }) { Text("Parar de acompanhar") }
+                                if (isHost && room.live) {
+                                    FilledTonalButton(
+                                        enabled = !busy,
+                                        onClick = {
+                                            runAction { client ->
+                                                saveSnapshot(client.advance(room.id, room.currentItemId))
+                                            }
                                         }
-                                    }
+                                    ) { Text("Avançar faixa") }
 
-                                    if (isHost && room.live) {
-                                        FilledTonalButton(
+                                    if (playingItem != null) {
+                                        val nextState = if (room.playbackState == EventPlaybackState.PLAYING) {
+                                            EventPlaybackState.PAUSED
+                                        } else {
+                                            EventPlaybackState.PLAYING
+                                        }
+                                        TextButton(
                                             enabled = !busy,
                                             onClick = {
+                                                val pos = vm.controller?.currentPosition?.coerceAtLeast(0L) ?: room.positionMs
                                                 runAction { client ->
-                                                    saveSnapshot(client.advance(room.id, room.currentItemId))
+                                                    saveSnapshot(client.playback(room.id, nextState, pos))
                                                 }
                                             }
-                                        ) { Text("Avançar faixa") }
-
-                                        if (playingItem != null) {
-                                            val nextState = if (room.playbackState == EventPlaybackState.PLAYING) {
-                                                EventPlaybackState.PAUSED
-                                            } else {
-                                                EventPlaybackState.PLAYING
-                                            }
-                                            TextButton(
-                                                enabled = !busy,
-                                                onClick = {
-                                                    val pos = vm.controller?.currentPosition?.coerceAtLeast(0L) ?: room.positionMs
-                                                    runAction { client ->
-                                                        saveSnapshot(client.playback(room.id, nextState, pos))
-                                                    }
-                                                }
-                                            ) { Text(if (nextState == EventPlaybackState.PAUSED) "Pausar sala" else "Retomar sala") }
-                                        }
+                                        ) { Text(if (nextState == EventPlaybackState.PAUSED) "Pausar sala" else "Retomar sala") }
                                     }
-                                    TextButton(
-                                        enabled = !busy,
-                                        onClick = { runAction { saveSnapshot(it.get(room.id)) } }
-                                    ) { Text("Atualizar") }
                                 }
-                                Label(
-                                    "Limite realista: sem streaming de áudio entre celulares; a posição acompanha por atualização periódica (~5 s) e exige a faixa autorizada localmente.",
-                                    11,
-                                    muted,
-                                    lines = 3
-                                )
                             }
+                            if (room.live) PartyBody("A reprodução usa as faixas da sua biblioteca e sincroniza a posição a cada 5 segundos.")
                         }
                     }
                 }
@@ -617,13 +640,14 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                     0 -> {
                         if (waiting.isEmpty() && queued.isEmpty() && history.isEmpty()) {
                             item {
-                                Label(
-                                    "Nenhum pedido ainda. Use a aba Pedir para adicionar músicas.",
-                                    14,
-                                    muted,
-                                    lines = 2,
-                                    modifier = Modifier.padding(20.dp)
-                                )
+                                PartyPanel(Modifier.padding(horizontal = 20.dp)) {
+                                    PartyDetail(I.QueueMusic, "Fila vazia",
+                                        if (room.live) "Escolha uma faixa da sua biblioteca para iniciar os pedidos."
+                                        else "Esta sala terminou sem pedidos na fila.")
+                                    if (room.live) {
+                                        FilledTonalButton(onClick = { tab = 1 }) { Text("Pedir música") }
+                                    }
+                                }
                             }
                         }
                         if (waiting.isNotEmpty()) {
@@ -721,31 +745,22 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                     1 -> {
                         if (!room.live) {
                             item {
-                                Label(
-                                    "Esta sala foi encerrada e não aceita novos pedidos.",
-                                    14,
-                                    muted,
-                                    modifier = Modifier.padding(20.dp)
-                                )
+                                PartyPanel(Modifier.padding(horizontal = 20.dp)) {
+                                    PartyDetail(I.History, "Sala encerrada", "Os pedidos estão fechados.")
+                                }
                             }
                         } else {
                             item {
-                                Column(
-                                    Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Label(
-                                        "Privacidade: somente título, artista, álbum e duração são enviados. Nenhum áudio, caminho, e-mail ou identificador local sai do aparelho.",
-                                        12,
-                                        muted,
-                                        lines = 3
-                                    )
+                                PartyPanel(Modifier.padding(horizontal = 20.dp)) {
+                                    PartyHeading("Pedir música")
+                                    PartyBody("Seu pedido compartilha apenas título, artista, álbum e duração.")
                                     OutlinedTextField(
                                         value = search,
                                         onValueChange = { search = it },
                                         modifier = Modifier.fillMaxWidth(),
                                         singleLine = true,
-                                        label = { Text("Buscar música autorizada") }
+                                        leadingIcon = { Icon(I.Search, null) },
+                                        label = { Text("Buscar na sua biblioteca") }
                                     )
                                 }
                             }
@@ -757,6 +772,14 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                                 .filter { term.isEmpty() || term in it.searchText }
                                 .take(40)
                                 .toList()
+                            if (songs.isEmpty()) {
+                                item {
+                                    PartyPanel(Modifier.padding(horizontal = 20.dp)) {
+                                        PartyBody(if (term.isEmpty()) "Nenhuma faixa disponível para pedir."
+                                            else "Nenhuma faixa encontrada. Tente outro título ou artista.")
+                                    }
+                                }
+                            }
                             items(songs, key = { "song:${it.id}" }) { song ->
                                 ItemRow(I.Add, song.title, song.artist) {
                                     val payload = runCatching { EventTrackPayload.from(song) }
@@ -776,12 +799,7 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
 
                     else -> {
                         item {
-                            Column(
-                                Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("Participantes (${currentRoom.members.size})", style = MaterialTheme.typography.titleMedium)
-                            }
+                            PartyHeading("Participantes (${currentRoom.members.size})", Modifier.padding(horizontal = 20.dp))
                         }
                         items(currentRoom.members, key = { it.profile }) { member ->
                             val label = if (member.role == EventRole.HOST) "Anfitrião" else "Convidado"
@@ -812,17 +830,11 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
 
                         if (isHost && room.live) {
                             item {
-                                Column(
-                                    Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    HorizontalDivider()
-                                    Text("Configurações da sala", style = MaterialTheme.typography.titleMedium)
-                                    Row(
-                                        Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
+                                PartyPanel(Modifier.padding(horizontal = 20.dp)) {
+                                    PartyHeading("Configurações da sala")
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         FilterChip(
+                                            enabled = !busy,
                                             selected = room.open,
                                             onClick = {
                                                 runAction { saveSnapshot(it.settings(room.id, open = !room.open)) }
@@ -830,26 +842,29 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                                             label = { Text(if (room.open) "Aceitando convites" else "Entrada fechada") }
                                         )
                                         FilterChip(
+                                            enabled = !busy,
                                             selected = room.approval,
                                             onClick = {
                                                 runAction { saveSnapshot(it.settings(room.id, approval = !room.approval)) }
                                             },
-                                            label = { Text(if (room.approval) "Aprovação manual" else "Entrada direta") }
+                                            label = { Text(if (room.approval) "Aprovar pedidos" else "Pedidos diretos") }
                                         )
                                     }
 
-                                    Text("Novo convite", style = MaterialTheme.typography.titleMedium)
-                                    Row(
-                                        Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
+                                    HorizontalDivider()
+                                    PartyHeading("Novo convite")
+                                    PartyBody("Validade")
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf(15, 60, 180).forEach { mins ->
                                             FilterChip(
                                                 selected = newInviteMinutes == mins,
                                                 onClick = { newInviteMinutes = mins },
-                                                label = { Text("${mins}m") }
+                                                label = { Text("$mins min") }
                                             )
                                         }
+                                    }
+                                    PartyBody("Limite de usos")
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf(1, 5, 20).forEach { uses ->
                                             FilterChip(
                                                 selected = newInviteMaxUses == uses,
@@ -858,7 +873,7 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                                             )
                                         }
                                     }
-                                    Button(enabled = !busy, onClick = {
+                                    Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                                         runAction { client ->
                                             latestInvite = client.invite(room.id, newInviteMinutes, newInviteMaxUses)
                                             saveSnapshot(client.get(room.id))
@@ -879,9 +894,9 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                                             ) {
                                                 Label(
                                                     "$state · ${inv.usedCount}/${inv.maxUses} uso(s) · ${eventTimestampLabel(inv.expiresAt)}",
-                                                    12,
+                                                    13,
                                                     muted,
-                                                    lines = 2,
+                                                    lines = Int.MAX_VALUE,
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 if (inv.active) {
@@ -931,6 +946,7 @@ internal fun OnlinePartyScreen(vm: LibraryModel, onBack: () -> Unit) {
                                                 client.removeMember(room.id, selfId)
                                                 leaveRoomLocal()
                                                 rooms = client.list()
+                                                loadedRooms = true
                                             }
                                         }
                                     }) { Text("Sair da festa", color = MaterialTheme.colorScheme.error) }
