@@ -282,12 +282,15 @@ internal fun personalStatus(state:String, progress:Int, error:String):String {
                 }
                 if (video != null) item { RecoverDownloadCover(vm, video, access) }
                 if (service != null && video == null && catalog == null) item {
-                    Text("Consulte este link nas integrações do Ouvira.")
+                    Text("Abra este link no serviço de origem.")
                     TextButton(onClick = {
-                        vm.sharedMusicPage = service
-                        vm.linkDraft = null
-                        vm.go("discover")
-                    }) { Text("Ver na busca") }
+                        if (vm.app.downloadAccess() == access && !access.isProtected) {
+                            runCatching {
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                    service.url.toUri()))
+                            }.onFailure { vm.message("Não foi possível abrir o serviço neste aparelho.") }
+                        }
+                    }) { Text("Abrir no serviço") }
                 }
             }
             if (sending) LinearProgressIndicator(Modifier.fillMaxWidth())

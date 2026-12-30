@@ -41,9 +41,7 @@ internal data class TvDestination(val route: String, val label: String, val icon
 
 /** Screens reachable straight from the TV home. Each one still applies its own permissions. */
 internal fun tvDestinations(restricted: Boolean): List<TvDestination> = buildList {
-    add(TvDestination("sessions", "Sessões", I.Bookmarks))
-    add(TvDestination("connect", "Connect", I.Devices))
-    add(TvDestination("discover", "Integrações", I.Search))
+    add(TvDestination("multiQueue", "Minhas filas", I.QueueMusic))
     add(TvDestination("profiles", "Perfis", I.AccountCircle))
     add(TvDestination("dj", "Ouvira DJ", I.GraphicEq))
     add(TvDestination("listening", "Minha escuta", I.History))
@@ -51,7 +49,8 @@ internal fun tvDestinations(restricted: Boolean): List<TvDestination> = buildLis
     add(TvDestination("sound", "Áudio e filas", I.Speaker))
     add(TvDestination("about", "Sobre e privacidade", I.Info))
     if (!restricted) {
-        add(TvDestination("imports", "Importar playlists", I.PlaylistAdd))
+        add(TvDestination("pcLibrary", "Biblioteca do PC", I.Computer))
+        add(TvDestination("friends", "Seleção para amigos", I.People))
         add(TvDestination("sources", "Pastas e contas", I.FolderOpen))
         add(TvDestination("settings", "Configurações", I.Settings))
     }

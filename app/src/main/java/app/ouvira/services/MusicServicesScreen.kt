@@ -82,15 +82,9 @@ internal fun MusicServicesScreen(vm: LibraryModel, initialQuery: String, onBack:
                     ) { Text(service.label) }
                 }
 
-                TextButton(onClick = {
-                    if (currentAccess()?.isProtected == false) vm.go("imports")
-                }) { Text("Importar arquivo de playlist") }
             } else {
                 Text("A busca em serviços externos está indisponível neste perfil.")
             }
-            TextButton(onClick = {
-                if (app.profiles.active === owner) vm.go("discover")
-            }) { Text("Buscar na biblioteca") }
         }
     }
 

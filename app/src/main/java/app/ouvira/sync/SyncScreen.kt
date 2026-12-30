@@ -59,7 +59,7 @@ private data class Consent(val text:String,val button:String,val action:SyncActi
                     if(state.note.isNotEmpty())Text(state.note,color=lilac)
                     if(loaded && !state.signedIn) {
                         Text("Conta Ouvira",style=MaterialTheme.typography.headlineSmall)
-                        Text("Entre para levar filas a outro aparelho. Como visitante, você continua com suas sessões locais.",color=muted)
+                        Text("Entre para levar filas a outro aparelho. Suas filas salvas também ficam disponíveis no modo visitante.",color=muted)
                         Row {
                             Button(onClick={if(vm.stack.getOrNull(vm.stack.size-2)=="account")vm.back() else vm.go("account")}){Text("Abrir conta")}
                             if(state.note.isNotEmpty())TextButton(onClick={execute(SyncAction.Reload)}){Text("Tentar de novo")}
@@ -118,7 +118,7 @@ private data class Consent(val text:String,val button:String,val action:SyncActi
                 }
                 when(tab) {
                     0->{
-                        if(docs.isEmpty())item { HintLine("Nenhuma fila na conta. Escolha uma sessão em Enviar.") }
+                        if(docs.isEmpty())item { HintLine("Nenhuma fila na conta. Escolha uma fila salva em Enviar.") }
                         items(docs,key={it.id}) { doc->
                             val queue=requireNotNull(doc.body)
                             ItemRow(Icons.AutoMirrored.Rounded.QueueMusic,queue.name,"${queue.items.size} faixas · Versão ${doc.version}") {
@@ -138,7 +138,7 @@ private data class Consent(val text:String,val button:String,val action:SyncActi
                                         },color=muted)
                                         TextButton(enabled=!busy && missing?.isEmpty()==true,onClick={
                                             consent=Consent("Salvar ${queue.name} neste aparelho? A fila em reprodução não muda.","Salvar cópia",SyncAction.Copy(doc))
-                                        }){Text("Copiar para Sessões salvas")}
+                                        }){Text("Salvar neste aparelho")}
                                         TextButton(enabled=!busy && pending.none { it.id==doc.id },onClick={
                                             consent=Consent("Excluir ${queue.name} da conta em todos os aparelhos? Cópias locais serão mantidas.","Excluir da conta",SyncAction.Delete(doc))
                                         }){Text("Excluir da conta",color=MaterialTheme.colorScheme.error)}
@@ -148,7 +148,7 @@ private data class Consent(val text:String,val button:String,val action:SyncActi
                         }
                     }
                     1->{
-                        item { ItemRow(I.Bookmarks,"Sessões salvas","Salve a fila atual antes de enviar"){if(vm.stack.getOrNull(vm.stack.size-2)=="sessions")vm.back() else vm.go("sessions")} }
+                        if(sessions.isEmpty())item { HintLine("Abra a fila do player e escolha Salvar fila atual para enviá-la.") }
                         items(sessions,key={it.id}) { row->
                             ItemRow(I.CloudUpload,row.name,"${row.queue.ids.size} faixas"){expanded=if(expanded==row.id)null else row.id}
                             if(expanded==row.id) {
@@ -170,7 +170,7 @@ private data class Consent(val text:String,val button:String,val action:SyncActi
                         val here=d.id==link.device
                         val detail=if(d.revoked)"Revogado" else if(here)"Neste aparelho · Desvincular" else "Revogar vínculo"
                         ItemRow(I.Devices,d.label,"$detail · ${d.id.take(6)}") {
-                            if(!busy && !d.revoked)consent=Consent("Revogar ${d.label}? A sincronização deste vínculo será interrompida. Alterações ainda não enviadas serão descartadas. As sessões locais permanecem.","Revogar",SyncAction.Revoke(d.id))
+                            if(!busy && !d.revoked)consent=Consent("Revogar ${d.label}? A sincronização deste vínculo será interrompida. Alterações ainda não enviadas serão descartadas. As filas salvas neste aparelho serão mantidas.","Revogar",SyncAction.Revoke(d.id))
                         }
                     }
                 }

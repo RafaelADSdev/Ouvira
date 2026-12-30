@@ -126,6 +126,17 @@ internal fun LibraryModel.playDj(picks:List<DjPick>,start:Int,offline:Boolean,re
     }
 }
 
+private fun ProfileLibrary.djAvailable(song: Song, localOnly: Boolean, online: Boolean, driveAccount: String): Boolean {
+    if (travelLocal(song) != null) return true
+    if (localOnly || !online) return false
+    return when {
+        song.offline && files.readable(song.local) -> true
+        song.remote.startsWith("content:") -> files.readable(song.remote)
+        else -> song.cloud && song.source.startsWith("drive:") &&
+            driveAccount.isNotBlank() && song.email() == driveAccount
+    }
+}
+
 @Composable internal fun DjPreferencesScreen(vm:LibraryModel) {
     val profile=remember(vm){vm.app.profiles.active}
     val prefs=remember(profile){DjPreferences(vm.app,profile)}

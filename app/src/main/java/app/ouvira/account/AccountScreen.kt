@@ -107,9 +107,7 @@ private fun OnlineFeatures(enabled: Boolean, go: (String) -> Unit) {
         }
         Column {
             CardLink(I.LibraryMusic, "Sincronizar biblioteca", "Coleção igual em todos os aparelhos", enabled) { go("collection") }
-            CardLink(I.Share, "Seleções compartilhadas", "Envie e receba listas de músicas", enabled) { go("shared") }
             CardLink(I.Groups, "Organizações e grupos", "Coleções em conjunto com outras pessoas", enabled) { go("organizations") }
-            CardLink(I.SettingsRemote, "Controle pela internet", "Comande outro aparelho de longe", enabled) { go("cloudRemote") }
             CardLink(I.Celebration, "Festa online", "Ouça junto com amigos em tempo real", enabled) { go("onlineParty") }
         }
     }

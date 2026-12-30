@@ -59,10 +59,8 @@ private data class TvShortcut(val route: String, val title: String, val summary:
 @Composable
 internal fun TvShortcuts(focus: TvFocus, go: (String) -> Unit) {
     val shortcuts = listOf(
-        TvShortcut("discover", "Integrações e busca", "Links, listas e reconhecimento", I.Search),
         TvShortcut("listening", "Minha escuta", "Estatísticas e Replay", I.History),
         TvShortcut("dj", "Ouvira DJ", "Mix, rádio e redescobertas", I.GraphicEq),
-        TvShortcut("smartlists", "Playlists por regras", "Atualizadas sozinhas", I.Tune),
         TvShortcut("manageLibrary", "Gerenciar biblioteca", "Backup, edições e duplicatas", I.LibraryMusic),
         TvShortcut("downloads", "Downloads", "Baixar por link e ver músicas baixadas", I.Download),
         TvShortcut("downloadSettings", "Ajustes de downloads", "Pastas, rede e fila do Drive", I.Settings),

@@ -208,10 +208,6 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
                 }
             }
             if(tab==Section.LISTS && selection==null){
-                item(key="smart",contentType="action") {
-                    ItemRow(I.Tune,"Playlists por regras","Atualizadas com a sua biblioteca"){vm.go("smartlists")}
-                }
-                item(key="imports",contentType="action") { ItemRow(I.PlaylistAdd,"Importar e revisar playlists"){vm.go("imports")} }
                 item(key="travel",contentType="action") { ItemRow(I.Luggage,"Modo Viagem 2.0","Playlists sempre offline"){vm.go("travel")} }
                 item(key="new-list",contentType="action") { ItemRow(I.Add,"Nova playlist",highlight=true){vm.show("newList")} }
             }

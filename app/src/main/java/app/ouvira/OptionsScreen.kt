@@ -86,37 +86,105 @@ import kotlinx.coroutines.flow.first
 fun ruleName(s:OfflineRule)=listOf("Pular automaticamente","Pular e recuperar depois","Aguardar a conexão")[s.ordinal]
 fun deletion(s:DeleteRule)=listOf("Manter no celular","Perguntar antes de excluir","Excluir a cópia automaticamente")[s.ordinal]
 
-@Composable private fun Sources(vm:LibraryModel,o:Options){
-    val actions=LocalActions.current
+@Composable private fun SourceGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Label(title, 14, lilac, FontWeight.Bold, Modifier.padding(start = 4.dp, bottom = 8.dp).semantics { heading() })
+        Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
+    }
+}
+
+@Composable private fun SourceRow(
+    icon: ImageVector, title: String, note: String = "",
+    tail: @Composable () -> Unit = { Icon(I.ChevronRight, null, tint = muted, modifier = Modifier.size(20.dp)) },
+    click: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = click)
+            .heightIn(min = 60.dp).padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(36.dp).background(lilac.copy(alpha = .12f), CircleShape), Alignment.Center) {
+            Icon(icon, null, Modifier.size(21.dp), tint = lilac)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Label(title, 15, weight = FontWeight.SemiBold, lines = 3)
+            if (note.isNotEmpty()) Label(note, 13, muted, lines = 4)
+        }
+        tail()
+    }
+}
+
+@Composable private fun SourceDivider() {
+    HorizontalDivider(Modifier.padding(start = 62.dp, end = 16.dp), color = muted.copy(alpha = .14f))
+}
+
+@Composable private fun Sources(vm: LibraryModel, o: Options) {
+    val actions = LocalActions.current
     val sources by vm.sources.collectAsStateWithLifecycle()
     val status by vm.app.files.status.collectAsStateWithLifecycle()
-    if(sources.none { it.id==deviceMusic.id })
-        ItemRow(I.LibraryMusic,"Detectar músicas automaticamente","Pasta Music do celular e subpastas",click=actions.music)
-    ItemRow(I.CreateNewFolder,"Adicionar pasta do celular",click=actions.tree)
-    ItemRow(I.CloudQueue,"Escolher pasta do Drive",o.driveAccount.ifEmpty {"Conectar conta Google"}){
-        if(o.driveAccount.isEmpty())vm.show("driveInfo") else vm.browse()
+    SourceGroup("Celular e arquivos") {
+        SourceRow(I.CreateNewFolder, "Adicionar pasta do celular", click = actions.tree)
+        SourceDivider()
+        SourceRow(I.AudioFile, "Selecionar arquivos", "Inclui o Drive pelo seletor do Android", click = actions.docs)
+        if (sources.none { it.id == deviceMusic.id }) {
+            SourceDivider()
+            SourceRow(I.LibraryMusic, "Detectar músicas automaticamente", "Pasta Music do celular e subpastas", click = actions.music)
+        }
     }
-    ItemRow(I.AudioFile,"Selecionar arquivos","Inclui o Drive pelo seletor do Android",click=actions.docs)
-    if(o.driveAccount.isNotEmpty())ItemRow(I.Logout,"Desconectar o Drive",o.driveAccount){vm.show("disconnect")}
-    if(sources.isNotEmpty()){
-        Heading("Na biblioteca")
-        sources.forEach { s->
-            val automatic=s.id==deviceMusic.id
-            val note=when {
-                automatic && !vm.app.canReadAudio() -> "Toque para permitir o acesso ao áudio"
+    SourceGroup("Google Drive") {
+        if (o.driveAccount.isEmpty()) {
+            SourceRow(I.CloudQueue, "Conectar conta Google", "Escolha uma pasta para sincronizar") { vm.show("driveInfo") }
+        } else {
+            SourceRow(I.CloudQueue, "Escolher pasta do Drive", o.driveAccount, tail = {
+                Action(I.Logout, "Desconectar o Drive", muted, 21) { vm.show("disconnect") }
+            }) { vm.browse() }
+        }
+    }
+    SourceGroup("Na biblioteca") {
+        if (sources.isEmpty() && status.isEmpty()) {
+            Label("Adicione uma pasta ou selecione arquivos para começar.", 14, muted,
+                modifier = Modifier.padding(16.dp), lines = 4)
+        }
+        sources.forEachIndexed { index, s ->
+            if (index > 0) SourceDivider()
+            val automatic = s.id == deviceMusic.id
+            val needsAccess = automatic && !vm.app.canReadAudio()
+            val icon = when {
+                s.driveId.isNotEmpty() -> I.CloudQueue
+                s.id == "manual" -> I.AudioFile
+                automatic -> I.LibraryMusic
+                else -> I.Folder
+            }
+            val note = when {
+                needsAccess -> "Toque para permitir o acesso ao áudio"
                 automatic -> "Detecção automática no celular"
                 s.auto -> "Download automático"
-                else -> ""
+                s.driveId.isNotEmpty() -> "Google Drive"
+                s.id == "manual" -> ""
+                else -> "Pasta do celular"
             }
-            ItemRow(if(s.driveId.isEmpty())I.Folder else I.CloudQueue,s.name,note,
-                tail={Action(I.RemoveCircleOutline,"Remover ${s.name}",muted){vm.panel=Panel("remove",s.id)}}){
-                if(automatic && !vm.app.canReadAudio()) actions.music()
-                else vm.task {vm.app.files.sync(s);vm.message("Biblioteca atualizada.")}
+            SourceRow(icon, s.name, note, tail = {
+                Action(I.RemoveCircleOutline, "Remover ${s.name}", muted, 21) { vm.panel = Panel("remove", s.id) }
+            }) {
+                if (needsAccess) actions.music()
+                else vm.task { vm.app.files.sync(s); vm.message("Biblioteca atualizada.") }
             }
         }
-        if(status.isEmpty())ItemRow(I.Sync,"Atualizar agora",highlight=true){
-            vm.task {vm.app.files.sync();vm.message("Biblioteca atualizada.")}
-        } else {LinearProgressIndicator(Modifier.fillMaxWidth());Label(status,13,muted,modifier=Modifier.padding(20.dp))}
+        if (status.isNotEmpty()) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Label(status, 13, muted, modifier = Modifier.padding(16.dp), lines = 4)
+        } else if (sources.isNotEmpty()) {
+            HorizontalDivider(color = muted.copy(alpha = .14f))
+            TextButton(onClick = {
+                vm.task { vm.app.files.sync(); vm.message("Biblioteca atualizada.") }
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(I.Sync, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Label("Atualizar agora", 14, lilac, FontWeight.Bold)
+            }
+        }
     }
 }
 @Composable fun DriveScreen(vm:LibraryModel){

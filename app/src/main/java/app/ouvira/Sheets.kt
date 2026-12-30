@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
 import java.io.File
+import java.util.UUID
 import android.net.Uri
 import androidx.media3.common.MediaItem
 
@@ -201,8 +202,45 @@ private fun ThemeOptions(active: Skin, select: (Skin) -> Unit) {
     }
 }
 @Composable private fun QueuePanel(vm:LibraryModel,byId:Map<String,Song>){
-    SheetTitle("Fila de reprodução")
     val queue=vm.queue
+    var expanded by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<Checkpoint?>(null) }
+    Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp),verticalAlignment=Alignment.CenterVertically) {
+        Label("Fila de reprodução",22,weight=FontWeight.ExtraBold,modifier=Modifier.weight(1f),lines=2)
+        Box {
+            Action(I.MoreVert,"Opções da fila") { expanded=true }
+            DropdownMenu(expanded,{expanded=false}) {
+                DropdownMenuItem(text={Text("Salvar fila atual")},enabled=queue.isNotEmpty(),onClick={
+                    expanded=false
+                    saving=vm.controller?.captureQueue()
+                    if(saving==null)vm.message("Não foi possível capturar a fila atual.")
+                })
+                DropdownMenuItem(text={Text("Minhas filas")},onClick={
+                    expanded=false
+                    vm.go("multiQueue")
+                })
+            }
+        }
+    }
+    saving?.let { checkpoint ->
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest={saving=null},
+            title={Text("Salvar fila atual")},
+            text={OutlinedTextField(name,{name=it.take(40)},Modifier.fillMaxWidth(),label={Text("Nome da fila")},singleLine=true)},
+            confirmButton={
+                Button(enabled=name.isNotBlank(),onClick={
+                    val session=SavedSession(UUID.randomUUID().toString(),name.trim(),System.currentTimeMillis(),checkpoint)
+                    saving=null
+                    vm.task {
+                        vm.dao.saveSession(session)
+                        vm.message("Fila salva em Minhas filas.")
+                    }
+                }){Text("Salvar")}
+            },
+            dismissButton={TextButton(onClick={saving=null}){Text("Cancelar")}},
+        )
+    }
     LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.75f),state=rememberLazyListState(vm.index.coerceAtLeast(0))){
         itemsIndexed(queue){i,id->
             val s=byId[id]

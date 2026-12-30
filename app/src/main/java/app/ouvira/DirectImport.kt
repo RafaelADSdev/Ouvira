@@ -51,21 +51,11 @@ internal fun LibraryModel.acceptSharedLink(intent:Intent) {
         return
     }
     val text=intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-    musicPage(text)?.let {
-        if (it.publicPlaylistId() != null) {
-            linkDraft = it.url
-            go("downloads")
-            return
-        }
-        sharedMusicPage=it
-        go("discover")
-        return
-    }
-    val url=sharedAudioLink(text) ?: sharedDownloadPage(text)
+    val url=downloadLink(text)
     if(url==null) {
         task { delay(500); message("Compartilhe um único link HTTPS de serviço, página ou arquivo de áudio.") }
         return
     }
-    linkDraft=url.toString()
+    linkDraft=url
     go("downloads")
 }

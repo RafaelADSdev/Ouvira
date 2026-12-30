@@ -95,17 +95,17 @@ class TvHomeTest {
         press(Key.DirectionLeft)
         row("Biblioteca").assertIsFocused()
         press(Key.DirectionDown)
-        row("Sessões").assertIsFocused()
+        row("Minhas filas").assertIsFocused()
         press(Key.DirectionRight)
         row("Brisa").assertIsFocused()
         press(Key.DirectionLeft)
-        row("Sessões").assertIsFocused()
+        row("Minhas filas").assertIsFocused()
 
         press(Key.DirectionCenter)
-        assertEquals(listOf("sessions"), routes)
+        assertEquals(listOf("multiQueue"), routes)
         compose.onNodeWithText("Outra tela").assertExists()
         change { onHome = true }
-        row("Sessões").assertIsFocused()
+        row("Minhas filas").assertIsFocused()
         press(Key.DirectionRight)
         row("Brisa").assertIsFocused()
     }
@@ -162,24 +162,25 @@ class TvHomeTest {
         restricted = true
         open()
         compose.onNodeWithText("Perfis").assertExists()
-        compose.onNodeWithText("Integrações").assertExists()
-        for (label in listOf("Configurações", "Pastas e contas", "Importar playlists"))
+        compose.onNodeWithText("Integrações").assertDoesNotExist()
+        for (label in listOf("Configurações", "Pastas e contas", "Importar playlists", "Biblioteca do PC", "Seleção para amigos"))
             compose.onNodeWithText(label).assertDoesNotExist()
     }
 
     @Test fun profileShortcutsAreAGridTheRemoteCanCross() {
         remote {
-            val focus = rememberTvFocus("go:discover")
+            val focus = rememberTvFocus("go:listening")
             LaunchedEffect(Unit) { focus.restore() }
             TvShortcuts(focus) { routes += it }
         }
-        row("Integrações e busca").assertIsFocused()
-        press(Key.DirectionRight)
         row("Minha escuta").assertIsFocused()
+        press(Key.DirectionRight)
+        row("Ouvira DJ").assertIsFocused()
         press(Key.DirectionDown)
-        row("Playlists por regras").assertIsFocused()
+        row("Downloads").assertIsFocused()
         press(Key.DirectionCenter)
-        assertEquals(listOf("smartlists"), routes)
+        assertEquals(listOf("downloads"), routes)
+        compose.onNodeWithText("Playlists por regras").assertDoesNotExist()
         compose.onNodeWithText("Áudio e filas").assertExists()
     }
 }

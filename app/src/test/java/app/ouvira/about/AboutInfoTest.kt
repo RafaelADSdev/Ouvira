@@ -1,6 +1,5 @@
 package app.ouvira
 
-import android.Manifest
 import android.app.Application
 import android.content.ClipboardManager
 import android.content.Intent
@@ -11,7 +10,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -32,13 +30,6 @@ class AboutInfoTest {
         val private = listOf("Segredo", "exemplo.com", "content:", "https:", app.filesDir.path, app.packageName,
             Build.MODEL, BuildConfig.OUVIRA_SUPABASE_URL, BuildConfig.OUVIRA_SUPABASE_KEY)
         private.filter { it.isNotBlank() }.forEach { assertFalse(it, report.contains(it, ignoreCase = true)) }
-    }
-
-    @Test fun microphoneFollowsTheSystemPermission() {
-        shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
-        assertEquals("Não permitido", value("Microfone"))
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        assertEquals("Permitido", value("Microfone"))
     }
 
     @Test fun deviceTypeAndLabels() {

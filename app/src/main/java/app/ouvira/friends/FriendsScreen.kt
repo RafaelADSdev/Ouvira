@@ -198,7 +198,7 @@ internal fun FriendsScreen(vm: LibraryModel, onBack: () -> Unit) {
                             val ambiguous = importing.matches.size - local - absent
                             Text("$local locais · $absent ausentes · $ambiguous ambíguas")
                             Text("Para substituir a fila, todas as faixas precisam de uma cópia local autorizada. " +
-                                "A fila anterior ficará em Sessões salvas.")
+                                "A fila anterior ficará em Minhas filas.")
                             Button(enabled = !busy && importing.ids != null && vm.controller != null, onClick = {
                                 run("Não foi possível carregar a seleção. Atualize a prévia e tente novamente.") {
                                     val updated = library.applyImport(importing)

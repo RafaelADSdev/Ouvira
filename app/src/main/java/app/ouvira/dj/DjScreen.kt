@@ -159,7 +159,6 @@ fun DjScreen(
         Row(Modifier.fillMaxWidth().padding(end=4.dp),verticalAlignment=Alignment.CenterVertically) {
             Box(Modifier.weight(1f)){ Top("DJ Ouvira",onBack) }
             Action(I.Radio,"Rádio da faixa",lilac){vm.openRadio()}
-            Action(I.PlaylistAdd,"Playlists por regras"){vm.go("smartlists")}
             Action(I.Tune,"Ajustar DJ"){vm.go("djPreferences")}
         }
 

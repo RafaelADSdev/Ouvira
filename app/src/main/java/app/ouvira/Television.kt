@@ -1,7 +1,13 @@
 package app.ouvira
 
 import android.content.res.Configuration
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.ouvira.tvui.TvHome
@@ -32,4 +38,12 @@ import app.ouvira.tvui.TvHome
         openPlayer={vm.full=true},
         chooseFiles=actions.docs,
     )
+}
+
+@Composable
+internal fun Modifier.smartListFocus(): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    val color = MaterialTheme.colorScheme.primary
+    return onFocusChanged { focused = it.isFocused }
+        .then(if (focused) Modifier.border(2.dp, color, RoundedCornerShape(12.dp)) else Modifier)
 }

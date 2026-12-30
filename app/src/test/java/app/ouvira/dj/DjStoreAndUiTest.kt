@@ -151,23 +151,6 @@ class DjStoreAndUiTest {
         assertFalse(prefs.read().resolve(index,true).history)
     }
 
-    @Test fun smartListReevaluatesAndTravelCopiesRemainIndependent() = runBlocking(Dispatchers.IO) {
-        val app=ApplicationProvider.getApplicationContext<Ouvira>()
-        val editor=SmartListLibrary(app,app.profiles.active)
-        val rules=SmartListRules(artist="lia",offline=true)
-        val entry=editor.save(null,"Viagem",rules)
-        assertEquals(listOf("d1"),editor.preview(rules).map { it.id })
-        app.dao.save(Mix("Viagem",listOf("d3")))
-        val name=editor.copyForTravel(entry)
-        assertNotEquals("Viagem",name)
-        assertEquals(listOf("d3"),app.dao.mix("Viagem")!!.ids)
-        app.dao.save(app.dao.find("d1")!!.copy(artist="Outro"))
-        assertTrue(editor.preview(rules).isEmpty())
-        assertEquals(listOf("d1"),app.dao.mix(name)!!.ids)
-        app.profiles.active.privacy.enable(false)
-        assertTrue(editor.preview(SmartListRules(recent=true)).isEmpty())
-    }
-
     @Test fun radioChoosesSeedAndReactsToVotes() {
         val app=ApplicationProvider.getApplicationContext<Ouvira>()
         val vm=ViewModelProvider(compose.activity,ViewModelProvider.AndroidViewModelFactory(app))[LibraryModel::class.java]

@@ -20,7 +20,7 @@ class MenuSearchTest {
     @Test fun distinguishesImportAndOfflineActions() {
         assertEquals("downloads", entries("importar áudio por link").single().route)
         assertEquals("sources", entries("importar MP3 do celular").single().route)
-        assertEquals("imports", entries("importar playlist do Spotify").single().route)
+        assertTrue(entries("importar playlist do Spotify").isEmpty())
         assertEquals("travel", entries("salvar músicas para ouvir sem internet").single().route)
     }
 
@@ -29,7 +29,7 @@ class MenuSearchTest {
         assertEquals("manageLibrary", backup.route)
         assertTrue(backup.hint.contains("Backup e restauração"))
         val cast = entries("transmitir para a televisão").single()
-        assertEquals("connect", cast.route)
+        assertEquals("cast", cast.route)
         assertTrue(cast.hint.contains("Google Cast"))
         assertEquals("profiles", entries("controle parental").single().route)
     }
@@ -38,9 +38,10 @@ class MenuSearchTest {
         val browseRoutes = entries("").map { it.route }
         assertEquals(listOf("profiles", "settings", "account"), browseRoutes.take(3))
         assertTrue("listening" in browseRoutes)
-        assertFalse(browseRoutes.any { it in setOf("eq", "lyrics", "queue", "multiQueue", "refresh") })
+        assertTrue("multiQueue" in browseRoutes)
+        assertFalse(browseRoutes.any { it in setOf("sources", "eq", "lyrics", "queue", "refresh") })
         assertEquals("refresh", entries("reescanear").single().route)
-        assertEquals("recognize", entries("identificar pelo microfone").single().route)
+        assertTrue(entries("identificar pelo microfone").isEmpty())
         assertTrue(entries("identificar microfone", restricted = true).isEmpty())
     }
 }

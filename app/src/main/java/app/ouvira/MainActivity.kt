@@ -146,7 +146,6 @@ class LibraryModel(application:Application):AndroidViewModel(application) {
         channelDraft=ReviewedChannelLink(link,access)
         go("downloads")
     }
-    internal var sharedMusicPage by mutableStateOf<MusicPage?>(null)
     var tab by mutableStateOf(Section.SONGS)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
@@ -453,7 +452,6 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                     entry<String> { page->
                                         when(page.substringBefore('|')) {
                                             "home"->if(tv) TelevisionLibrary(vm,rows) else LibraryScreen(vm,o,rows)
-                                            "sessions"->SessionsScreen(vm)
                                             "sound"->SoundScreen(vm)
                                             "multiQueue"->MultiQueueScreen(vm,vm::back)
                                             "profiles"->ProfileScreen(vm)
@@ -463,36 +461,26 @@ val tray @Composable get()=MaterialTheme.colorScheme.secondaryContainer
                                             "sync"->SyncScreen(vm)
                                             "organizations"->OrganizationScreen(vm,vm::back)
                                             "collection"->CollectionSyncScreen(vm,vm::back)
-                                            "cloudRemote"->CloudRemoteScreen(vm,vm::back)
                                             "onlineParty"->OnlinePartyScreen(vm,vm::back)
-                                            "shared"->SharedScreen(vm,vm::back)
                                             "storage"->StorageScreen(vm,vm::back)
                                             "dj"->DjScreen(vm,vm::back)
                                             "trackRadio"->TrackRadioScreen(vm)
                                             "djPreferences"->DjPreferencesScreen(vm)
-                                            "smartlists"->SmartListsScreen(vm,vm::back)
                                             "manageLibrary"->LibraryCenter(vm)
                                             "editTrack"->ParentArea(vm) { TrackEditor(vm) }
                                             "libraryBackup"->ParentArea(vm) { LibraryBackupScreen(vm,vm::back) }
                                             "duplicates"->DuplicatesScreen(vm,vm::back)
                                             "groups"->ParentArea(vm) { AccessScreen(vm::back) }
-                                            "connect"->ConnectScreen(vm)
                                             "cast"->CastScreen(vm)
                                             "pcLibrary"->PcLibraryScreen(vm,vm::back)
                                             "friends"->FriendsScreen(vm,vm::back)
                                             "party"->LocalPartyScreen(vm)
-                                            "discover"->DiscoveryScreen(vm)
-                                            "recognize"->RecognitionScreen(vm)
                                             "metadata"->MetadataScreen(vm,vm.lookupSongId,vm::back)
                                             "services"->MusicServicesScreen(vm,vm.serviceQuery,vm::back)
                                             "downloads"->DownloadCenter(vm,o)
                                             "videoDownload"->VideoDownloads(vm,o)
                                             "driveDownloads"->DriveDownloadQueue(vm)
                                             "travel"->TravelScreen(vm,vm::back)
-                                            "imports"->{
-                                                val parts=page.split('|')
-                                                ImportScreen(vm,vm::back,parts.getOrNull(1),parts.getOrNull(2)?.toIntOrNull())
-                                            }
                                             "listening"->ListeningScreen(vm,byId,o.dynamic)
                                             "drive"->DriveScreen(vm)
                                             else->OptionsScreen(vm,page,o,rows)

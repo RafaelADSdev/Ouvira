@@ -57,34 +57,10 @@ class UiTest {
     }
 
     @Test @Config(qualifiers="w960dp-h540dp-land-television")
-    fun televisionStartsWithoutTouchAndOpensSessions(){
+    fun televisionStartsWithoutTouchAndOpensMyQueues(){
         compose.onNodeWithText("Adicione músicas a esta TV").assertIsDisplayed()
-        compose.onNodeWithText("Sessões").performClick()
-        compose.onNodeWithText("Salvar fila atual").assertIsDisplayed()
-    }
-
-    private fun awaitSmartLists() {
-        compose.waitUntil(10000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
-            compose.onAllNodesWithText("Criar playlist dinâmica").fetchSemanticsNodes().isNotEmpty()
-        }
-    }
-
-    @Test fun djSmartListsEditorOpensOnPhone() {
-        compose.onNodeWithContentDescription("Ouvira DJ").performClick()
-        compose.onNodeWithContentDescription("Playlists por regras").performClick()
-        awaitSmartLists()
-        compose.onNodeWithText("Criar playlist dinâmica").performClick()
-        compose.onNodeWithText("Nome da playlist").performTextInput("Caminhada")
-        compose.onNodeWithText("Caminhada").assertIsDisplayed()
-    }
-
-    @Test @Config(qualifiers="w960dp-h540dp-land-television")
-    fun djSmartListsOnTv() {
-        compose.onNodeWithText("Perfis").performClick()
-        compose.onNodeWithText("Playlists por regras").performScrollTo().performClick()
-        awaitSmartLists()
-        compose.onNodeWithText("Criar playlist dinâmica").assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("Minhas filas").performClick()
+        compose.onNodeWithText("Filas nomeadas").assertIsDisplayed()
     }
 
     @Test fun libraryCenterEditsAndRestoresTags() {
@@ -240,32 +216,25 @@ class UiTest {
         runBlocking(Dispatchers.IO){Assert.assertNull(vm.dao.nextPersonal())}
     }
 
-    @Test fun pastedDownloadPageAsksBeforeOpeningAndCanRetryOffline(){
+    @Test fun pastedDownloadPageCanRetryOfflineWithoutSharingTheNote(){
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
         val page="https://studio.example.invalid/album"
-        val main=org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
-        compose.runOnIdle { vm.go("discover") }
-        compose.waitUntil(10_000){
-            main.idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
-            compose.onAllNodesWithText("Músicas · ",substring=true).fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithText("Colar link").performClick()
-        compose.onNodeWithText("Endereço HTTPS").performTextReplacement("Nota privada $page")
-        compose.onNodeWithText("Continuar").performClick()
-        compose.waitUntil(10_000){
-            main.idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
-            vm.linkDraft==page
-        }
         compose.runOnIdle {
-            Assert.assertNull(vm.pageReview)
             val network=checkNotNull(vm.app.getSystemService(android.net.ConnectivityManager::class.java))
             org.robolectric.Shadows.shadowOf(network).clearAllNetworks()
+            vm.go("downloads")
         }
-        compose.onNodeWithText("Procurar áudios").performScrollTo().performClick()
+        compose.onNodeWithText("Link da música ou playlist").performTextReplacement("Nota privada $page")
+        compose.runOnIdle {
+            Assert.assertNull(vm.linkDraft)
+            Assert.assertNull(vm.pageReview)
+        }
+        compose.onNodeWithText("Continuar").performClick()
         compose.waitUntil(10_000){
-            main.idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
             vm.pageReview?.error!=null
         }
+        compose.runOnIdle { Assert.assertEquals(page, vm.linkDraft) }
         compose.onNodeWithText("Tentar novamente").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Baixar").assertDoesNotExist()
         compose.onNodeWithText("Editar link").performClick()
@@ -294,24 +263,6 @@ class UiTest {
         runBlocking(Dispatchers.IO){Assert.assertNull(vm.dao.nextPersonal())}
     }
 
-    @Test fun catalogRequiresReviewAndDoesNotOfferUnapprovedDownloads(){
-        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
-        compose.runOnIdle { vm.go("discover") }
-        compose.onNodeWithText("Online").performClick()
-        compose.onNodeWithText("Spotify").performScrollTo().performClick()
-        val connect = compose.onNodeWithText("Conectar Spotify para buscar aqui")
-        if (BuildConfig.OUVIRA_SPOTIFY_CLIENT_ID.isNotBlank()) {
-            connect.performScrollTo().performClick()
-            compose.onNodeWithText("O Spotify abrirá o login no navegador",substring=true).assertIsDisplayed()
-            compose.onNodeWithText("Cancelar").performClick()
-        } else connect.assertDoesNotExist()
-        compose.onNodeWithText("Título ou artista").performTextInput("Exemplo")
-        compose.onNodeWithText("Revisar e abrir no Spotify").performScrollTo().performClick()
-        compose.onNodeWithText("Revisar busca").assertIsDisplayed()
-        compose.onNodeWithText("Baixar").assertDoesNotExist()
-        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
-    }
-
     @Test fun sharedSpotifyTrackCanBeReviewedWithoutSendingItOrStartingADownload(){
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
         val share=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -320,10 +271,10 @@ class UiTest {
                 "Mensagem pessoal https://open.spotify.com/intl-pt/track/0123456789012345678901?si=private")
         }
         compose.runOnIdle { vm.acceptSharedLink(share) }
-        compose.onNodeWithText("Consultar título no Spotify").assertIsDisplayed()
+        compose.onNodeWithText("Abrir no serviço").assertIsDisplayed()
         compose.onNodeWithText("Mensagem pessoal",substring=true).assertDoesNotExist()
         compose.onNodeWithText("Baixar").assertDoesNotExist()
-        compose.onNodeWithText("Fechar").performClick()
+        compose.onNodeWithContentDescription("Fechar").performClick()
         runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
     }
 
@@ -334,10 +285,10 @@ class UiTest {
             putExtra(android.content.Intent.EXTRA_TEXT,"Nota pessoal https://youtu.be/Exemplo1234?si=private")
         }
         compose.runOnIdle { vm.acceptSharedLink(share) }
-        compose.onNodeWithText("Procurar links").assertIsDisplayed()
+        compose.onNodeWithText("Escolher pasta").assertIsDisplayed()
         compose.onNodeWithText("Nota pessoal",substring=true).assertDoesNotExist()
         compose.onNodeWithText("Baixar").assertDoesNotExist()
-        compose.onNodeWithText("Fechar").performClick()
+        compose.onNodeWithContentDescription("Fechar").performClick()
         compose.runOnIdle { Assert.assertNull(vm.linkDraft) }
         runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
     }
@@ -393,46 +344,29 @@ class UiTest {
         runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
     }
 
-    @Test fun youtubeSearchAsksBeforeRequestingAnIndependentGoogleScope(){
-        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
-        compose.runOnIdle { vm.go("discover") }
-        compose.onNodeWithText("Online").performClick()
-        compose.onNodeWithText("YouTube").performScrollTo().performClick()
-        compose.onNodeWithText("Pesquisar sem login").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Usar uma conta do YouTube").performScrollTo().performClick()
-        compose.onNodeWithText("acesso de leitura à sua conta do YouTube",substring=true).assertIsDisplayed()
-        compose.onNodeWithText("Cancelar").performClick()
-        compose.onNodeWithText("Revisar e abrir no YouTube").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("YouTube Music").performScrollTo().performClick()
-        compose.onNodeWithText("Usar uma conta do YouTube").assertDoesNotExist()
-        compose.onNodeWithText("Revisar e abrir no YouTube Music").performScrollTo().assertIsDisplayed()
-    }
-
-    @Test fun localPartyPickerAndRemoteAreReachable(){
+    @Test fun localPartyPickerIsReachable(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Festa local").performScrollTo().performClick()
         compose.onNodeWithText("Novo convidado").performClick()
-        compose.onNodeWithText("Apelido").assertExists()
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        compose.onNodeWithContentDescription("Mais opções").performClick()
-        compose.onNodeWithText("Ouvira Connect").performScrollTo().performClick()
-        compose.onNodeWithText("Conectar").assertIsNotEnabled()
+        compose.onNodeWithText("Apelido").assertIsDisplayed().performTextInput("Lia")
+        compose.onNodeWithText("Entrar").assertIsEnabled()
+        compose.onNodeWithText("Cancelar").performClick()
+        compose.onNodeWithText("Anfitrião").assertIsDisplayed()
     }
 
-    @Test fun connectOffersPrivateLibraryAndFriendsWithoutAnAccount() {
+    @Test fun menuOffersPrivateLibraryAndFriendsWithoutAnAccount() {
         compose.onNodeWithContentDescription("Mais opções").performClick()
-        compose.onNodeWithText("Ouvira Connect").performScrollTo().performClick()
-        compose.onNodeWithText("Google Cast").assertIsDisplayed()
+        compose.onNodeWithText("Google Cast").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Biblioteca do PC").performScrollTo().performClick()
         compose.onNodeWithText("Link ou endereço do computador").assertExists()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Seleção para amigos").performScrollTo().performClick()
         compose.onNodeWithText("Abrir seleção").assertExists()
     }
 
     @Test @Config(qualifiers="w960dp-h540dp-land-television")
     fun televisionUsesThePcAndFriendsRoutesWithoutACastSender() {
-        compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("Google Cast").assertDoesNotExist()
         compose.onNodeWithText("Seleção para amigos").assertExists()
         compose.onNodeWithText("Biblioteca do PC").performScrollTo().performClick()
@@ -459,23 +393,31 @@ class UiTest {
 
     @Test fun noCloudConfigurationKeepsVisitorAndLocalSessions(){
         org.junit.Assume.assumeTrue(BuildConfig.OUVIRA_SUPABASE_URL.isBlank())
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        runBlocking(Dispatchers.IO) {
+            vm.dao.saveSession(SavedSession("previous","Viagem salva",1,
+                Checkpoint(ids=listOf("track"),current=0,position=45000,shuffle=false,repeat=0)))
+        }
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Conta Ouvira").assertIsDisplayed().performClick()
         compose.onNodeWithText("Modo visitante").assertIsDisplayed()
+        compose.onNodeWithText("Seleções compartilhadas").assertDoesNotExist()
+        compose.onNodeWithText("Controle pela internet").assertDoesNotExist()
         compose.onNodeWithText("Senha").assertDoesNotExist()
-        for (label in listOf("Sincronizar biblioteca", "Organizações e grupos", "Controle pela internet", "Festa online")) {
+        for (label in listOf("Sincronizar biblioteca", "Organizações e grupos", "Festa online")) {
             compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
         }
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithContentDescription("Mais opções").performClick()
-        compose.onNodeWithText("Sessões salvas").performScrollTo().performClick()
-        compose.onNodeWithText("Sincronizar filas").performClick()
+        compose.onNodeWithText("Minhas filas").performScrollTo().performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Filas salvas"))
         compose.waitUntil(10000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
-            compose.onAllNodesWithText("Abrir conta").fetchSemanticsNodes().isNotEmpty()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            compose.onAllNodesWithText("Viagem salva").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Abrir conta").performClick()
-        compose.onNodeWithText("Modo visitante").assertIsDisplayed()
+        compose.onNodeWithText("Viagem salva").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Restaurar fila e posição"))
+        compose.onNodeWithText("Restaurar fila e posição").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers="w960dp-h540dp-land-television")
@@ -494,46 +436,8 @@ class UiTest {
         compose.onNodeWithText("Família").assertIsDisplayed()
     }
 
-    @Test fun integrationCenterFindsMissingOccurrence(){
-        val app=ApplicationProvider.getApplicationContext<Ouvira>()
-        val list=ImportedPlaylist("77777777-7777-4777-8777-777777777777","Viagem",listOf(ImportEntry(ImportTrack("Canção da noite","Lia"))))
-        ImportLibraryStore(app).add("local",list)
-        compose.onNodeWithContentDescription("Mais opções").performClick()
-        compose.onNodeWithText("Integrações e busca").performScrollTo().performClick()
-        compose.waitUntil(10000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
-            compose.onAllNodesWithText("Pendências · 1").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithText("Pendências · 1").performClick()
-        compose.onNodeWithText("Canção da noite").performClick()
-        compose.waitUntil(10000) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
-            compose.onAllNodesWithText("Associar faixa").fetchSemanticsNodes().isNotEmpty()
-        }
-    }
-
-    @Test fun recognitionOpensWithoutRequestingMicrophone() {
-        val activity=org.robolectric.Shadows.shadowOf(compose.activity)
-        val startup=activity.lastRequestedPermission
-        Assert.assertArrayEquals(arrayOf(android.Manifest.permission.READ_MEDIA_AUDIO),startup.requestedPermissions)
-        compose.onNodeWithContentDescription("Mais opções").performClick()
-        compose.onNodeWithText("Reconhecer música").performScrollTo().performClick()
-        compose.onNodeWithText("Só neste aparelho").assertIsDisplayed()
-        compose.onNodeWithText("Ouvir por 10 segundos").assertDoesNotExist()
-        Assert.assertSame(startup,activity.lastRequestedPermission)
-    }
-
-    @Test @Config(qualifiers="w960dp-h540dp-land-television")
-    fun recognitionFromTelevisionProfiles() {
-        compose.onNodeWithText("Perfis").performClick()
-        compose.onNodeWithText("Integrações e busca").performScrollTo().performClick()
-        compose.onNodeWithText("Reconhecer música").performScrollTo().performClick()
-        compose.onNodeWithText("Só neste aparelho").assertIsDisplayed()
-    }
-
     @Test fun externalSearchShowsDestinationBeforeLeavingTheApp() {
         compose.onNodeWithContentDescription("Mais opções").performClick()
-        compose.onNodeWithText("Integrações e busca").performScrollTo().performClick()
         compose.onNodeWithText("Buscar em outros serviços").performScrollTo().performClick()
         compose.onNodeWithText("Spotify").assertIsNotEnabled()
         compose.onNodeWithText("Título, artista ou álbum").performTextInput("Faixa de teste")
@@ -736,9 +640,16 @@ class UiTest {
     }
     @Test fun musicFolderCanBeEnabledAndRemovedWithoutDeletingFiles(){
         val app=ApplicationProvider.getApplicationContext<Ouvira>()
+        // Room is cleared between tests, but the profile's Drive setting lives in DataStore.
+        runBlocking(Dispatchers.IO) { app.setDriveAccount("") }
         org.robolectric.Shadows.shadowOf(app).grantPermissions(audioPermission)
         compose.onNodeWithContentDescription("Mais opções").performClick()
+        compose.onNodeWithText("Pastas e contas").assertDoesNotExist()
+        compose.onNodeWithText("Configurações").performClick()
         compose.onNodeWithText("Pastas e contas").performScrollTo().performClick()
+        compose.onNodeWithText("Adicionar pasta do celular").assertExists()
+        compose.onNodeWithText("Selecionar arquivos").assertExists()
+        compose.onNodeWithText("Conectar conta Google").assertExists()
         val enable="Detectar músicas automaticamente"
         fun awaitLabel(label:String)=compose.waitUntil(10000) {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -952,6 +863,10 @@ class UiTest {
         compose.onNodeWithText("Fila").performClick()
         compose.onNodeWithText("Fila de reprodução").assertIsDisplayed()
         compose.onNodeWithContentDescription("Remover da fila").assertExists()
+        compose.onNodeWithContentDescription("Opções da fila").performClick()
+        compose.onNodeWithText("Salvar fila atual").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Minhas filas").performClick()
+        compose.onNodeWithText("Filas nomeadas").assertIsDisplayed()
     }
 
     @Test fun catalog(){

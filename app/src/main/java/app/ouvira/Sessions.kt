@@ -33,11 +33,11 @@ internal fun Player.captureQueue():Checkpoint? {
         position=resumePosition(playbackState,currentPosition),shuffle=shuffleModeEnabled,repeat=repeatMode,localOnlyIds=localQueueIds())
 }
 
-private enum class RestoreMode(val title:String) {
+internal enum class RestoreMode(val title:String) {
     REPLACE("Restaurar fila e posição"), APPEND("Adicionar ao fim da fila"), TRACK("Retomar só esta faixa")
 }
 
-private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
+internal fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
     val player=controller ?: return message("Aguarde a conexão com o player.")
     task {
         val index=app.personalIndex()
@@ -77,7 +77,7 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
             player.shuffleModeEnabled=saved.queue.shuffle
         }
         player.prepare()
-        message("Sessão restaurada. Toque em reproduzir para continuar.")
+        message("Fila restaurada. Toque em reproduzir para continuar.")
     }
 }
 
@@ -89,56 +89,6 @@ private fun LibraryModel.restoreSession(saved:SavedSession,mode:RestoreMode) {
             TextButton(onClick=onClose){Text("Cancelar")}
             Button(enabled=input.isNotBlank(),onClick={confirm(input.trim());onClose()}){Text("Salvar")}
         }
-    }
-}
-
-@Composable fun SessionsScreen(vm:LibraryModel) {
-    val records by remember(vm) { vm.dao.sessions() }.collectAsStateWithLifecycle(emptyList())
-    var saving by remember { mutableStateOf<Checkpoint?>(null) }
-    var selected by remember { mutableStateOf<String?>(null) }
-    var removing by remember { mutableStateOf<SavedSession?>(null) }
-    val index by vm.library.collectAsStateWithLifecycle()
-    Column {
-        Top("Sessões salvas",vm::back)
-        saving?.let { queue->
-            NameEditor("Nome da fila",{saving=null}) { name->
-                vm.task {vm.dao.saveSession(SavedSession(UUID.randomUUID().toString(),name,System.currentTimeMillis(),queue))}
-            }
-        }
-        LazyColumn(contentPadding=PaddingValues(bottom=LocalPlayerInset.current+20.dp)) {
-            item {
-                ItemRow(I.BookmarkAdd,"Salvar fila atual",if(vm.queue.isEmpty())"Comece a ouvir para salvar uma fila."
-                    else "${vm.queue.size} faixas • inclui a posição atual",true) {
-                    saving=vm.controller?.captureQueue()
-                    if(saving==null)vm.message("Sua fila está vazia.")
-                }
-            }
-            item { ItemRow(I.QueueMusic,"Minhas filas","Alterne entre filas e continue do ponto em que parou"){vm.go("multiQueue")} }
-            item { ItemRow(I.CloudSync,"Sincronizar filas","Escolha o que enviar ou recuperar"){if(vm.stack.getOrNull(vm.stack.size-2)=="sync")vm.back() else vm.go("sync")} }
-            items(records,key={it.id}) { row->
-                val song=row.queue.ids.getOrNull(row.queue.current)?.let(index.byId::get)
-                ItemRow(I.QueueMusic,row.name,
-                    "${row.queue.ids.size} faixas • ${song?.title ?: "Indisponível"} • ${millisText(row.queue.position)}",
-                    tail={Action(I.DeleteOutline,"Excluir sessão ${row.name}"){removing=row}}) {
-                    selected=if(selected==row.id)null else row.id
-                }
-                if(selected==row.id) {
-                    Column(Modifier.padding(start=42.dp,end=16.dp,bottom=12.dp)){
-                        Label("A fila anterior ficará salva neste perfil.",13,muted,lines=2)
-                        RestoreMode.entries.forEach { mode->
-                            if(mode!=RestoreMode.APPEND || vm.queue.isNotEmpty())
-                                TextButton(onClick={ selected=null;vm.restoreSession(row,mode) }){Text(mode.title)}
-                        }
-                    }
-                }
-            }
-        }
-    }
-    removing?.let { row->
-        AlertDialog(onDismissRequest={removing=null},title={Text("Excluir sessão?")},
-            text={Text("Os arquivos de música serão mantidos.")},confirmButton={
-                TextButton(onClick={removing=null;vm.task{vm.dao.forgetSession(row.id)}}){Text("Excluir")}
-            },dismissButton={TextButton(onClick={removing=null}){Text("Cancelar")}})
     }
 }
 

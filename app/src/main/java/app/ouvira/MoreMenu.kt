@@ -69,49 +69,51 @@ private val menuSections = linkedMapOf(
         MenuEntry("listening", I.History, "Minha escuta", "histórico estatísticas músicas artistas mais ouvidos ouvidas tempo retrospectiva replay",
             subtitle = "Estatísticas e Replay"),
         MenuEntry("sound", I.Speaker, "Áudio e filas", "volume uniforme normalizar fones saída som reprodução nivelamento"),
-        MenuEntry("sessions", I.Bookmarks, "Sessões salvas", "retomar restaurar guardar recuperar fila reprodução sincronizar filas"),
+        MenuEntry("multiQueue", I.QueueMusic, "Minhas filas",
+            "multifilas multifila criar alternar trocar independentes separadas múltiplas fila sessões salvas retomar restaurar recuperar",
+            hint = "Alterne entre filas e retome cópias salvas"),
         MenuEntry("timer", I.Bedtime, "Temporizador", "dormir desligar parar pausar música tempo sleep alarme"),
         MenuEntry("eq", I.Tune, "Equalizador", "eq ajustar som graves grave agudos médio bass aumentar reforçar preset frequência bandas fones", searchOnly = true),
         MenuEntry("lyrics", I.Lyrics, "Letra sincronizada", "letras música lrc legenda cantar karaokê sincronizar adicionar arquivo",
             hint = "Letra da faixa atual", searchOnly = true),
         MenuEntry("queue", I.QueueMusic, "Fila de reprodução", "fila atual próximas músicas tocar seguir ordem reordenar organizar editar remover faixas sequência",
-            hint = "Mostra as faixas da fila atual", searchOnly = true),
-        MenuEntry("multiQueue", I.QueueMusic, "Minhas filas", "multifilas multifila criar alternar trocar independentes separadas múltiplas fila",
-            hint = "Crie e alterne entre filas independentes", searchOnly = true)
+            hint = "Veja as faixas ou salve a fila atual", searchOnly = true)
     ),
     "Biblioteca e downloads" to listOf(
         MenuEntry("sources", I.FolderOpen, "Pastas e contas", "google drive arquivos fontes celular local cartão sd adicionar incluir selecionar importar música músicas mp3 offline",
-            hint = "Adicionar pasta ou selecionar arquivos"),
+            hint = "Configurações › Pastas e contas", searchOnly = true),
         MenuEntry("downloads", I.Download, "Downloads", "baixar salvar música playlist importar link url mp3 áudio fila",
             hint = "Baixar por link e ver músicas baixadas"),
         MenuEntry("travel", I.Luggage, "Modo Viagem 2.0", "viagens viajar offline sem internet sinal avião playlist salvar ouvir músicas"),
         MenuEntry("downloadSettings", I.Settings, "Ajustes de downloads", "pasta fila drive dados móveis wifi cópias offline"),
         MenuEntry("manageLibrary", I.LibraryMusic, "Gerenciar biblioteca", "restaurar restauração cópia segurança exportar salvar levar migrar transferir capa tags metadados corrigir limpar organização biblioteca",
             subtitle = "Backup, edições e duplicatas", hint = "Backup e restauração, edições e duplicatas"),
-        MenuEntry("discover", I.Search, "Integrações e busca", "spotify youtube music serviços pendências faixas faltantes procurar catálogo"),
-        MenuEntry("imports", I.PlaylistAdd, "Importar playlists", "spotify youtube csv m3u arquivo lista migração transferir trazer músicas"),
-        MenuEntry("recognize", I.Mic, "Reconhecer música", "identificar microfone trecho descoberta shazam qual música"),
+        MenuEntry("services", I.OpenInNew, "Buscar em outros serviços", "spotify youtube music procurar catálogo"),
         MenuEntry("storage", I.Storage, "Armazenamento e nuvens", "espaço onedrive dropbox nas cache pasta destino liberar memória disco"),
         MenuEntry("refresh", I.Sync, "Atualizar biblioteca", "sincronizar pastas reescanear atualizar escanear reindexar", searchOnly = true)
     ),
     "Conexões e suporte" to listOf(
-        MenuEntry("connect", I.Devices, "Ouvira Connect", "pc cast chromecast tv televisão transmitir enviar espelhar som caixa controle remoto amigos parear windows",
-            hint = "Google Cast, biblioteca do PC e controle remoto"),
+        MenuEntry("cast", I.Cast, "Google Cast", "chromecast tv televisão transmitir espelhar som caixa",
+            hint = "Google Cast para TV ou caixa de som"),
+        MenuEntry("pcLibrary", I.Computer, "Biblioteca do PC", "windows computador rede local"),
+        MenuEntry("friends", I.People, "Seleção para amigos", "enviar abrir compartilhar lista de músicas"),
         MenuEntry("party", I.Celebration, "Festa local", "convidados votar votação sala anfitrião compartilhada"),
         MenuEntry("groups", I.Groups, "Grupos e permissões", "bloqueios acesso compartilhar membros autorização"),
         MenuEntry("about", I.Info, "Sobre e privacidade", "diagnóstico suporte versão ajuda relatório dados")
     )
 )
 
+private val connectionRoutes = setOf("cast", "pcLibrary", "friends")
+
 internal fun menuResults(query: String, restricted: Boolean): Map<String, List<MenuEntry>> {
     val words = menuWords(query).filterNot(menuStopWords::contains).distinct()
     if (words.isEmpty()) return menuSections.mapValues { (_, entries) ->
-        entries.filter { !it.searchOnly && (!restricted || it.route != "recognize") }
+        entries.filter { !it.searchOnly && (!restricted || it.route !in connectionRoutes) }
     }
 
     return menuSections.mapValues { (_, entries) ->
         entries.mapNotNull { entry ->
-            if (restricted && entry.route == "recognize") null
+            if (restricted && entry.route in connectionRoutes) null
             else entry.searchScore(words)?.let { entry to it }
         }.sortedByDescending { (_, score) -> score }
     }.filterValues { it.isNotEmpty() }
@@ -164,12 +166,11 @@ internal fun menuResults(query: String, restricted: Boolean): Map<String, List<M
                                     unavailable && entry.route == "lyrics" -> "Toque uma música para ver a letra"
                                     unavailable -> "Adicione músicas à fila para abrir"
                                     query.isBlank() -> entry.subtitle
-                                    entry.route == "connect" && restricted -> "Controle remoto entre aparelhos"
                                     else -> entry.hint
                                 }
                                 MenuRow(entry, summary, enabled = !unavailable) {
                                     if (app.profiles.active !== owner) return@MenuRow
-                                    if (entry.route == "recognize" && FamilyGate.isProtected(app, owner.id)) return@MenuRow
+                                    if (entry.route in connectionRoutes && FamilyGate.isProtected(app, owner.id)) return@MenuRow
                                     if (entry.route == "lyrics") {
                                         val track = vm.library.value.byId[vm.current] ?: return@MenuRow
                                         if (!app.permits(track)) return@MenuRow
@@ -178,6 +179,7 @@ internal fun menuResults(query: String, restricted: Boolean): Map<String, List<M
                                     focus.clearFocus()
                                     when (entry.route) {
                                         "timer", "eq", "queue", "lyrics" -> vm.show(entry.route)
+                                        "services" -> vm.musicServices()
                                         "refresh" -> {
                                             vm.panel = null
                                             vm.task { app.files.sync(); vm.message("Biblioteca atualizada.") }

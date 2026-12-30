@@ -97,7 +97,7 @@ internal class SyncCenter(private val vm:LibraryModel) {
                         val saved=requireNotNull(action.doc.body).local(app.personalIndex())
                         check(local===app.profiles.active)
                         vm.dao.saveSession(saved)
-                        message="Cópia disponível em Sessões salvas. Sua reprodução continua como estava."
+                        message="Cópia disponível em Minhas filas, na seção Filas salvas."
                     }
                 } else if(action !is SyncAction.Reload)message="Sincronização concluída."
             } catch(e:CancellationException){throw e}

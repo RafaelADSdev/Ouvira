@@ -53,7 +53,6 @@ private class AboutRuntimePermission(val id: String, val label: String, val sinc
 
 /** Only the ones the installed manifest declares are listed. */
 private val aboutRuntimePermissions = listOf(
-    AboutRuntimePermission(Manifest.permission.RECORD_AUDIO, "Microfone"),
     AboutRuntimePermission(Manifest.permission.CAMERA, "Câmera"),
     AboutRuntimePermission(Manifest.permission.BLUETOOTH_CONNECT, "Aparelhos Bluetooth", 31),
     AboutRuntimePermission(Manifest.permission.NEARBY_WIFI_DEVICES, "Aparelhos Wi-Fi próximos", 33),
@@ -164,10 +163,8 @@ internal val aboutPrivacy = listOf(
     AboutText("Buscas em outros serviços",
         "Pesquisas de informações, capas ou músicas em serviços externos enviam os termos ao serviço " +
             "escolhido, que também pode registrar seu endereço de rede."),
-    AboutText("Microfone",
-        "Usado no reconhecimento de música quando você inicia uma captura. O trecho é comparado no aparelho."),
     AboutText("Outros aparelhos",
-        "Ouvira Connect, Google Cast e biblioteca do PC se comunicam com os aparelhos que você escolher. " +
+        "Google Cast e a biblioteca do PC se comunicam com os aparelhos que você escolher. " +
             "Ao transmitir, o áudio vai para o receptor."),
 )
 

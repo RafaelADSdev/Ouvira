@@ -255,8 +255,3 @@ private val versionNames = Regex("\\b(?:" + listOf(
 
 private fun versionsIn(words: String): Set<Int> = versionNames.findAll(words)
     .mapTo(HashSet()) { match -> (1 until match.groupValues.size).first { match.groupValues[it].isNotEmpty() } }
-
-internal fun importDownloadCandidates(songs: List<Song>, jobs: List<Transfer>): List<Song> {
-    val inProgress = jobs.filter { it.error.isBlank() }.mapTo(HashSet()) { it.id }
-    return songs.distinctBy { it.id }.filter { it.cloud && !it.fresh && !it.trashed && it.id !in inProgress }
-}

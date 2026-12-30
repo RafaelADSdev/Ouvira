@@ -9,17 +9,18 @@ class MoreMenuTest {
 
     @Test fun noLostActionsOrDuplicateDestinations() {
         val all = routes(" ")
-        assertEquals(20, all.size)
+        assertEquals(19, all.size)
         assertEquals(all.toSet().size, all.size)
-        assertEquals(all - "recognize", routes("", true))
-        assertTrue(routes("microfone", true).isEmpty())
+        assertEquals(all - setOf("cast", "pcLibrary", "friends"), routes("", true))
+        assertTrue(routes("microfone").isEmpty())
+        assertTrue(all.none { it in setOf("discover", "imports", "recognize", "connect", "shared", "cloudRemote") })
     }
 
     @Test fun matchesIntentAndAccentsWithoutChangingOrder() {
         assertEquals(listOf("manageLibrary"), routes(" BACKUP   edicoes "))
         assertEquals(listOf("about"), routes("diagnostico versao", true))
-        assertEquals(listOf("connect"), routes("chromecast"))
-        assertEquals(listOf("discover", "imports"), routes("spotify"))
+        assertEquals(listOf("cast"), routes("chromecast"))
+        assertEquals(listOf("services"), routes("spotify"))
         assertEquals(listOf("travel"), routes("viagem"))
         assertTrue(routes("sem resultado aqui").isEmpty())
     }

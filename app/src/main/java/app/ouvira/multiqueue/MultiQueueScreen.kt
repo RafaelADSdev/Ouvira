@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -31,6 +32,10 @@ import kotlinx.coroutines.withContext
     var switching by remember { mutableStateOf<NamedQueue?>(null) }
     var updating by remember { mutableStateOf<NamedQueue?>(null) }
     var deleting by remember { mutableStateOf<NamedQueue?>(null) }
+    val savedQueues by remember(vm) { vm.dao.sessions() }.collectAsStateWithLifecycle(emptyList())
+    val library by vm.library.collectAsStateWithLifecycle()
+    var selectedSavedQueue by remember { mutableStateOf<String?>(null) }
+    var deletingSavedQueue by remember { mutableStateOf<SavedSession?>(null) }
     val changed: () -> Unit = { revision++ }
 
     val result = loaded
@@ -43,7 +48,7 @@ import kotlinx.coroutines.withContext
     val statusText = when {
         inUse == 0 -> "Nada está tocando agora. Toque em uma música para montar a fila em uso."
         linked != null -> "Em uso: «${linked.name}» • $inUse faixas"
-        else -> "Fila em uso sem vínculo com as filas salvas • $inUse faixas"
+        else -> "Fila em uso • $inUse faixas"
     }
 
     Column {
@@ -54,12 +59,10 @@ import kotlinx.coroutines.withContext
         ) {
             item {
                 Label(
-                    "Filas nomeadas são listas que você guarda, renomeia e troca quando quiser. " +
-                        "Elas são separadas das sessões salvas e ficam neste perfil.",
-                    size = 14,
-                    color = muted,
+                    "Filas nomeadas",
+                    size = 17,
+                    weight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                    lines = 4,
                 )
             }
             item {
@@ -110,7 +113,7 @@ import kotlinx.coroutines.withContext
             } else if (result.isFailure) {
                 item {
                     Label(
-                        result.exceptionOrNull()?.message ?: "Não foi possível ler as filas salvas.",
+                        result.exceptionOrNull()?.message ?: "Não foi possível ler as filas nomeadas.",
                         size = 14,
                         color = muted,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -120,7 +123,7 @@ import kotlinx.coroutines.withContext
             } else if (records.isEmpty()) {
                 item {
                     Label(
-                        "Nenhuma fila salva ainda. Crie a primeira a partir da fila em uso.",
+                        "Nenhuma fila nomeada ainda.",
                         size = 14,
                         color = muted,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -128,7 +131,7 @@ import kotlinx.coroutines.withContext
                     )
                 }
             }
-            items(records, key = { it.id }) { record ->
+            items(records, key = { "named:${it.id}" }) { record ->
                 val isLinked = linked?.id == record.id
                 val note = when {
                     isLinked -> "Em uso"
@@ -156,7 +159,66 @@ import kotlinx.coroutines.withContext
                     }
                 }
             }
+            item {
+                Label(
+                    "Filas salvas",
+                    size = 17,
+                    weight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+            }
+            if (savedQueues.isEmpty()) {
+                item {
+                    Label(
+                        "Abra as opções da fila de reprodução e toque em Salvar fila atual.",
+                        size = 14,
+                        color = muted,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        lines = 3,
+                    )
+                }
+            }
+            items(savedQueues, key = { "saved:${it.id}" }) { saved ->
+                val song = saved.queue.ids.getOrNull(saved.queue.current)?.let(library.byId::get)
+                ItemRow(
+                    I.Bookmarks,
+                    saved.name,
+                    "${saved.queue.ids.size} faixas • ${song?.title ?: "Indisponível"} • ${millisText(saved.queue.position)}",
+                    tail = { Action(I.DeleteOutline, "Excluir cópia ${saved.name}") { deletingSavedQueue = saved } },
+                ) {
+                    selectedSavedQueue = if (selectedSavedQueue == saved.id) null else saved.id
+                }
+                if (selectedSavedQueue == saved.id) {
+                    Column(Modifier.padding(start = 42.dp, end = 16.dp, bottom = 12.dp)) {
+                        Label("A fila anterior ficará salva neste perfil.", 13, muted, lines = 2)
+                        RestoreMode.entries.forEach { mode ->
+                            if (mode != RestoreMode.APPEND || vm.queue.isNotEmpty()) {
+                                TextButton(onClick = {
+                                    selectedSavedQueue = null
+                                    vm.restoreSession(saved, mode)
+                                }) { Text(mode.title) }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    deletingSavedQueue?.let { saved ->
+        AlertDialog(
+            onDismissRequest = { deletingSavedQueue = null },
+            title = { Text("Excluir fila salva?") },
+            text = { Text("Os arquivos de música serão mantidos.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingSavedQueue = null
+                    if (selectedSavedQueue == saved.id) selectedSavedQueue = null
+                    vm.task { vm.dao.forgetSession(saved.id) }
+                }) { Text("Excluir") }
+            },
+            dismissButton = { TextButton(onClick = { deletingSavedQueue = null }) { Text("Cancelar") } },
+        )
     }
 
     if (creating) {
