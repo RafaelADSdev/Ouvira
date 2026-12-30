@@ -17,6 +17,10 @@ class TravelPlanTest {
 
         assertEquals(listOf(a, b, a, b), queue)
         assertEquals(listOf(a, a), plan.ready)
+        assertEquals(1, plan.readyIndex(2, a.id))
+        assertNull(plan.readyIndex(1, b.id))
+        assertNull(plan.readyIndex(2, b.id))
+        assertNull(plan.readyIndex(4, a.id))
         assertEquals(listOf(b), plan.withinBudget(100))
         assertEquals(listOf(TravelStatus.READY, TravelStatus.MISSING, TravelStatus.READY, TravelStatus.MISSING),
             plan.entries.map { it.status })

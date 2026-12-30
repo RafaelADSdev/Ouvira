@@ -43,6 +43,13 @@ internal data class TravelEntry(val song: Song?, val status: TravelStatus)
 internal data class TravelPlan(val entries: List<TravelEntry>, val candidates: List<Song>) {
     val ready get() = entries.filter { it.status == TravelStatus.READY }.mapNotNull { it.song }
 
+    // The offline queue skips non-ready rows, but keeps repeated occurrences of the same song.
+    fun readyIndex(position: Int, expectedId: String?): Int? {
+        val entry = entries.getOrNull(position) ?: return null
+        if (entry.status != TravelStatus.READY || expectedId == null || entry.song?.id != expectedId) return null
+        return entries.subList(0, position).count { it.status == TravelStatus.READY }
+    }
+
     fun estimate(budget: Long?): StorageEstimate {
         val tracks = candidates.associate { it.id to StorageTrack(it.id, StorageTrackState.DOWNLOAD, it.bytes) }
         return estimateStorage(candidates.map { it.id }, tracks, budget)

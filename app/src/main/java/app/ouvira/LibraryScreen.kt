@@ -65,9 +65,13 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
             app?.files?.loadEmbeddedCover(song.id,song.revision)
         }
     }
+    CachedCover(song,mod,rounded)
+}
+
+@Composable internal fun CachedCover(song:Song,modifier:Modifier,rounded:Int=12){
     val colors=remember(song.album,song.title){palettes[(song.album+song.title).hashCode().ushr(1)%palettes.size]}
     val art=remember(song.art){song.art.takeIf(String::isNotEmpty)?.let(::File)}
-    Box(mod.clip(RoundedCornerShape(rounded.dp))) {
+    Box(modifier.clip(RoundedCornerShape(rounded.dp))) {
         Box(Modifier.matchParentSize().drawWithCache {
             val w=size.width
             val gradient=Brush.linearGradient(listOf(Color(colors.first),Color(colors.second)))

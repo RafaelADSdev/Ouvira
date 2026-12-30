@@ -59,9 +59,6 @@ internal class TravelPreferences(app: Ouvira, private val profile: ProfileLibrar
     fun clear() = preferences.edit().remove(profile.id).apply()
 }
 
-internal fun Ouvira.travelImportChanges(profile: ProfileLibrary) =
-    travelPreferences("ouvira_imported_playlists").travelChanges(profile.id)
-
 internal fun Ouvira.travelStorageChanges(profile: ProfileLibrary) =
     travelPreferences("ouvira_storage").travelChanges(profile.id)
 
@@ -159,7 +156,7 @@ internal fun Ouvira.watchTravel(profile: ProfileLibrary, scope: CoroutineScope) 
                 profile.db.dao().lists().map { Unit },
                 profile.db.dao().transfers().map { Unit },
                 profile.options.map { Unit },
-                travelImportChanges(profile), travelStorageChanges(profile)
+                travelStorageChanges(profile)
             )
         }.conflate().collect {
             if (profiles.active !== profile) return@collect
