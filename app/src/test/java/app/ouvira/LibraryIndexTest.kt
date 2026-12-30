@@ -136,6 +136,28 @@ class LibraryIndexTest {
         assertEquals(listOf(downloaded.id,downloaded.id),index.playlistIds(index.edit(stored){it-"other"}))
     }
 
+    @Test fun batchAppendKeepsExistingOrderAndSkipsAliasesAndUnavailableTracks()=runBlocking(Dispatchers.IO) {
+        val dao=app.dao
+        val first=cloud.copy(id="first",title="Primeira",revision="a".repeat(32))
+        val second=cloud.copy(id="second",title="Segunda",revision="b".repeat(32))
+        listOf(cloud,downloaded,first,second).forEach { dao.save(it) }
+        val stored=listOf(cloud.id,cloud.id)
+        dao.save(Mix("Seleção",stored))
+
+        val picked=listOf(second.id,downloaded.id,first.id,second.id,"gone")
+        assertEquals(2,dao.appendToMix("Seleção",picked))
+        assertEquals(stored+listOf(second.id,first.id),dao.mix("Seleção")!!.ids)
+        assertEquals(0,dao.appendToMix("Seleção",picked))
+
+        dao.save(Mix("Outra seleção"))
+        assertEquals(1,dao.appendToMix("Outra seleção",listOf(cloud.id,downloaded.id)))
+        assertEquals(listOf(cloud.id),dao.mix("Outra seleção")!!.ids)
+
+        dao.deleteMix("Seleção")
+        assertNull(dao.appendToMix("Seleção",picked))
+        assertNull(dao.mix("Seleção"))
+    }
+
     @Test fun sameIdAddedTwiceIntentionallyCanStillRepeat() {
         val q=Checkpoint(ids=listOf("gone",cloud.id,downloaded.id,cloud.id),current=3,
             position=13000,shuffle=false,repeat=0)

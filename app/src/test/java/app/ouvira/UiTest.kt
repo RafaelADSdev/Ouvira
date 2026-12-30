@@ -95,6 +95,41 @@ class UiTest {
         compose.onNodeWithText("Revisar duplicatas").assertIsDisplayed()
     }
 
+    @Test fun playlistAddsMultipleSongsAcrossSearches() {
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val first=Song("first","manual","Órbita","Lia","Dia","Teste","orbita.mp3","audio/mpeg")
+        val second=first.copy(id="second",title="Chuva",fileName="chuva.mp3")
+        val playlist="Caminhada"
+        runBlocking(Dispatchers.IO) {
+            vm.dao.save(first)
+            vm.dao.save(second)
+            vm.dao.save(Mix(playlist))
+        }
+        compose.runOnIdle {
+            vm.tab=Section.LISTS
+            vm.source=0
+            vm.selection=playlist
+        }
+        fun awaitText(text:String)=compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        awaitText("Nenhuma música nesta coleção")
+        compose.onNodeWithContentDescription("Adicionar músicas").performClick()
+        val search=compose.onNode(hasSetTextAction())
+        search.performTextInput("orbita")
+        compose.onNodeWithText("Órbita").performClick()
+        search.performTextReplacement("chuva")
+        compose.onNodeWithText("Chuva").performClick()
+        compose.onNodeWithText("Adicionar (2)").performClick()
+
+        awaitText("Órbita")
+        compose.onNodeWithText("Chuva").assertIsDisplayed()
+        Assert.assertEquals(listOf(first.id,second.id),runBlocking(Dispatchers.IO) { vm.dao.mix(playlist)?.ids })
+        compose.onNodeWithContentDescription("Adicionar músicas").performClick()
+        compose.onNodeWithText("Todas as músicas já estão nesta playlist.").assertIsDisplayed()
+    }
+
     @Test fun downloadCenterOpensTravelAndImport(){
         compose.onNodeWithContentDescription("Mais opções").performClick()
         compose.onNodeWithText("Downloads").performScrollTo().performClick()

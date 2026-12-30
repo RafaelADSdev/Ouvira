@@ -2,6 +2,7 @@ package app.ouvira
 
 import app.ouvira.songactions.SongActionId
 import app.ouvira.songactions.SongActionsSheet
+import app.ouvira.libraryui.PlaylistSongsSheet
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -41,6 +42,11 @@ import androidx.media3.common.MediaItem
     val action=LocalActions.current
     val close={vm.panel=null}
     val lists by vm.lists.collectAsStateWithLifecycle()
+    if (p.type == "addListSongs") {
+        val playlist = lists.firstOrNull { it.name == p.key }
+        if (playlist != null) PlaylistSongsSheet(vm, playlist, close)
+        return
+    }
     val song=byId[p.key] ?: current
     val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
     ModalBottomSheet(onDismissRequest=close,sheetState=sheet,containerColor=MaterialTheme.colorScheme.surfaceContainer){

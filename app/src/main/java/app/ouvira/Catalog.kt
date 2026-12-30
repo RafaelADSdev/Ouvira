@@ -212,6 +212,16 @@ interface LibraryDao {
         val index=LibraryIndex(visibleRows())
         save(Mix(name,index.edit(mix(name)?.ids.orEmpty(),change)))
     }
+    @Transaction suspend fun appendToMix(name: String, ids: List<String>): Int? {
+        val mix = mix(name) ?: return null
+        val index = LibraryIndex(visibleRows())
+        val existing = index.playlistIds(mix.ids).toHashSet()
+        val additions = ids.filter { id -> index.byId[id]?.id?.let(existing::add) == true }
+        if (additions.isNotEmpty()) {
+            save(mix.copy(ids = index.edit(mix.ids) { it + additions }))
+        }
+        return additions.size
+    }
 }
 
 @Database(entities=[Song::class, Source::class, Mix::class, Checkpoint::class, Transfer::class, Listening::class, SavedSession::class, PersonalDownload::class, PlaylistSlot::class],

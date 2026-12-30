@@ -147,6 +147,11 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
     val tracks=content.songs
     val tab=vm.tab
     val selection=vm.selection
+    val playlist=if(tab==Section.LISTS && selection!=null){
+        val mixes by vm.lists.collectAsStateWithLifecycle()
+        mixes.firstOrNull { it.name==selection }
+    } else null
+    val addSongs=playlist?.let { mix -> { vm.panel=Panel("addListSongs",mix.name) } }
     val searching=vm.searching
     var draft by rememberSaveable { mutableStateOf(vm.query) }
     val searchingLibrary=searching && draft!=vm.query
@@ -181,12 +186,12 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
         if(status.isNotEmpty()){
             Label(status,12,muted,modifier=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=2)
         }
-        if(rows.isEmpty() && sources.isEmpty() && !searching){
+        if(rows.isEmpty() && sources.isEmpty() && !searching && playlist==null){
             if(status.isNotEmpty()) LibraryNotice(I.LibraryMusic,"Lendo suas músicas…")
             else EmptyLibrary(vm)
             return@Column
         }
-        if(selection!=null) SelectionHeader(vm,tab,selection,searching)
+        if(selection!=null) SelectionHeader(vm,selection,searching,addSongs)
         // Never feed the previous category's rows into the newly restored viewport.
         if (content.filters != Filters(tab,vm.query,vm.source,selection)) return@Column
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=scroll,
@@ -218,7 +223,7 @@ private val palettes=listOf(0xfff79964 to 0xff872559,0xff9373f2 to 0xff38207c,0x
                 SongRow(s,selected,selected && vm.playing,{vm.panel=Panel("song",s.id)}){vm.play(tracks,i)}
             }
             if(tracks.isEmpty() && content.groups.isEmpty() && !searchingLibrary) item(key="empty",contentType="empty") {
-                LibraryEmpty(vm,status,rows.isEmpty(),draft,selection,tab,searching){draft=""}
+                LibraryEmpty(vm,status,rows.isEmpty(),draft,selection,tab,searching,addSongs){draft=""}
             }
         }
     }
@@ -239,15 +244,14 @@ private val sourceLabels=listOf("Todas","Celular","Drive")
     }
 }
 
-@Composable private fun SelectionHeader(vm:LibraryModel,tab:Section,selection:String,searching:Boolean){
+@Composable private fun SelectionHeader(vm:LibraryModel,selection:String,searching:Boolean,addSongs:(()->Unit)?){
     Row(Modifier.fillMaxWidth().padding(end=8.dp),verticalAlignment=Alignment.CenterVertically) {
         if(!searching) Action(I.ArrowBack,"Voltar"){vm.selection=null}
         Label(selection,23,weight=FontWeight.Bold,lines=2,
             modifier=Modifier.weight(1f).padding(start=if(searching) 16.dp else 0.dp).semantics { heading() })
-        if(tab==Section.LISTS){
-            val mixes by vm.lists.collectAsStateWithLifecycle()
-            val canDelete=remember(selection,mixes){mixes.any { it.name==selection }}
-            if(canDelete) Action(I.DeleteOutline,"Excluir playlist"){vm.show("deleteList")}
+        if(addSongs!=null){
+            Action(I.Add,"Adicionar músicas",lilac,click=addSongs)
+            Action(I.DeleteOutline,"Excluir playlist"){vm.show("deleteList")}
         }
     }
 }
@@ -275,7 +279,7 @@ private val sourceLabels=listOf("Todas","Celular","Drive")
 }
 
 @Composable private fun LibraryEmpty(vm:LibraryModel,status:String,libraryEmpty:Boolean,query:String,selection:String?,tab:Section,
-    searching:Boolean,clearSearch:()->Unit){
+    searching:Boolean,addSongs:(()->Unit)?,clearSearch:()->Unit){
     when {
         status.isNotEmpty()->LibraryNotice(I.LibraryMusic,"Lendo suas músicas…")
         searching && query.isNotBlank()->LibraryNotice(I.SearchOff,"Nenhum resultado para “${query.trim()}”",
@@ -284,8 +288,10 @@ private val sourceLabels=listOf("Todas","Celular","Drive")
         searching && libraryEmpty->LibraryNotice(I.Search,"A biblioteca está vazia","Adicione músicas para começar a buscar."){
             TextButton({vm.go("sources")}){Text("Gerenciar pastas")}
         }
-        selection!=null->LibraryNotice(I.QueueMusic,"Nenhuma música nesta coleção",
-            if(tab==Section.LISTS) "Adicione músicas pelo menu de cada faixa." else "Confira os filtros da biblioteca.")
+        addSongs!=null->LibraryNotice(I.QueueMusic,"Nenhuma música nesta coleção"){
+            FilledTonalButton(addSongs){Text("Adicionar músicas")}
+        }
+        selection!=null->LibraryNotice(I.QueueMusic,"Nenhuma música nesta coleção","Confira os filtros da biblioteca.")
         tab==Section.LIKES->LibraryNotice(I.FavoriteBorder,"Nenhuma favorita","Toque no coração para guardar suas favoritas.")
         tab==Section.RECENT->LibraryNotice(I.History,"Nenhuma reprodução recente","As músicas que você ouvir vão aparecer aqui.")
         tab==Section.SAVED->LibraryNotice(I.DownloadDone,"Nenhuma música offline","As músicas do celular e as baixadas do Drive aparecem aqui.")
