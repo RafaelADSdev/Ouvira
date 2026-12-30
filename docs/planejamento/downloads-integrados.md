@@ -8,6 +8,12 @@ A pessoa pesquisa uma música no Ouvira, escolhe a gravação e a qualidade, con
 
 ## Como testar a implementação
 
+### Capa da música na biblioteca a partir da versão 1.0.7
+
+Quando uma faixa nova do YouTube ou YouTube Music chega sem imagem embutida, o Ouvira tenta usar a miniatura do vídeo. A capa fica armazenada na biblioteca do perfil, com recorte central quadrado. Se a miniatura estiver indisponível, a faixa continua disponível. O arquivo de áudio original permanece intacto, então outros players podem mostrar uma capa diferente ou nenhuma.
+
+Para recuperar uma capa ausente na versão 1.0.6, abra **Downloads → Importar por link**, cole o endereço do mesmo vídeo e toque em **Recuperar capa**. A opção aparece quando o histórico do perfil identifica a faixa na biblioteca e ela está sem capa. Não é preciso selecionar novamente o formato ou a pasta. As capas escolhidas manualmente são preservadas.
+
 ### Buscar ou compartilhar um vídeo do YouTube
 
 1. Em **Integrações e busca → Online**, selecione **YouTube**, digite um título ou artista e toque em **Pesquisar sem login**. Você também pode colar o link de um vídeo ou usar **Compartilhar → Ouvira**.

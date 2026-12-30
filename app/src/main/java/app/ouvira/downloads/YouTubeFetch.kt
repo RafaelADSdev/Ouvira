@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -30,7 +31,9 @@ import kotlin.coroutines.coroutineContext
 internal data class YouTubeDraft(val page: MusicPage, val title: String = "")
 
 internal class VideoPart(val url: URI, val version: String, val mime: String, val limit: Long = MAX_PERSONAL_BYTES)
-internal class VideoParts(val title: String, val audio: VideoPart, val picture: VideoPart?)
+internal class VideoParts(
+    val title: String, val audio: VideoPart, val picture: VideoPart?, val covers: List<URI> = emptyList()
+)
 internal class FetchedVideo(val title: String, val file: FetchedAudio)
 
 internal fun interface VideoTransport {
@@ -40,6 +43,10 @@ internal fun interface VideoTransport {
 private const val MAX_VIDEO_BYTES = 2L * 1024 * 1024 * 1024
 private const val VIDEO_BLOCK = 2 * 1024 * 1024L
 private const val MAX_REPLY = 16 * 1024 * 1024
+private const val MAX_COVER = 4 * 1024 * 1024
+
+/** The thumbnail saved beside the audio in the private work folder. The library imports it as the cover. */
+internal const val VIDEO_COVER = "cover.img"
 private const val BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
 private const val VIDEO_CHANGED = "Não foi possível obter o áudio deste vídeo. Atualize o Ouvira ou tente mais tarde."
 private const val VIDEO_NETWORK = "A conexão com o YouTube foi interrompida."
@@ -113,6 +120,24 @@ internal fun bestPicture(streams: List<VideoStream>, height: Int): VideoStream? 
     return usable.filter { it.lines() <= height }.maxWithOrNull(order) ?: usable.minWithOrNull(order)
 }
 
+internal fun coverUrl(raw: String): URI? = runCatching { URI(raw) }.getOrNull()?.takeIf { url ->
+    val host = url.host.orEmpty().lowercase()
+    url.scheme == "https" && url.rawUserInfo == null && url.port in listOf(-1, 443) &&
+        listOf("ytimg.com", "ggpht.com", "googleusercontent.com").any { host == it || host.endsWith(".$it") }
+}
+
+/**
+ * The largest thumbnails first. The fixed addresses cover a video whose page lists none:
+ * maxresdefault has no letterbox but is missing on older videos, hqdefault always exists.
+ */
+internal fun coverChoices(images: List<Image>, id: String): List<URI> {
+    val listed = images.sortedByDescending { it.width.toLong().coerceAtLeast(0) * it.height.coerceAtLeast(0) }
+        .mapNotNull { coverUrl(it.url) }
+    val known = if (!Regex("[A-Za-z0-9_-]{11}").matches(id)) emptyList() else
+        listOf("maxresdefault", "hqdefault").mapNotNull { coverUrl("https://i.ytimg.com/vi/$id/$it.jpg") }
+    return (listed.distinct().take(3) + known).distinct()
+}
+
 /** A [height] of zero asks for the audio only. */
 internal fun readVideo(page: MusicPage, height: Int, downloader: Downloader = VideoDownloader): VideoParts {
     val video = page.publicYouTubeVideo() ?: throw PersonalSourceException("Use um link de vídeo do YouTube.")
@@ -131,9 +156,12 @@ internal fun readVideo(page: MusicPage, height: Int, downloader: Downloader = Vi
         }
         val picture = if (height == 0) null else bestPicture(info.videoOnlyStreams, height)
             ?: throw PersonalSourceException("Este vídeo não oferece um MP4 compatível. Baixe somente o áudio.")
+        // A missing thumbnail never stops the download.
+        val covers = if (picture != null) emptyList() else
+            coverChoices(runCatching { info.thumbnails }.getOrDefault(emptyList()), video.url.substringAfter("v="))
         return VideoParts(videoTitle(info.name, info.uploaderName.orEmpty()),
             part(stream.content, stream.itag, "audio/mp4", MAX_PERSONAL_BYTES),
-            picture?.let { part(it.content, it.itag, "video/mp4", MAX_VIDEO_BYTES) })
+            picture?.let { part(it.content, it.itag, "video/mp4", MAX_VIDEO_BYTES) }, covers)
     } catch (e: PersonalSourceException) {
         throw e
     } catch (_: ReCaptchaException) {
@@ -177,6 +205,7 @@ internal suspend fun Ouvira.fetchYouTube(
         sound.delete()
         throw PersonalSourceException("O YouTube não entregou um áudio válido.")
     }
+    if (picture == null) fetchCover(video.covers, File(folder, VIDEO_COVER), check)
     val file = if (picture == null) FetchedAudio(sound, "audio/mp4", "m4a") else {
         val output = File(folder, "output.mp4")
         joinVideo(picture, sound, output)
@@ -184,6 +213,62 @@ internal suspend fun Ouvira.fetchYouTube(
     }
     progress(100)
     FetchedVideo(video.title, file)
+}
+
+/** Saves the first thumbnail that answers. The music still arrives without a cover if none does. */
+internal suspend fun fetchCover(
+    choices: List<URI>, file: File, checkNetwork: () -> Unit,
+    open: (URI) -> HttpURLConnection = ::publicDownloadConnection
+): Boolean {
+    file.delete()
+    for (url in choices) {
+        coroutineContext.ensureActive()
+        val bytes = try {
+            checkNetwork()
+            readCover(url, open)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: continue
+        val temp = File(file.parentFile, "${file.name}.tmp")
+        try {
+            temp.writeBytes(bytes)
+            return temp.renameTo(file)
+        } catch (_: IOException) {
+            return false
+        } finally {
+            temp.delete()
+        }
+    }
+    return false
+}
+
+private suspend fun readCover(url: URI, open: (URI) -> HttpURLConnection): ByteArray? {
+    val connection = open(url).apply {
+        instanceFollowRedirects = false
+        connectTimeout = 3_000
+        readTimeout = 4_000
+        useCaches = false
+        setRequestProperty("User-Agent", BROWSER)
+    }
+    try {
+        if (connection.responseCode != 200 || !connection.contentType.orEmpty().startsWith("image/", true)) return null
+        val bytes = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                coroutineContext.ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (bytes.size() + count > MAX_COVER) return null
+                bytes.write(buffer, 0, count)
+            }
+        }
+        return bytes.toByteArray().takeIf { it.isNotEmpty() }
+    } finally {
+        connection.disconnect()
+    }
 }
 
 // A single request for the whole file is delivered at playback speed, so ask for consecutive blocks.

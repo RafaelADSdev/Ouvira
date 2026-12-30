@@ -221,10 +221,11 @@ internal suspend fun Ouvira.processNextPersonal(
                 dao.personalById(request.id)?.let { it.pending && it.generation == request.generation } == true
             }) {
                 report(if (request.fileName.isEmpty()) "queued" else "checking", -1)
-                if (!recoverPersonal(owner, request)) {
+                val work = workspaceFor(request)
+                val cover = File(work, VIDEO_COVER).takeIf { it.isFile }
+                if (!recoverPersonal(owner, request, cover)) {
                     val target = request.target.toUri()
                     requirePersonalFolder(target)
-                    val work = workspaceFor(request)
                     val wifi = readOptionsFor(profileId).wifi
                     report("running", -1)
                     val video = youTubeSource(request.address)
@@ -248,7 +249,8 @@ internal suspend fun Ouvira.processNextPersonal(
                         FetchedAudio(mp3, "audio/mpeg", "mp3")
                     }
                     report("checking", -1)
-                    publishPersonal(owner, current, output, source.file.takeIf { it != output.file })
+                    publishPersonal(owner, current, output, source.file.takeIf { it != output.file },
+                        File(work, VIDEO_COVER).takeIf { video != null && it.isFile })
                 }
                 dao.personalById(request.id)?.takeIf { it.state == "done" }?.let {
                     clearPersonal(request)

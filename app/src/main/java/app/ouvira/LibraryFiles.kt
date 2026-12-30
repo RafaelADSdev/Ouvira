@@ -290,14 +290,15 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
         }
         if(s.auto && options.target.isNotEmpty()) app.queue(rows.filter { it.id in seen && !it.fresh })
     }
-    private fun writeCover(name:String,decode:(BitmapFactory.Options)->Bitmap?):String? {
+    private fun writeCover(name:String,square:Boolean=false,decode:(BitmapFactory.Options)->Bitmap?):String? {
         val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
         decode(opts)
         if(opts.outWidth<=0 || opts.outHeight<=0) return null
         opts.inSampleSize=1
         while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize>1024) opts.inSampleSize*=2
         opts.inJustDecodeBounds=false
-        val image=decode(opts) ?: return null
+        val decoded=decode(opts) ?: return null
+        val image=if(square) squareCover(decoded) else decoded
         val dest=File(covers,"$name.jpg")
         val temp=File(covers,"${UUID.randomUUID()}.tmp")
         return try {
@@ -305,6 +306,29 @@ class LibraryFiles(private val app:Ouvira,private val drive:Drive=app.drive) {
             if(ok && temp.renameTo(dest)) dest.absolutePath else null
         } finally { image.recycle();temp.delete() }
     }
+
+    // A video thumbnail is wide and may carry black bars. Keep the centre of the picture.
+    private fun squareCover(image:Bitmap):Bitmap {
+        val pixels=IntArray(image.width*image.height)
+        image.getPixels(pixels,0,image.width,0,0,image.width,image.height)
+        val rows=pictureRows(pixels,image.width,image.height)
+        val side=minOf(image.width,rows.last-rows.first+1)
+        if(side<=0 || side==image.width && side==image.height) return image
+        val top=rows.first+(rows.last-rows.first+1-side)/2
+        val crop=Bitmap.createBitmap(image,(image.width-side)/2,top,side,side)
+        if(crop!==image) image.recycle()
+        return crop
+    }
+
+    /**
+     * A cover delivered beside the file, such as the thumbnail of a downloaded video. It is saved
+     * under the embedded cover name, so a custom cover can still be restored to it.
+     */
+    internal fun sideCover(s:Song,file:File):String? = runCatching {
+        val name=shortId(s.id+s.revision)
+        File(covers,"$name.jpg").takeIf { it.length()>0 }?.absolutePath
+            ?: writeCover(name,square=true) { BitmapFactory.decodeFile(file.path,it) }
+    }.getOrNull()
 
     private fun embeddedCover(s:Song,data:ByteArray):String? {
         val name=shortId(s.id+s.revision)

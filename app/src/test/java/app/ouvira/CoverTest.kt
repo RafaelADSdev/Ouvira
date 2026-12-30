@@ -96,6 +96,31 @@ class CoverTest {
         assertFalse(app.changeTags(owner,restored,tags))
     }
 
+    @Test fun videoThumbnailBecomesASquareCoverWithoutBlackBars()=runBlocking(Dispatchers.IO) {
+        val local=song.copy(id="doc:youtube",remote="",revision="7-1")
+        app.dao.save(local)
+        // A 4:3 thumbnail of a wide video: black bars above and below a blue picture.
+        val thumb=Bitmap.createBitmap(640,480,Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.BLACK)
+            for(y in 60 until 420) for(x in 0 until 640) setPixel(x,y,android.graphics.Color.BLUE)
+        }
+        val file=java.io.File(app.cacheDir,"cover.img").apply {
+            outputStream().use { thumb.compress(Bitmap.CompressFormat.PNG,100,it) }
+        }
+        val path=requireNotNull(app.files.sideCover(local,file))
+        val image=BitmapFactory.decodeFile(path)
+        assertEquals(image.width,image.height)
+        assertEquals(360,image.width)
+        for((x,y) in listOf(0 to 0,359 to 0,0 to 359,359 to 359))
+            assertTrue(android.graphics.Color.blue(image.getPixel(x,y))>200)
+        app.dao.merge(local.copy(art=path))
+        val picked=java.io.File(app.cacheDir,"picked-yt.png").apply { writeBytes(picture()) }
+        app.files.chooseCover(local.id,android.net.Uri.fromFile(picked))
+        assertTrue(app.files.restoreCover(local.id,app.dao.find(local.id)!!.art))
+        assertEquals(path,app.dao.find(local.id)!!.art)
+        assertNull(app.files.sideCover(local.copy(revision="8-2"),java.io.File(app.cacheDir,"missing.img")))
+    }
+
     @Test fun missingOrInvalidPictureLeavesFallback()=runBlocking(Dispatchers.IO) {
         app.dao.save(song)
         app.files.playbackMetadata(song.id,MediaMetadata.EMPTY)

@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal fun personalTitle(url:URI):String =
@@ -142,6 +143,31 @@ internal fun personalStatus(state:String, progress:Int, error:String):String {
         if(video!=null) {
             Text(video.title.ifBlank { "Vídeo do YouTube" },fontWeight=FontWeight.Bold)
             Text("YouTube • Baixe apenas conteúdo próprio ou autorizado.")
+            key(video.page, access) {
+                val scope = rememberCoroutineScope()
+                var missing by remember { mutableStateOf(false) }
+                var repairing by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    val profile = vm.app.profiles.active
+                    if (profile.id == owner && vm.app.downloadAccess() == access)
+                        missing = profile.missingVideoCovers(video.page).isNotEmpty()
+                }
+                if (missing) {
+                    Text("Esta música já está na biblioteca. Você pode buscar só a capa do vídeo.")
+                    OutlinedButton(enabled = !sending && !repairing, onClick = {
+                        repairing = true
+                        scope.launch {
+                            try {
+                                val restored = vm.app.repairVideoCovers(video.page, access)
+                                if (restored) vm.linkDraft = null
+                                vm.message(if (restored) "Capa atualizada na biblioteca." else "Capa indisponível. Confira a conexão e tente novamente.")
+                            } catch (_: java.io.IOException) {
+                                vm.message("Não foi possível salvar a capa.")
+                            } finally { repairing = false }
+                        }
+                    }) { Text(if (repairing) "Buscando capa…" else "Recuperar capa") }
+                }
+            }
             TextButton(enabled=!sending,onClick={
                 vm.sharedMusicPage=service
                 vm.linkDraft=null

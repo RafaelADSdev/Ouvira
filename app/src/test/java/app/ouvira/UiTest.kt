@@ -261,6 +261,26 @@ class UiTest {
         runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
     }
 
+    @Test fun previouslyDownloadedSongOffersCoverRepairWithoutStartingAnotherTransfer(){
+        val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
+        val page=musicPage("https://youtu.be/Exemplo1234")!!
+        val uri="content://test/old-song"
+        runBlocking(Dispatchers.IO) {
+            vm.dao.savePersonal(youTubeRequest(YouTubeDraft(page),"folder",192).copy(
+                state="done",address="",local=uri,bytes=42,checksum=12))
+            vm.dao.save(Song("doc:$uri","manual","Canção","Canal","","","teste.mp3","audio/mpeg",
+                local=uri,bytes=42,checksum=12))
+        }
+        compose.runOnIdle { vm.reviewVideo(page,"Canção",vm.app.downloadAccess()) }
+        compose.waitUntil(10000) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(32,java.util.concurrent.TimeUnit.MILLISECONDS)
+            compose.onAllNodesWithText("Recuperar capa").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Recuperar capa").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
+        runBlocking(Dispatchers.IO) { Assert.assertNull(vm.dao.nextPersonal()) }
+    }
+
     @Test fun youtubeVideoOpensTheDownloadReviewWithFolderAndFormat(){
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
         compose.runOnIdle { vm.reviewVideo(musicPage("https://youtu.be/Exemplo1234?si=private")!!,"Mar de vidro",vm.app.downloadAccess()) }

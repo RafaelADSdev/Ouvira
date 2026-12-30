@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -114,6 +115,55 @@ class YouTubeFetchTest {
         assertEquals("Banda - Canção", videoTitle("Banda - Canção", "Canal"))
         assertEquals("Banda - Canção", videoTitle("Canção", "Banda - Topic"))
         assertEquals("Canção", videoTitle(" Canção ", ""))
+    }
+
+    @Test fun coverPrefersTheLargestThumbnailFromTheImageHosts() {
+        fun image(url: String, height: Int, width: Int) = Image(url, height, width, Image.ResolutionLevel.UNKNOWN)
+        val images = listOf(image("https://i.ytimg.com/vi/Exemplo1234/default.jpg", 90, 120),
+            image("https://i.ytimg.com/vi_webp/Exemplo1234/sddefault.webp", 480, 640),
+            image("https://example.org/capa.jpg", 1080, 1920), image("http://i.ytimg.com/vi/x/hq.jpg", 720, 1280))
+        assertEquals(listOf("https://i.ytimg.com/vi_webp/Exemplo1234/sddefault.webp",
+            "https://i.ytimg.com/vi/Exemplo1234/default.jpg", "https://i.ytimg.com/vi/Exemplo1234/maxresdefault.jpg",
+            "https://i.ytimg.com/vi/Exemplo1234/hqdefault.jpg"), coverChoices(images, "Exemplo1234").map { it.toString() })
+        assertEquals(2, coverChoices(emptyList(), "Exemplo1234").size)
+        assertTrue(coverChoices(emptyList(), "../x").isEmpty())
+        assertNotNull(coverUrl("https://lh3.googleusercontent.com/capa=w544"))
+        assertNull(coverUrl("https://ytimg.com.example.org/a.jpg"))
+    }
+
+    @Test fun coverSkipsMissingThumbnailsAndNeverFailsTheDownload() = runBlocking {
+        val picture = byteArrayOf(1, 2, 3)
+        fun reply(status: Int, type: String, body: ByteArray = picture) = object : HttpURLConnection(URL("https://example.invalid")) {
+            override fun getResponseCode() = status
+            override fun getContentType() = type
+            override fun getInputStream() = body.inputStream()
+            override fun connect() = Unit
+            override fun disconnect() = Unit
+            override fun usingProxy() = false
+        }
+        val file = File(temporary.newFolder(), VIDEO_COVER)
+        val choices = listOf(URI("https://i.ytimg.com/a"), URI("https://i.ytimg.com/b"), URI("https://i.ytimg.com/c"))
+        val asked = mutableListOf<String>()
+        assertTrue(fetchCover(choices, file, {}) {
+            asked += it.path
+            when (it.path) { "/a" -> reply(404, "image/jpeg"); "/b" -> reply(200, "text/html"); else -> reply(200, "image/jpeg") }
+        })
+        assertEquals(listOf("/a", "/b", "/c"), asked)
+        assertArrayEquals(picture, file.readBytes())
+        assertFalse(fetchCover(choices, file, {}) { throw IOException("sem rede") })
+        assertFalse(file.exists())
+        assertFalse(fetchCover(choices.take(1), file, {}) { reply(200, "image/jpeg", ByteArray(5 * 1024 * 1024)) })
+    }
+
+    @Test fun letterboxRowsAreLeftOutOfTheCover() {
+        val width = 64
+        val height = 48
+        val black = 0xFF000000.toInt()
+        fun picture(rows: IntRange) = IntArray(width * height) { if (it / width in rows) 0xFF3366CC.toInt() else black }
+        assertEquals(6..41, pictureRows(picture(6..41), width, height))
+        assertEquals(0 until height, pictureRows(IntArray(width * height) { black }, width, height))
+        // A bar never takes more than a third of the height.
+        assertEquals(10..31, pictureRows(picture(10..20), width, height))
     }
 
     @Test fun queueKeepsOnlyThePublicAddress() {

@@ -27,6 +27,7 @@ import java.util.zip.CRC32
 /** A writable SAF tree, without accounts, external media, or real user storage. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class PersonalPublicationTest {
     private val app get() = ApplicationProvider.getApplicationContext<Ouvira>()
     private val authority = "app.ouvira.tests.audio"
@@ -111,6 +112,35 @@ class PersonalPublicationTest {
         }
     }
 
+    @Test fun recoversMissingCoverFromOldDownloadWithoutReplacingEditsOrDuplicatingAudio() = runBlocking(Dispatchers.IO) {
+        mount()
+        val owner = app.profiles.active
+        val page = musicPage("https://youtu.be/Exemplo1234")!!
+        val source = File(root, "Old.wav").apply { writeBytes(waveform()) }
+        val job = youTubeRequest(YouTubeDraft(page), tree.toString(), 192)
+        app.dao.savePersonal(job)
+        app.publishPersonal(owner, job, FetchedAudio(source, "audio/wav", "wav"))
+        val before = app.dao.visibleRows().single()
+        val access = app.downloadAccess()
+        assertTrue(before.art.isEmpty())
+        assertEquals(listOf(before.id), owner.missingVideoCovers(page).map { it.id })
+        assertFalse(app.repairVideoCovers(page, access) { _, _, _ -> false })
+        assertFalse(app.repairVideoCovers(page, access.copy(revision = access.revision + 1)) { _, _, _ -> error("stale") })
+        assertTrue(app.repairVideoCovers(page, access) { urls, file, _ ->
+            assertTrue(urls.all { it.host == "i.ytimg.com" && it.path.contains("Exemplo1234") })
+            file.outputStream().use {
+                android.graphics.Bitmap.createBitmap(80, 60, android.graphics.Bitmap.Config.ARGB_8888)
+                    .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        })
+        val after = app.dao.visibleRows().single()
+        assertTrue(File(after.art).length() > 0)
+        assertEquals(before, after.copy(art = ""))
+        app.dao.save(after.copy(art = "custom-me.jpg"))
+        assertFalse(app.repairVideoCovers(page, access) { _, _, _ -> error("manual") })
+        assertNull(app.dao.nextPersonal())
+    }
+
     @Test fun youtubeAudioIsConvertedAndPublishedWithTheVideoTitle() = runBlocking(Dispatchers.IO) {
         mount()
         val original = app.readOptions()
@@ -128,6 +158,11 @@ class PersonalPublicationTest {
                 folder.mkdirs()
                 progress(50)
                 val sample = File(folder, "video.part").apply { writeBytes(waveform()) }
+                File(folder, VIDEO_COVER).outputStream().use {
+                    android.graphics.Bitmap.createBitmap(320, 180, android.graphics.Bitmap.Config.ARGB_8888)
+                        .apply { eraseColor(android.graphics.Color.RED) }
+                        .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                }
                 FetchedVideo("Banda Fictícia - Canção", FetchedAudio(sample, "audio/wav", "wav"))
             }
             val direct = PersonalTransport { _, _, _, _ -> error("Transporte incorreto") }
@@ -139,6 +174,9 @@ class PersonalPublicationTest {
             assertEquals("Banda Fictícia - Canção.mp3", song.fileName)
             assertEquals("Canção", song.title)
             assertEquals("Banda Fictícia", song.artist)
+            val cover = requireNotNull(android.graphics.BitmapFactory.decodeFile(song.art))
+            assertEquals(180, cover.width)
+            assertEquals(180, cover.height)
         } finally {
             app.cancelPersonalWork(owner.id)
             app.editOptions(owner.prefix) { it.copy(personalTarget = original.personalTarget) }

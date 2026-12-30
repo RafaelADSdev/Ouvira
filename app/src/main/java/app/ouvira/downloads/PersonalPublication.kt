@@ -47,7 +47,7 @@ private val PersonalDownload.partialName get() = ".ouvira-${id}.part"
 
 // A document provider cannot participate in Room's transaction. Remember the intended
 // name and checksum before rename, then reconcile that narrow crash window on restart.
-internal suspend fun Ouvira.recoverPersonal(owner: ProfileLibrary, request: PersonalDownload): Boolean {
+internal suspend fun Ouvira.recoverPersonal(owner: ProfileLibrary, request: PersonalDownload, cover: File? = null): Boolean {
     if (request.fileName.isEmpty() && request.attempts == 0 && request.state == "queued" && request.generation == 0)
         return false
     val tree = request.target.toUri()
@@ -64,11 +64,11 @@ internal suspend fun Ouvira.recoverPersonal(owner: ProfileLibrary, request: Pers
         // Never replace or delete another file that happens to use the same name.
         return false
     }
-    return saveVerifiedPersonal(owner, request, if (request.isVideo) null else personalSong(owner, request, existing), existing)
+    return saveVerifiedPersonal(owner, request, if (request.isVideo) null else personalSong(owner, request, existing, cover = cover), existing)
 }
 
 internal suspend fun Ouvira.publishPersonal(
-    owner: ProfileLibrary, request: PersonalDownload, audio: FetchedAudio, original: File? = null
+    owner: ProfileLibrary, request: PersonalDownload, audio: FetchedAudio, original: File? = null, cover: File? = null
 ) {
     val tree = request.target.toUri()
     requirePersonalFolder(tree)
@@ -95,7 +95,7 @@ internal suspend fun Ouvira.publishPersonal(
         cleanup = saved
         val actual = resolver.label(saved)
         val renamed = owner.updatePersonal(prepared) { it.copy(fileName = actual) } ?: return
-        val song = if (renamed.isVideo) null else personalSong(owner, renamed, saved, original)
+        val song = if (renamed.isVideo) null else personalSong(owner, renamed, saved, original, cover)
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
             if (saveVerifiedPersonal(owner, renamed, song, saved)) cleanup = null
@@ -105,7 +105,9 @@ internal suspend fun Ouvira.publishPersonal(
     }
 }
 
-private fun personalSong(owner: ProfileLibrary, request: PersonalDownload, uri: Uri, original: File? = null): Song {
+private fun personalSong(
+    owner: ProfileLibrary, request: PersonalDownload, uri: Uri, original: File? = null, cover: File? = null
+): Song {
     val folder = request.target.toUri().lastPathSegment?.substringAfter(':')?.substringAfterLast('/')
     val item = Song(
         "doc:$uri", "manual", request.fileName.substringBeforeLast('.'), "Artista desconhecido",
@@ -118,7 +120,10 @@ private fun personalSong(owner: ProfileLibrary, request: PersonalDownload, uri: 
     val tagged = if (original == null) item else owner.files.metadata(
         item.copy(local = Uri.fromFile(original).toString())
     ).copy(local = item.local)
-    return owner.files.metadata(tagged)
+    val song = owner.files.metadata(tagged)
+    // A YouTube download has no embedded picture. Its thumbnail becomes the cover.
+    if (song.art.isNotEmpty() || cover == null || !cover.isFile) return song
+    return owner.files.sideCover(song, cover)?.let { song.copy(art = it) } ?: song
 }
 
 internal suspend fun Ouvira.saveVerifiedPersonal(
