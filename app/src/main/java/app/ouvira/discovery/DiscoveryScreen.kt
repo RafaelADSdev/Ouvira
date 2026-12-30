@@ -66,17 +66,19 @@ internal fun DiscoveryScreen(
 
     val owner = MusicSearchAccess(profile, familyVersion, restricted)
     val session = remember(owner) { CatalogSession(owner) }
-    val web = remember(vm.app, owner) {
-        YouTubePages(checkAccess = {
+    val checkWeb = remember(vm.app, owner) {
+        {
             if (owner.isProtected || vm.app.downloadAccess() != owner)
                 throw CatalogIssue("O acesso ao perfil mudou. Confira a busca novamente.")
             if (!vm.app.online()) throw CatalogIssue("Confira sua conexão com a internet.")
-        })
+        }
     }
+    val web = remember(checkWeb) { YouTubePages(checkWeb) }
+    val music = remember(checkWeb) { YouTubeMusicPages(checkWeb) }
     val connect = rememberCatalogLogin(session, ::currentAccess)
     val connected = session.adapters
-    val catalog = catalogOverride ?: remember(vm.app, connected, web) {
-        productionOnlineCatalog(vm.app::online, connected, web)
+    val catalog = catalogOverride ?: remember(vm.app, connected, web, music) {
+        productionOnlineCatalog(vm.app::online, connected, web, music)
     }
 
     var mode by rememberSaveable { mutableIntStateOf(0) } // 0 = Biblioteca, 1 = Online
@@ -385,7 +387,7 @@ internal fun DiscoveryScreen(
             val validOnlineTerms = remember(onlineQuery) { musicSearchTerms(onlineQuery) != null }
             val invalidOnlineTerms = onlineQuery.isNotEmpty() && !validOnlineTerms
             val searchEnabled = catalog.canSearch(selectedService)
-            val publicSearch = catalogOverride == null && selectedService == OnlineService.YOUTUBE &&
+            val publicSearch = catalogOverride == null && selectedService != OnlineService.SPOTIFY &&
                 !session.connected(selectedService)
 
             if (onlineBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -421,7 +423,7 @@ internal fun DiscoveryScreen(
                                     when {
                                         onlineQuery.length > MUSIC_SEARCH_LIMIT -> "Use até $MUSIC_SEARCH_LIMIT caracteres."
                                         invalidOnlineTerms -> "Use apenas termos musicais. Remova links, arquivos, caminhos e dados privados."
-                                        publicSearch -> "Pesquise no YouTube sem login e baixe o áudio para a sua pasta."
+                                        publicSearch -> "Pesquise no ${selectedService.label} sem login e baixe para a sua pasta."
                                         searchEnabled -> "Somente ${selectedService.label} recebe os termos desta pesquisa."
                                         else -> "Os termos só saem do aparelho se você revisar e confirmar a abertura no serviço."
                                     }
@@ -524,13 +526,13 @@ internal fun DiscoveryScreen(
                         items(outcome.items, key = { "${it.service.id}|${it.id}" }) { recording ->
                             val duration = if (recording.durationMs > 0L) millisText(recording.durationMs) else ""
                             val canDownload = catalog.canOfferDownload(recording)
-                            val canReview = !canDownload && recording.service == OnlineService.YOUTUBE &&
+                            val canReview = !canDownload &&
                                 recording.pageUrl?.let(::musicPage)?.publicYouTubeVideo() != null
                             val details = buildList {
                                 if (recording.artist.isNotBlank()) add(recording.artist)
                                 if (duration.isNotBlank()) add(duration)
                                 add(recording.service.label)
-                                if (canReview) add("Baixar áudio")
+                                if (canReview) add("Baixar")
                                 else if (!canDownload) {
                                     add(recording.unavailableReason.ifBlank { "Indisponível para download" })
                                 }
@@ -545,7 +547,7 @@ internal fun DiscoveryScreen(
                                             openSelection(OnlineEntry.SEARCH, recording)
                                         }
                                     } else if (canReview) {
-                                        Action(I.Download, "Baixar áudio de ${recording.title}") {
+                                        Action(I.Download, "Baixar ${recording.title}") {
                                             recording.pageUrl?.let(::musicPage)?.let { vm.reviewVideo(it, recording.title, owner) }
                                         }
                                     }
@@ -632,7 +634,7 @@ internal fun DiscoveryScreen(
                         when {
                             kind == OnlineItemKind.ALBUM -> "Link de álbum. Para consultar uma música, cole o link da faixa."
                             kind == OnlineItemKind.PLAYLIST -> "Link de playlist. Você pode abrir a lista ou importar um arquivo exportado."
-                            page?.publicYouTubeVideo() != null -> "Baixe o áudio do vídeo ou confira os links que o canal publicou."
+                            page?.publicYouTubeVideo() != null -> "Baixe o áudio ou o vídeo ou confira os links que o canal publicou."
                             page != null && canIdentify -> "Conferir gravação no ${page.service}."
                             page != null -> "Abrir no ${page.service}. O download integrado ainda não está habilitado para este serviço."
                             audio != null -> "Arquivo de áudio HTTPS. Confira a origem e o destino antes de baixar."
@@ -821,7 +823,7 @@ internal fun DiscoveryScreen(
                     if (currentAccess() == owner && linkNotice === notice) {
                         linkNotice = null
                         // A shared link only has the service name until its page is read.
-                        vm.reviewVideo(video, found.ifBlank { notice.title.takeIf { it != video.service }.orEmpty() }, owner)
+                        vm.reviewVideo(video, found.ifBlank { notice.title.takeIf { it != notice.page?.service }.orEmpty() }, owner)
                     }
                 },
                 choose = { link ->

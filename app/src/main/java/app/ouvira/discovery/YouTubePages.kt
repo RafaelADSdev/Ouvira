@@ -23,8 +23,10 @@ private const val UNSUPPORTED = "Não foi possível ler a página pública do Yo
 // Only a public video identifier is needed. Discard the shared note, playlist and tracking parameters.
 internal fun MusicPage.publicYouTubeVideo(): MusicPage? {
     val verified = musicPage(url)?.takeIf { it.service == service } ?: return null
-    if (OnlineService.fromMusicPage(verified) != OnlineService.YOUTUBE) return null
-    return verified.catalogLink()?.takeIf { it.kind == OnlineItemKind.TRACK }?.page
+    if (OnlineService.fromMusicPage(verified) !in setOf(OnlineService.YOUTUBE, OnlineService.YOUTUBE_MUSIC)) return null
+    val track = verified.catalogLink()?.takeIf { it.kind == OnlineItemKind.TRACK }?.page ?: return null
+    // Both sites use the same identifier. Keep one address so the queue recognizes the same recording.
+    return MusicPage(OnlineService.YOUTUBE.label, "https://${OnlineService.YOUTUBE.host}/watch?v=" + track.url.substringAfter("watch?v="))
 }
 
 internal class ChannelLink(val url: URI, val label: String, val audio: Boolean)

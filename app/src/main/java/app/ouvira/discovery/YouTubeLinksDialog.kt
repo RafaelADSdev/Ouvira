@@ -47,7 +47,7 @@ internal fun YouTubeLinksDialog(
                     style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis
                 )
                 Button(modifier = Modifier.fillMaxWidth(), onClick = { download(links?.title.orEmpty()) }) {
-                    Text("Baixar áudio")
+                    Text("Baixar áudio ou vídeo")
                 }
                 val result = links
                 when {

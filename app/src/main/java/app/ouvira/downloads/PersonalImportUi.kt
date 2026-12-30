@@ -34,7 +34,13 @@ import kotlinx.coroutines.withContext
 internal fun personalTitle(url:URI):String =
     url.path.orEmpty().substringAfterLast('/').substringBeforeLast('.').ifBlank { "Arquivo de áudio" }
 
-internal fun personalFormat(bitrate:Int):String = if(bitrate==0)"Original" else "MP3 $bitrate kbps"
+internal fun personalFormat(bitrate:Int):String = when {
+    bitrate==0 -> "Original"
+    bitrate<0 -> "MP4 ${-bitrate}p"
+    else -> "MP3 $bitrate kbps"
+}
+
+private const val UNPICKED=Int.MIN_VALUE
 
 internal fun folderName(target:String):String =
     target.toUri().lastPathSegment?.substringAfter(':').orEmpty().ifBlank { "Pasta selecionada" }
@@ -100,15 +106,15 @@ internal fun personalStatus(state:String, progress:Int, error:String):String {
         }
     }
     val chooseFolder=LocalActions.current.personalTarget
-    // -1 follows the saved preference until the person picks a format for this request.
-    var picked by rememberSaveable { mutableIntStateOf(-1) }
+    // UNPICKED follows the saved preference until the person picks a format for this request.
+    var picked by rememberSaveable { mutableIntStateOf(UNPICKED) }
     var saveDefault by rememberSaveable { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     val mp3Rates by produceState<List<Int>?>(null) {
         value=withContext(Dispatchers.Default) { availableMp3Rates() }
     }
-    val rates=listOf(0)+mp3Rates.orEmpty()
-    val wanted=if(picked<0)options.personalBitrate else picked
+    val rates=listOf(0)+mp3Rates.orEmpty()+if(video!=null) VIDEO_FORMATS else emptyList()
+    val wanted=if(picked==UNPICKED)options.personalBitrate else picked
     val bitrate=catalog?.format?.bitrateKbps ?: wanted.takeIf { it in rates }
     BackHandler {
         if(review?.selected!=null && review.options.size>1) review.select(null) else vm.linkDraft=null
@@ -135,7 +141,7 @@ internal fun personalStatus(state:String, progress:Int, error:String):String {
         }
         if(video!=null) {
             Text(video.title.ifBlank { "Vídeo do YouTube" },fontWeight=FontWeight.Bold)
-            Text("YouTube • somente o áudio. Baixe apenas conteúdo próprio ou autorizado.")
+            Text("YouTube • Baixe apenas conteúdo próprio ou autorizado.")
             TextButton(enabled=!sending,onClick={
                 vm.sharedMusicPage=service
                 vm.linkDraft=null
@@ -176,7 +182,10 @@ internal fun personalStatus(state:String, progress:Int, error:String):String {
         else if(bitrate==null)Text("O formato padrão não está disponível. Escolha outro.")
         else if(bitrate>0 && catalog==null)Text("Converta somente se tiver autorização. O MP3 precisa de espaço extra. "+
             "Uma taxa maior não recupera detalhes perdidos na origem.")
-        Row(Modifier.fillMaxWidth().toggleable(saveDefault,role=Role.Checkbox,onValueChange={saveDefault=it}),
+        else if(bitrate<0)Text("O vídeo fica na pasta escolhida e não entra na lista de músicas. "+
+            "Se não houver essa resolução, o Ouvira baixa a mais próxima.")
+        // A video quality is a choice for one download. Audio stays the default for everything else.
+        if(bitrate==null || bitrate>=0) Row(Modifier.fillMaxWidth().toggleable(saveDefault,role=Role.Checkbox,onValueChange={saveDefault=it}),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Checkbox(saveDefault,null)
             Text("Usar como padrão")
@@ -188,7 +197,7 @@ internal fun personalStatus(state:String, progress:Int, error:String):String {
                 val source=url ?: return@TextButton
                 val rate=bitrate ?: return@TextButton
                 val target=options.personalTarget
-                val keep=saveDefault
+                val keep=saveDefault && rate>=0
                 if(vm.app.profiles.active.id!=owner || FamilyGate.isProtected(vm.app,owner))return@TextButton
                 sending=true
                 confirmed()

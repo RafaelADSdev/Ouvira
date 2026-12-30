@@ -122,7 +122,8 @@ class PersonalPublicationTest {
             app.enqueuePersonal(owner.id, URI(draft.page.url), target, 192, false, video = draft)
             val request = requireNotNull(app.dao.nextPersonal())
             assertEquals("https://www.youtube.com/watch?v=Exemplo1234", request.address)
-            val videos = VideoTransport { page, folder, _, progress ->
+            val videos = VideoTransport { page, height, folder, _, progress ->
+                assertEquals(0, height)
                 assertEquals(request.address, page.url)
                 folder.mkdirs()
                 progress(50)
@@ -138,6 +139,37 @@ class PersonalPublicationTest {
             assertEquals("Banda Fictícia - Canção.mp3", song.fileName)
             assertEquals("Canção", song.title)
             assertEquals("Banda Fictícia", song.artist)
+        } finally {
+            app.cancelPersonalWork(owner.id)
+            app.editOptions(owner.prefix) { it.copy(personalTarget = original.personalTarget) }
+        }
+    }
+
+    @Test fun youtubeVideoIsSavedInTheFolderWithoutEnteringTheMusicLibrary() = runBlocking(Dispatchers.IO) {
+        mount()
+        val original = app.readOptions()
+        val owner = app.profiles.active
+        val target = tree.toString()
+        try {
+            app.editOptions(owner.prefix) { it.copy(personalTarget = target) }
+            val draft = YouTubeDraft(musicPage("https://music.youtube.com/watch?v=Exemplo1234")!!)
+            val url = URI("https://www.youtube.com/watch?v=Exemplo1234")
+            assertEquals("Vídeo adicionado à fila de downloads.",
+                app.enqueuePersonal(owner.id, url, target, -720, false, video = draft))
+            val request = requireNotNull(app.dao.nextPersonal())
+            val videos = VideoTransport { _, height, folder, _, _ ->
+                assertEquals(720, height)
+                folder.mkdirs()
+                FetchedVideo("Banda - Clipe", FetchedAudio(File(folder, "o.mp4").apply { writeBytes(bytes) }, "video/mp4", "mp4"))
+            }
+            assertEquals(PersonalStep.NEXT, app.processNextPersonal(owner.id, videos = videos) {})
+            val saved = requireNotNull(app.dao.personalById(request.id))
+            assertEquals(saved.error, "done", saved.state)
+            assertTrue(saved.local.isNotEmpty())
+            assertArrayEquals(bytes, File(root, "Banda - Clipe.mp4").readBytes())
+            assertTrue(app.dao.visibleRows().isEmpty())
+            assertEquals("Este vídeo já está na pasta.",
+                app.enqueuePersonal(owner.id, url, target, -720, false, video = draft))
         } finally {
             app.cancelPersonalWork(owner.id)
             app.editOptions(owner.prefix) { it.copy(personalTarget = original.personalTarget) }

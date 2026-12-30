@@ -59,7 +59,7 @@ class YouTubeLinksDialogTest {
 
     @Test fun audioCanBeChosenWithoutReadingTheDescription() {
         show { error("Nenhuma consulta é necessária") }
-        compose.onNodeWithText("Baixar áudio").performClick()
+        compose.onNodeWithText("Baixar áudio ou vídeo").performClick()
         compose.runOnIdle { assertEquals(listOf(""), downloads) }
         assertEquals(0, calls.get())
     }

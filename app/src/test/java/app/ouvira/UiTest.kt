@@ -265,6 +265,9 @@ class UiTest {
         val vm=androidx.lifecycle.ViewModelProvider(compose.activity)[LibraryModel::class.java]
         compose.runOnIdle { vm.reviewVideo(musicPage("https://youtu.be/Exemplo1234?si=private")!!,"Mar de vidro",vm.app.downloadAccess()) }
         compose.onNodeWithText("Mar de vidro").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("MP4 720p").performScrollTo().performClick()
+        compose.onNodeWithText("não entra na lista de músicas",substring=true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Usar como padrão").assertDoesNotExist()
         compose.onNodeWithText("Original").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Escolher pasta").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("private",substring=true).assertDoesNotExist()

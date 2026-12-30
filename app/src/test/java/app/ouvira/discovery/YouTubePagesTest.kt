@@ -176,10 +176,10 @@ class YouTubePagesTest {
         assertTrue(catalog.search(OnlineService.SPOTIFY, "Teste", owner) { owner } is OnlineSearchOutcome.ServiceNotEnabled)
         assertEquals(video, musicPage("https://youtube.com/shorts/Exemplo1234?si=foo")!!.publicYouTubeVideo())
         val invalid = listOf(video.copy(url = "https://evil.example/watch?v=Exemplo1234"),
-            musicPage("https://music.youtube.com/watch?v=Exemplo1234")!!,
             musicPage("https://youtube.com/playlist?list=123")!!,
             musicPage("https://youtube.com/watch?v=Exemplo1234&v=Another0001")!!)
         invalid.forEach { assertNull(it.publicYouTubeVideo()) }
+        assertEquals(video, musicPage("https://music.youtube.com/watch?v=Exemplo1234&list=abc")!!.publicYouTubeVideo())
     }
 
     @Test fun rejectsRedirectsLimitsWrongMimeAndOversizedResponsesWithoutOpeningTheBody() {

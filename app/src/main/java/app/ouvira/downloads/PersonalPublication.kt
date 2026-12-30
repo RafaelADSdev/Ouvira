@@ -64,7 +64,7 @@ internal suspend fun Ouvira.recoverPersonal(owner: ProfileLibrary, request: Pers
         // Never replace or delete another file that happens to use the same name.
         return false
     }
-    return saveVerifiedPersonal(owner, request, personalSong(owner, request, existing))
+    return saveVerifiedPersonal(owner, request, if (request.isVideo) null else personalSong(owner, request, existing), existing)
 }
 
 internal suspend fun Ouvira.publishPersonal(
@@ -95,10 +95,10 @@ internal suspend fun Ouvira.publishPersonal(
         cleanup = saved
         val actual = resolver.label(saved)
         val renamed = owner.updatePersonal(prepared) { it.copy(fileName = actual) } ?: return
-        val song = personalSong(owner, renamed, saved, original)
+        val song = if (renamed.isVideo) null else personalSong(owner, renamed, saved, original)
         currentCoroutineContext().ensureActive()
         withContext(NonCancellable) {
-            if (saveVerifiedPersonal(owner, renamed, song)) cleanup = null
+            if (saveVerifiedPersonal(owner, renamed, song, saved)) cleanup = null
         }
     } finally {
         cleanup?.let { runCatching { Docs.deleteDocument(resolver, it) } }
@@ -122,14 +122,17 @@ private fun personalSong(owner: ProfileLibrary, request: PersonalDownload, uri: 
 }
 
 internal suspend fun Ouvira.saveVerifiedPersonal(
-    owner: ProfileLibrary, request: PersonalDownload, song: Song
+    owner: ProfileLibrary, request: PersonalDownload, song: Song?, file: Uri? = null
 ): Boolean = owner.db.withTransaction {
     val dao = owner.db.dao()
     val current = dao.personalById(request.id) ?: return@withTransaction false
     if (!current.pending || current.generation != request.generation || !mayDownload(owner))
         return@withTransaction false
-    dao.save(Source("manual", "Arquivos escolhidos"))
-    dao.merge(song)
-    dao.savePersonal(current.copy(state = "done", progress = 100, local = song.local, address = "", error = ""))
+    // A video is only a file in the chosen folder. The library lists music.
+    if (song != null) {
+        dao.save(Source("manual", "Arquivos escolhidos"))
+        dao.merge(song)
+    }
+    dao.savePersonal(current.copy(state = "done", progress = 100, local = song?.local ?: file?.toString().orEmpty(), address = "", error = ""))
     true
 }

@@ -17,6 +17,7 @@ import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamType
+import org.schabi.newpipe.extractor.stream.VideoStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -28,13 +29,15 @@ import kotlin.coroutines.coroutineContext
 /** The person's choice. The title is only a label until the video is read. */
 internal data class YouTubeDraft(val page: MusicPage, val title: String = "")
 
-internal class VideoAudio(val url: URI, val title: String, val version: String)
-internal class FetchedVideo(val title: String, val audio: FetchedAudio)
+internal class VideoPart(val url: URI, val version: String, val mime: String, val limit: Long = MAX_PERSONAL_BYTES)
+internal class VideoParts(val title: String, val audio: VideoPart, val picture: VideoPart?)
+internal class FetchedVideo(val title: String, val file: FetchedAudio)
 
 internal fun interface VideoTransport {
-    suspend fun fetch(page: MusicPage, folder: File, wifi: Boolean, progress: suspend (Int) -> Unit): FetchedVideo
+    suspend fun fetch(page: MusicPage, height: Int, folder: File, wifi: Boolean, progress: suspend (Int) -> Unit): FetchedVideo
 }
 
+private const val MAX_VIDEO_BYTES = 2L * 1024 * 1024 * 1024
 private const val VIDEO_BLOCK = 2 * 1024 * 1024L
 private const val MAX_REPLY = 16 * 1024 * 1024
 private const val BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
@@ -53,7 +56,7 @@ internal fun videoTitle(title: String, channel: String): String {
 }
 
 // The extractor needs one process-wide client. It has no account or cookies and only reaches YouTube.
-private object VideoDownloader : Downloader() {
+internal object VideoDownloader : Downloader() {
     override fun execute(request: Request): Response {
         val url = URI(request.url())
         val host = url.host.orEmpty().lowercase()
@@ -99,7 +102,19 @@ internal fun bestVideoAudio(streams: List<AudioStream>): AudioStream? = streams.
         (it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL)
 }.maxByOrNull { it.averageBitrate }
 
-internal fun readVideoAudio(page: MusicPage, downloader: Downloader = VideoDownloader): VideoAudio {
+/** H.264 plays on every Android and fits an MP4 with the AAC track. The short side names the quality. */
+internal fun bestPicture(streams: List<VideoStream>, height: Int): VideoStream? {
+    fun VideoStream.lines() = if (width > 0) minOf(width, this.height) else this.height
+    val usable = streams.filter {
+        it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format?.mimeType == "video/mp4" &&
+            it.codec.orEmpty().startsWith("avc1") && it.lines() > 0
+    }
+    val order = compareBy<VideoStream>({ it.lines() }, { it.bitrate })
+    return usable.filter { it.lines() <= height }.maxWithOrNull(order) ?: usable.minWithOrNull(order)
+}
+
+/** A [height] of zero asks for the audio only. */
+internal fun readVideo(page: MusicPage, height: Int, downloader: Downloader = VideoDownloader): VideoParts {
     val video = page.publicYouTubeVideo() ?: throw PersonalSourceException("Use um link de vídeo do YouTube.")
     try {
         NewPipe.init(downloader)
@@ -109,10 +124,16 @@ internal fun readVideoAudio(page: MusicPage, downloader: Downloader = VideoDownl
             throw PersonalSourceException("Transmissões ao vivo não podem ser baixadas.")
         val stream = bestVideoAudio(info.audioStreams)
             ?: throw PersonalSourceException("Este vídeo não oferece um áudio compatível.")
-        val url = videoFileUrl(stream.content) ?: throw PersonalSourceException(VIDEO_CHANGED)
-        val modified = url.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("lmt=") }.orEmpty()
-        return VideoAudio(url, videoTitle(info.name, info.uploaderName.orEmpty()),
-            "${video.url} ${stream.itag} $modified")
+        fun part(address: String, itag: Int, mime: String, limit: Long): VideoPart {
+            val url = videoFileUrl(address) ?: throw PersonalSourceException(VIDEO_CHANGED)
+            val modified = url.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("lmt=") }.orEmpty()
+            return VideoPart(url, "${video.url} $itag $modified", mime, limit)
+        }
+        val picture = if (height == 0) null else bestPicture(info.videoOnlyStreams, height)
+            ?: throw PersonalSourceException("Este vídeo não oferece um MP4 compatível. Baixe somente o áudio.")
+        return VideoParts(videoTitle(info.name, info.uploaderName.orEmpty()),
+            part(stream.content, stream.itag, "audio/mp4", MAX_PERSONAL_BYTES),
+            picture?.let { part(it.content, it.itag, "video/mp4", MAX_VIDEO_BYTES) })
     } catch (e: PersonalSourceException) {
         throw e
     } catch (_: ReCaptchaException) {
@@ -139,25 +160,36 @@ internal fun videoFileUrl(raw: String): URI? = runCatching { URI(raw) }.getOrNul
         it.host.orEmpty().lowercase().endsWith(".googlevideo.com")
 }
 
-internal suspend fun Ouvira.fetchYouTubeAudio(
-    page: MusicPage, folder: File, wifiOnly: Boolean, progress: suspend (Int) -> Unit
+internal suspend fun Ouvira.fetchYouTube(
+    page: MusicPage, height: Int, folder: File, wifiOnly: Boolean, progress: suspend (Int) -> Unit
 ): FetchedVideo = withContext(Dispatchers.IO) {
     checkDownloadNetwork(wifiOnly)
-    val video = readVideoAudio(page)
+    val video = readVideo(page, height)
     coroutineContext.ensureActive()
-    val file = fetchVideoBlocks(video, folder, progress, { checkDownloadNetwork(wifiOnly) })
-    if (!hasAudioWithoutVideo(file)) {
-        file.delete()
+    val check = { checkDownloadNetwork(wifiOnly) }
+    // The picture is most of a video. Give the sound the last tenth of the progress bar.
+    val picture = video.picture?.let { part ->
+        fetchVideoBlocks(part, File(folder, "picture"), { progress(it * 9 / 10) }, check)
+    }
+    val sound = fetchVideoBlocks(video.audio, File(folder, "sound"),
+        { progress(if (picture == null) it else 90 + it / 11) }, check)
+    if (!hasAudioWithoutVideo(sound)) {
+        sound.delete()
         throw PersonalSourceException("O YouTube não entregou um áudio válido.")
     }
+    val file = if (picture == null) FetchedAudio(sound, "audio/mp4", "m4a") else {
+        val output = File(folder, "output.mp4")
+        joinVideo(picture, sound, output)
+        FetchedAudio(output, "video/mp4", "mp4")
+    }
     progress(100)
-    FetchedVideo(video.title, FetchedAudio(file, "audio/mp4", "m4a"))
+    FetchedVideo(video.title, file)
 }
 
 // A single request for the whole file is delivered at playback speed, so ask for consecutive blocks.
 // Completed bytes stay in the private folder and a later attempt continues from them.
 internal suspend fun fetchVideoBlocks(
-    video: VideoAudio, folder: File, progress: suspend (Int) -> Unit, checkNetwork: () -> Unit,
+    video: VideoPart, folder: File, progress: suspend (Int) -> Unit, checkNetwork: () -> Unit,
     open: (URI) -> HttpURLConnection = ::publicDownloadConnection,
     availableBytes: () -> Long = { folder.usableSpace }, block: Long = VIDEO_BLOCK
 ): File {
@@ -192,11 +224,11 @@ internal suspend fun fetchVideoBlocks(
                 ?.destructured?.toList()?.map { it.toLongOrNull() ?: -1L }
             if (range == null || range[0] != size || range[1] !in size..end || range[2] <= range[1] ||
                 (total >= 0 && range[2] != total) ||
-                connection.contentType.orEmpty().substringBefore(';').trim() != "audio/mp4"
+                connection.contentType.orEmpty().substringBefore(';').trim() != video.mime
             ) throw PersonalSourceException(VIDEO_CHANGED)
             if (total < 0) {
                 total = range[2]
-                if (total > MAX_PERSONAL_BYTES) throw PersonalSourceException("O áudio ultrapassa o limite de 200 MiB.")
+                if (total > video.limit) throw PersonalSourceException("O arquivo ultrapassa o limite de ${video.limit / 1024 / 1024} MiB.")
                 if (availableBytes() < total) throw PersonalSourceException("Não há espaço para baixar este arquivo.")
                 state.writeText(video.version + "\n" + total)
             }

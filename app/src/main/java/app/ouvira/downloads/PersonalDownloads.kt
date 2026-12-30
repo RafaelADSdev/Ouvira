@@ -40,6 +40,10 @@ data class PersonalDownload(
 
 internal enum class PersonalStep { NEXT, EMPTY, RETRY }
 
+/** Video qualities share the format column with MP3 rates, as negative heights. */
+internal val VIDEO_FORMATS = listOf(-360, -480, -720, -1080)
+internal val PersonalDownload.isVideo get() = bitrate < 0
+
 internal val PersonalDownload.pending get() = state in setOf("queued","running","converting","checking","waiting")
 
 internal fun PersonalDownload.command(command: TransferCommand): PersonalDownload? {
@@ -110,7 +114,8 @@ internal suspend fun Ouvira.enqueuePersonal(
 ): String = withContext(Dispatchers.IO) {
     val owner = profiles.active
     if (owner.id != profileId || !mayDownload(owner)) throw SecurityException()
-    if (catalog == null) require(bitrate == 0 || bitrate in availableMp3Rates())
+    if (catalog == null) require(bitrate == 0 || (video != null && bitrate in VIDEO_FORMATS) ||
+        bitrate in availableMp3Rates())
     requirePersonalFolder(target.toUri())
     val request = if (video != null) youTubeRequest(video, target, bitrate)
         else personalRequest(url, target, bitrate, catalog, reviewed)
@@ -125,7 +130,7 @@ internal suspend fun Ouvira.enqueuePersonal(
         val previous = dao.personalForSource(request.sourceKey)
         if (previous != null) {
             if (previous.state == "done") {
-                if (owner.files.readable(previous.local)) return@withContext "Esta música já está na biblioteca."
+                if (owner.files.readable(previous.local)) return@withContext if (request.isVideo) "Este vídeo já está na pasta." else "Esta música já está na biblioteca."
             } else if (previous.state != "failed") {
                 return@withContext "Esta versão da música já está na fila."
             }
@@ -143,7 +148,7 @@ internal suspend fun Ouvira.enqueuePersonal(
             }
             schedulePersonal(profileId, options.wifi)
         }
-        "Música adicionada à fila de downloads."
+        if (request.isVideo) "Vídeo adicionado à fila de downloads." else "Música adicionada à fila de downloads."
     }
 }
 
@@ -192,7 +197,7 @@ internal fun interface PersonalTransport {
 internal suspend fun Ouvira.processNextPersonal(
     profileId: String,
     transport: PersonalTransport = PersonalTransport(this::fetchPersonalAudio),
-    videos: VideoTransport = VideoTransport(this::fetchYouTubeAudio),
+    videos: VideoTransport = VideoTransport(this::fetchYouTube),
     notify: suspend (PersonalDownload) -> Unit
 ): PersonalStep = profiles.work.withLock {
     withContext(Dispatchers.IO) {
@@ -225,17 +230,17 @@ internal suspend fun Ouvira.processNextPersonal(
                     val video = youTubeSource(request.address)
                     var current = request
                     val source = if (video != null) {
-                        val fetched = videos.fetch(video, work, wifi) { report("running", it) }
+                        val fetched = videos.fetch(video, -minOf(request.bitrate, 0), work, wifi) { report("running", it) }
                         current = owner.updatePersonal(request) { it.copy(title = fetched.title) }
                             ?: throw CancellationException("Pedido modificado")
-                        fetched.audio
+                        fetched.file
                     } else {
                         val url = temporaryLinks[request.id] ?: audioLink(request.address)
                             ?: throw PersonalSourceException("Este link temporário expirou. Cole um novo link.")
                         transport.fetch(url, work, wifi) { report("running", it) }
                     }
                     // A catalog supplies the selected variant. Never re-encode it a second time.
-                    val output = if (request.bitrate == 0 || request.service.isNotEmpty()) source else {
+                    val output = if (request.bitrate <= 0 || request.service.isNotEmpty()) source else {
                         report("converting", -1)
                         val mp3 = File(work, "output.mp3")
                         if (mp3.exists() && !mp3.delete()) throw IOException()
@@ -248,7 +253,8 @@ internal suspend fun Ouvira.processNextPersonal(
                 dao.personalById(request.id)?.takeIf { it.state == "done" }?.let {
                     clearPersonal(request)
                     notify(it)
-                    notices.tryEmit("${it.title} foi adicionada à biblioteca.")
+                    notices.tryEmit(if (it.isVideo) "${it.title} foi salvo na pasta escolhida."
+                        else "${it.title} foi adicionada à biblioteca.")
                 }
             }
         } catch (e: CancellationException) {

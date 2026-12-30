@@ -6,18 +6,20 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
+import org.schabi.newpipe.extractor.stream.VideoStream
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 
-class YouTubeAudioTest {
+class YouTubeFetchTest {
     @get:Rule val temporary = TemporaryFolder()
     private val url = URI("https://r1.googlevideo.com/videoplayback?sig=segredo")
-    private val video = VideoAudio(url, "Faixa", "video 140 lmt=1")
+    private val video = VideoPart(url, "video 140 lmt=1", "audio/mp4")
     private val source = ByteArray(1000) { (it % 251).toByte() }
     private val ranges = mutableListOf<String>()
 
@@ -43,7 +45,7 @@ class YouTubeAudioTest {
         override fun usingProxy() = false
     }
 
-    private suspend fun fetch(folder: File, item: VideoAudio = video, open: (URI) -> HttpURLConnection) =
+    private suspend fun fetch(folder: File, item: VideoPart = video, open: (URI) -> HttpURLConnection) =
         fetchVideoBlocks(item, folder, {}, {}, open, { Long.MAX_VALUE }, 400)
 
     private fun failure(folder: File = temporary.newFolder(), open: (URI) -> HttpURLConnection): IOException = runBlocking {
@@ -68,7 +70,7 @@ class YouTubeAudioTest {
         assertArrayEquals(source, fetch(folder) { Block() }.readBytes())
         assertEquals("bytes=700-999", ranges.single())
         ranges.clear()
-        assertArrayEquals(source, fetch(folder, VideoAudio(url, "Faixa", "video 140 lmt=2")) { Block() }.readBytes())
+        assertArrayEquals(source, fetch(folder, VideoPart(url, "video 140 lmt=2", "audio/mp4")) { Block() }.readBytes())
         assertEquals("bytes=0-399", ranges.first())
     }
 
@@ -87,6 +89,19 @@ class YouTubeAudioTest {
             stream("dub", MediaFormat.M4A, 256, AudioTrackType.DUBBED), stream("opus", MediaFormat.WEBMA_OPUS, 160))
         assertEquals("best", bestVideoAudio(options)?.id)
         assertNull(bestVideoAudio(options.takeLast(2)))
+    }
+
+    @Test fun choosesTheClosestCompatiblePicture() {
+        fun stream(id: String, lines: Int, codec: String) = VideoStream.Builder().setId(id)
+            .setContent("https://r1.googlevideo.com/$id", true).setMediaFormat(MediaFormat.MPEG_4).setIsVideoOnly(true)
+            .setResolution("${lines}p").setItagItem(ItagItem(lines, ItagItem.ItagType.VIDEO_ONLY, MediaFormat.MPEG_4, "${lines}p")
+                .apply { height = lines; setCodec(codec) }).build()
+        val options = listOf(stream("small", 360, "avc1.4D401E"), stream("av1", 720, "av01.0.08M.08"),
+            stream("medium", 480, "avc1.4D401F"), stream("full", 1080, "avc1.64002A"))
+        assertEquals("medium", bestPicture(options, 720)?.id)
+        assertEquals("full", bestPicture(options, 1080)?.id)
+        assertEquals("small", bestPicture(options, 240)?.id)
+        assertNull(bestPicture(options.filter { it.id == "av1" }, 720))
     }
 
     @Test fun mediaOnlyComesFromTheVideoHost() {

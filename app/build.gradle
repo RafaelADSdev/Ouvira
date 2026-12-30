@@ -28,8 +28,8 @@ android {
         applicationId = 'app.ouvira'
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = '1.0.5'
+        versionCode = 31
+        versionName = '1.0.6'
         buildConfigField 'String', 'OUVIRA_SUPABASE_URL', groovy.json.JsonOutput.toJson(syncUrl)
         buildConfigField 'String', 'OUVIRA_SUPABASE_KEY', groovy.json.JsonOutput.toJson(syncKey)
         buildConfigField 'String', 'OUVIRA_SPOTIFY_CLIENT_ID', groovy.json.JsonOutput.toJson(spotifyClientId)

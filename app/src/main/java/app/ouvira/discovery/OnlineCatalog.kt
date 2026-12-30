@@ -687,8 +687,9 @@ internal fun productionOnlineCatalog(
     isOnline: () -> Boolean = { true },
     connected: List<OnlineCatalogAdapter> = emptyList(),
     publicSearch: YouTubePages? = null,
+    musicSearch: YouTubeMusicPages? = null,
 ): OnlineCatalogCoordinator {
     val adapters = if (publicSearch != null && connected.none { it.service == publicSearch.service })
         connected + publicSearch else connected
-    return OnlineCatalogCoordinator(adapters, isOnline)
+    return OnlineCatalogCoordinator(adapters + listOfNotNull(musicSearch), isOnline)
 }
